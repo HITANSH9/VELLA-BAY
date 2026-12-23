@@ -35,7 +35,7 @@ const INITIAL_TELEMETRY: Telemetry = {
   armed: false,
   evading: false,
   burning: false,
-  downBy: "police",
+  downBy: "fight",
   notice: null,
   healthFlash: 0,
   crashCount: 0,

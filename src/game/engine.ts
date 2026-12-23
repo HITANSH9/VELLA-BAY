@@ -7,7 +7,7 @@ import { EffectsSystem } from "./effects";
 import { HAZE } from "./environment";
 import { PIER, RING, SPAWN, WORLD_BOUNDS, isFirmAt, isRoadAt } from "./layout";
 import { setMapFootprints, streetAt } from "./mapcanvas";
-import { LOSE_SIGHT, NpcSystem, type Agent, type Hitter, type NpcDialogue, type NpcEvent } from "./npcs";
+import { LOSE_SIGHT, POLICE, NpcSystem, type Agent, type Hitter, type NpcDialogue, type NpcEvent } from "./npcs";
 import { PickupSystem } from "./pickups";
 import { PostFX, type Quality } from "./postfx";
 import { findRoute, type RouteResult } from "./routing";
@@ -266,7 +266,7 @@ export class OpenWorldGame {
   private heat = 0;
   private crimeAge = 99;
   private noFire = 0;
-  private downBy: DownBy = "police";
+  private downBy: DownBy = "fight";
   private notice = { text: "", at: -1e9 };
   private readonly rayDir = new THREE.Vector3();
   private readonly shotDir = new THREE.Vector3();
@@ -1194,7 +1194,8 @@ export class OpenWorldGame {
         this.takePunch(e);
         continue;
       }
-      if (e.type === "out" && e.armed) this.pickups.drop(e.x, e.z, Math.random() < 0.3 ? "health" : "ammo");
+      // Officers always drop something; anyone else the player takes out, about half the time.
+      if (e.type === "out" && (e.armed || (e.byPlayer && Math.random() < 0.5))) this.pickups.drop(e.x, e.z, Math.random() < 0.3 ? "health" : "ammo");
       if (!e.byPlayer) continue;
       this.report(e);
       // Bullets and fists give their own feedback the moment they land.
@@ -1274,7 +1275,7 @@ export class OpenWorldGame {
 
   /** Heat rises with every crime; stars follow, and fall once nobody can see the player. */
   private commitCrime(points: number): void {
-    if (points <= 0 || this.down) return;
+    if (!POLICE || points <= 0 || this.down) return;
     this.crimeAge = 0;
     this.heat = Math.min(110, this.heat + points);
     this.npcs.report(this.car ? this.car.x : this.pos.x, this.car ? this.car.z : this.pos.z);

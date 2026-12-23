@@ -217,7 +217,7 @@ const WITNESS = ["Did you see that?!", "Somebody call an ambulance!", "Get off t
 const HORN = ["Alright, I heard you!", "It's a horn, not a magic wand.", "Yes, yes, lovely car."];
 const FIGHT = ["Wrong person, pal!", "Oh, you want some?", "Come on then!", "You picked the wrong street!"];
 const THREAT = ["Whoa, easy! Take whatever you want!", "He's got a gun!", "Don't shoot! Don't shoot!"];
-const GUNFIRE = ["Gun! Run!", "Get down! Shots!", "Somebody call the police!"];
+const GUNFIRE = ["Gun! Run!", "Get down! Shots!", "Everybody run!"];
 const ADMIRE = ["Now that is a paint job.", "Slow down, let me get a picture of that!", "Somebody's having a good year."];
 const BUMPED = ["Easy, big guy.", "Excuse you!", "Plenty of pavement, you know."];
 
@@ -226,6 +226,8 @@ const DOWNED: ReadonlySet<State> = new Set(["down", "up", "out"]);
 const FIXED: ReadonlySet<State> = new Set(["chat", "photo", "bench", "sun", "workout", "dance", "watch"]);
 const MAX = 128;
 const NEAR_TARGET = 88;
+/** Master switch. Off: crimes are never reported, so there are no stars and no officers. */
+export const POLICE: boolean = false;
 /** Officers on the scene, and how many of them shoot at once, per wanted star. */
 const SQUAD = [0, 2, 3, 4, 5, 7];
 const SHOOTERS = [0, 1, 1, 2, 2, 3];

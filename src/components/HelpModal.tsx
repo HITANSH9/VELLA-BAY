@@ -181,18 +181,10 @@ export default function HelpModal({ onClose, quality, onQuality, sensitivity, on
               <li className="flex gap-2.5">
                 <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-gold" />
                 <span>
-                  Fire a gun or hurt someone and Vela PD comes running; more stars bring more officers, and tactical
-                  units from four up. Keep moving, or put a car or a corner between you: both really stop bullets.
-                  Break their line of sight and the stars start to flash, then fade.
-                </span>
-              </li>
-              <li className="flex gap-2.5">
-                <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-gold" />
-                <span>
                   Head shots hurt most, leg shots slow people down, and the shotgun knocks them flat up close. The
                   circle around the reticle is where the next round can land, so stop and aim to tighten it. Some locals
-                  hit back. Shoot a car enough and it burns, then blows up — with anyone near it. Officers drop
-                  ammunition and first aid.
+                  hit back. Shoot a car enough and it burns, then blows up — with anyone near it. People you
+                  take out may drop ammunition or first aid.
                 </span>
               </li>
               <li className="flex gap-2.5">
