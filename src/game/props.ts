@@ -1,0 +1,389 @@
+import * as THREE from "three";
+import { GeoBucket, rgb, type RGB } from "./geo";
+import { BLOCK_KINDS, CITY, KERB, RING, RING_JUNCTIONS } from "./layout";
+import { InstancePool, type PoolItem } from "./pools";
+import { lightFor, type Axis } from "./signals";
+import type { ArtLibrary } from "./textures";
+
+/** Street furniture, traffic lights and everything a car can knock over. */
+
+interface Prop {
+  x: number;
+  z: number;
+  r: number;
+  /** Trees and signals' neighbours stop a car dead; the rest topples. */
+  solid: boolean;
+  pool: InstancePool | null;
+  i: number;
+  down: boolean;
+}
+
+interface Falling {
+  p: Prop;
+  dx: number;
+  dz: number;
+  ang: number;
+  w: number;
+  v: number;
+  base: THREE.Quaternion;
+}
+
+const _axis = new THREE.Vector3();
+const _q = new THREE.Quaternion();
+
+export class PropField {
+  private readonly cells = new Map<number, Prop[]>();
+  private readonly falling: Falling[] = [];
+
+  private key(x: number, z: number): number {
+    return Math.floor((x + 2000) / 12) * 4096 + Math.floor((z + 2000) / 12);
+  }
+
+  add(x: number, z: number, r: number, solid: boolean, pool: InstancePool | null = null, i = 0): void {
+    const k = this.key(x, z);
+    const p: Prop = { x, z, r, solid, pool, i, down: false };
+    const list = this.cells.get(k);
+    if (list) list.push(p);
+    else this.cells.set(k, [p]);
+  }
+
+  near(x: number, z: number, r: number, fn: (p: Prop) => void): void {
+    for (let a = Math.floor((x - r + 2000) / 12); a <= Math.floor((x + r + 2000) / 12); a++) {
+      for (let b = Math.floor((z - r + 2000) / 12); b <= Math.floor((z + r + 2000) / 12); b++) {
+        for (const p of this.cells.get(a * 4096 + b) ?? []) {
+          if (!p.down && Math.abs(p.x - x) < r + p.r && Math.abs(p.z - z) < r + p.r) fn(p);
+        }
+      }
+    }
+  }
+
+  /** Topple a prop in the direction it was hit. */
+  knock(p: Prop, vx: number, vz: number): void {
+    const s = Math.hypot(vx, vz) || 1;
+    p.down = true;
+    if (!p.pool) return;
+    const it = p.pool.items[p.i];
+    this.falling.push({ p, dx: vx / s, dz: vz / s, ang: 0.12, w: 0.8 + s * 0.09, v: Math.min(9, s * 0.4), base: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.rot) });
+  }
+
+  update(dt: number): void {
+    for (let k = this.falling.length - 1; k >= 0; k--) {
+      const f = this.falling[k];
+      const it = (f.p.pool as InstancePool).items[f.p.i];
+      f.w += Math.sin(f.ang) * 7 * dt;
+      f.ang += f.w * dt;
+      if (f.ang > 1.5) {
+        f.ang = 1.5;
+        f.w = f.w > 1.2 ? -f.w * 0.22 : 0;
+      }
+      f.v = Math.max(0, f.v - 9 * dt);
+      it.x += f.dx * f.v * dt;
+      it.z += f.dz * f.v * dt;
+      it.q = _q.setFromAxisAngle(_axis.set(f.dz, 0, -f.dx), f.ang).multiply(f.base).clone();
+      (f.p.pool as InstancePool).touch(f.p.i);
+      if (f.w === 0 && f.v === 0) this.falling.splice(k, 1);
+    }
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Shapes                                                             */
+/* ------------------------------------------------------------------ */
+
+function shape(fn: (g: GeoBucket) => void): THREE.BufferGeometry {
+  const g = new GeoBucket();
+  fn(g);
+  return g.build();
+}
+
+const STEEL = rgb("#4b5457");
+const DARK = rgb("#202629");
+const LENS: RGB = [2.6, 2.35, 1.8];
+
+const lampGeo = (): THREE.BufferGeometry => shape((g) => {
+  g.cyl(0, 0, 0, 0.2, 0.17, 0.55, 8, DARK);
+  g.cyl(0, 0.55, 0, 0.1, 0.065, 7, 8, STEEL);
+  g.box(0, 7.42, 0.55, 0.08, 0.08, 1.2, STEEL, { bottom: true });
+  g.box(0, 7.56, 1.55, 0.07, 0.07, 1.1, STEEL, { bottom: true });
+  g.box(0, 7.5, 2.35, 0.32, 0.14, 0.8, DARK, { bottom: true });
+  g.box(0, 7.46, 2.35, 0.22, 0.05, 0.58, LENS, { bottom: true });
+});
+
+/** Signal faces +Z; the mast arm reaches out over the lane towards −X. */
+const signalGeo = (): THREE.BufferGeometry => shape((g) => {
+  g.cyl(0, 0, 0, 0.2, 0.18, 0.4, 8, DARK);
+  g.cyl(0, 0.4, 0, 0.12, 0.09, 5.5, 8, STEEL);
+  g.box(-3.1, 5.5, 0, 6.3, 0.12, 0.12, STEEL, { bottom: true });
+  for (const [x, y] of [[-6, 4.62], [-0.32, 2.9]] as const) {
+    g.box(x, y, 0, 0.42, 1.18, 0.05, rgb("#a87c22"), { bottom: true });
+    g.box(x, y + 0.06, 0.12, 0.3, 1.06, 0.22, DARK, { bottom: true });
+    for (let k = 0; k < 3; k++) g.box(x, y + 0.36 + k * 0.35, 0.3, 0.27, 0.03, 0.16, DARK, { bottom: true });
+  }
+});
+
+const hydrantGeo = (): THREE.BufferGeometry => shape((g) => {
+  const c = rgb("#b5362a");
+  g.cyl(0, 0, 0, 0.17, 0.17, 0.08, 10, DARK);
+  g.cyl(0, 0.08, 0, 0.12, 0.12, 0.5, 10, c);
+  g.cyl(0, 0.58, 0, 0.145, 0.03, 0.17, 10, c);
+  g.box(0, 0.36, 0, 0.44, 0.13, 0.13, rgb("#d9d2c2"), { bottom: true });
+  g.box(0, 0.36, 0.1, 0.13, 0.13, 0.2, rgb("#d9d2c2"), { bottom: true });
+});
+
+const binGeo = (): THREE.BufferGeometry => shape((g) => {
+  g.cyl(0, 0, 0, 0.27, 0.32, 0.86, 12, rgb("#2f4d3f"));
+  g.cyl(0, 0.86, 0, 0.35, 0.33, 0.06, 12, DARK);
+  g.cyl(0, 0.92, 0, 0.2, 0.2, 0.012, 12, rgb("#0c0f0e"));
+});
+
+const mailGeo = (): THREE.BufferGeometry => shape((g) => {
+  const c = rgb("#2a4a78");
+  for (const x of [-0.2, 0.2]) for (const z of [-0.18, 0.18]) g.box(x, 0, z, 0.06, 0.2, 0.06, DARK);
+  g.box(0, 0.2, 0, 0.52, 0.8, 0.5, c, { bottom: true });
+  g.box(0, 1, 0, 0.46, 0.13, 0.42, c);
+  g.box(0, 0.86, 0.255, 0.36, 0.05, 0.02, DARK);
+});
+
+const meterGeo = (): THREE.BufferGeometry => shape((g) => {
+  g.cyl(0, 0, 0, 0.04, 0.035, 1.12, 6, STEEL);
+  g.box(0, 1.12, 0, 0.17, 0.3, 0.12, rgb("#77807f"));
+  g.box(0, 1.27, 0.062, 0.1, 0.08, 0.01, rgb("#bcd0c0"));
+});
+
+const newsGeo = (): THREE.BufferGeometry => shape((g) => {
+  for (const [x, c] of [[-0.31, "#c8462f"], [0.31, "#d9a432"]] as const) {
+    g.box(x, 0, 0, 0.5, 0.18, 0.4, DARK);
+    g.box(x, 0.18, 0, 0.54, 0.82, 0.46, rgb(c));
+    g.box(x, 0.58, 0.232, 0.42, 0.32, 0.012, rgb("#e8e2d2"));
+  }
+});
+
+const benchGeo = (): THREE.BufferGeometry => shape((g) => {
+  const wood = rgb("#8c6238");
+  for (const x of [-0.95, 0.95]) {
+    g.box(x, 0, 0.02, 0.06, 0.44, 0.44, DARK);
+    g.box(x, 0.44, -0.22, 0.06, 0.48, 0.06, DARK);
+  }
+  for (const z of [-0.14, 0.02, 0.18]) g.box(0, 0.44, z, 2.2, 0.05, 0.13, wood, { bottom: true });
+  for (const y of [0.6, 0.78]) g.box(0, y, -0.25, 2.2, 0.12, 0.045, wood, { bottom: true });
+});
+
+const shelterGeo = (): THREE.BufferGeometry => shape((g) => {
+  for (const x of [-1.75, 1.75]) for (const z of [-0.6, 0.55]) g.box(x, 0, z, 0.08, 2.5, 0.08, DARK);
+  g.box(0, 2.5, 0, 3.8, 0.12, 1.5, DARK, { bottom: true });
+  g.box(0, 0.3, -0.62, 3.4, 2.1, 0.03, rgb("#7fa3ac"));
+  g.box(-1.76, 0.3, 0, 0.03, 2.1, 1.05, rgb("#e0793a"));
+  g.box(0, 0.46, -0.32, 2.6, 0.06, 0.36, rgb("#8c6238"), { bottom: true });
+});
+
+const escapeGeo = (): THREE.BufferGeometry => shape((g) => {
+  const c = rgb("#23282a");
+  g.box(0, 0, 0.55, 3, 0.05, 1.05, c, { bottom: true });
+  for (const y of [0.5, 1]) {
+    g.box(0, y, 1.06, 3, 0.04, 0.04, c, { bottom: true });
+    for (const x of [-1.48, 1.48]) g.box(x, y, 0.55, 0.04, 0.04, 1.05, c, { bottom: true });
+  }
+  for (let k = 0; k < 7; k++) g.box(-1.48 + k * 0.493, 0, 1.06, 0.03, 1, 0.03, c);
+  // Ladder up to the next landing.
+  for (let k = 0; k < 9; k++) g.box(-0.95 + k * 0.2, 0.2 + k * 0.36, 0.42, 0.26, 0.04, 0.5, c, { bottom: true });
+});
+
+const tankGeo = (): THREE.BufferGeometry => shape((g) => {
+  const wood = rgb("#7a5a3e");
+  for (const x of [-1, 1]) for (const z of [-1, 1]) g.box(x, 0, z, 0.16, 2.8, 0.16, DARK);
+  g.box(0, 1.5, 1, 2.1, 0.1, 0.1, DARK);
+  g.box(0, 1.5, -1, 2.1, 0.1, 0.1, DARK);
+  g.box(0, 2.8, 0, 2.8, 0.14, 2.8, DARK, { bottom: true });
+  g.cyl(0, 2.94, 0, 1.5, 1.42, 2.9, 14, wood, false);
+  for (const y of [3.4, 4.3, 5.2]) g.cyl(0, y, 0, 1.52, 1.52, 0.07, 14, DARK, false);
+  g.cyl(0, 5.84, 0, 1.66, 0.06, 1.05, 14, rgb("#4d4a44"));
+});
+
+const unitGeo = (): THREE.BufferGeometry => shape((g) => {
+  const c = rgb("#9ba19f");
+  g.box(0, 0.12, 0, 1.5, 0.95, 1.1, c);
+  g.cyl(0, 1.07, 0, 0.42, 0.42, 0.07, 12, DARK);
+  for (let k = 0; k < 5; k++) g.box(0, 0.26 + k * 0.15, 0.56, 1.3, 0.04, 0.02, rgb("#5b6263"));
+  g.box(0.95, 0.05, 0.2, 0.5, 0.22, 0.22, c);
+});
+
+const containerGeo = (): THREE.BufferGeometry => shape((g) => {
+  g.box(0, 0, 0, 2.44, 2.6, 6.1, [1, 1, 1]);
+  for (const s of [-1, 1]) for (let k = 0; k < 14; k++) g.box(s * 1.235, 0.15, -2.8 + k * 0.43, 0.05, 2.3, 0.16, [0.72, 0.72, 0.72]);
+  g.box(0, 0.1, 3.07, 2.2, 2.4, 0.05, [0.8, 0.8, 0.8]);
+});
+
+/* ------------------------------------------------------------------ */
+/*  Traffic lights                                                     */
+/* ------------------------------------------------------------------ */
+
+interface SignalSpot extends PoolItem {
+  ix: number;
+  iz: number;
+  axis: Axis;
+}
+
+const LIGHTS = { red: [2, new THREE.Color(3.2, 0.16, 0.08)], amber: [1, new THREE.Color(3.2, 1.5, 0.12)], green: [0, new THREE.Color(0.12, 2.6, 0.9)] } as const;
+
+class SignalLamps {
+  readonly mesh: THREE.InstancedMesh;
+  private t = 0;
+  private readonly d = new THREE.Object3D();
+
+  constructor(private readonly spots: readonly SignalSpot[]) {
+    this.mesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.125, 14), new THREE.MeshBasicMaterial({ toneMapped: false }), spots.length * 2);
+    this.mesh.frustumCulled = false;
+    this.mesh.count = 0;
+  }
+
+  update(dt: number, x: number, z: number): void {
+    this.t -= dt;
+    if (this.t > 0) return;
+    this.t = 0.2;
+    let n = 0;
+    for (const s of this.spots) {
+      if (Math.abs(s.x - x) > 260 || Math.abs(s.z - z) > 260) continue;
+      const [slot, color] = LIGHTS[lightFor(s.ix, s.iz, s.axis)];
+      const c = Math.cos(s.rot), w = Math.sin(s.rot);
+      for (const [lx, ly] of [[-6, 4.62], [-0.32, 2.9]] as const) {
+        const lz = 0.235;
+        this.d.position.set(s.x + lx * c + lz * w, s.y + ly + 0.24 + slot * 0.35, s.z - lx * w + lz * c);
+        this.d.rotation.y = s.rot;
+        this.d.updateMatrix();
+        this.mesh.setMatrixAt(n, this.d.matrix);
+        this.mesh.setColorAt(n, color);
+        n++;
+      }
+    }
+    this.mesh.count = n;
+    this.mesh.instanceMatrix.needsUpdate = true;
+    if (this.mesh.instanceColor) this.mesh.instanceColor.needsUpdate = true;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/*  Placement                                                          */
+/* ------------------------------------------------------------------ */
+
+export interface StreetSet {
+  pools: InstancePool[];
+  trees: Array<{ x: number; z: number }>;
+  benches: Array<{ x: number; y: number; z: number; yaw: number }>;
+  update(dt: number, x: number, z: number): void;
+}
+
+export interface PropInput {
+  escapes: PoolItem[];
+  tanks: PoolItem[];
+  units: PoolItem[];
+  containers: PoolItem[];
+  /** Extra benches placed by parks. */
+  parkBenches: PoolItem[];
+}
+
+export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropField, input: PropInput, rnd: () => number): StreetSet {
+  const lamps: PoolItem[] = [], signals: SignalSpot[] = [], hydrants: PoolItem[] = [], bins: PoolItem[] = [], mail: PoolItem[] = [];
+  const meters: PoolItem[] = [], news: PoolItem[] = [], benches: PoolItem[] = [...input.parkBenches], shelters: PoolItem[] = [];
+  const trees: Array<{ x: number; z: number }> = [];
+  const it = (x: number, z: number, rot: number, s = 1): PoolItem => ({ x, y: KERB, z, rot, s });
+
+  for (let r = 0; r < CITY.blockCZ.length; r++) {
+    for (let c = 0; c < CITY.blockCX.length; c++) {
+      const cx = CITY.blockCX[c], cz = CITY.blockCZ[r], kind = BLOCK_KINDS[r][c];
+      const leafy = kind === "industrial" ? 0.25 : kind === "downtown" ? 0.6 : 0.82;
+      for (const [nx, nz] of [[0, 1], [0, -1], [1, 0], [-1, 0]] as const) {
+        const rot = Math.atan2(nx, nz);
+        const p = (t: number, off = 45.9): [number, number] => [cx + nx * off + nz * t, cz + nz * off - nx * t];
+        const put = (list: PoolItem[], t: number, chance: number, off?: number, turn = 0): void => {
+          if (rnd() < chance) {
+            const [x, z] = p(t, off);
+            list.push(it(x, z, rot + turn));
+          }
+        };
+        put(lamps, -20, 1);
+        put(lamps, 20, 1);
+        for (const t of [-30, -9.5, 9.5, 30]) if (rnd() < leafy) {
+          const [x, z] = p(t + (rnd() - 0.5) * 2, 45.4);
+          trees.push({ x, z });
+        }
+        put(bins, -34, 0.55);
+        put(bins, 25.5, 0.4);
+        put(mail, -25, 0.22);
+        put(news, 34, 0.24);
+        put(hydrants, -14.5, 0.4);
+        put(meters, 14.5, 0.6);
+        put(meters, -4.6, 0.4);
+        const mid = rnd();
+        if (mid < 0.14) put(shelters, 1.5, 1, 45.1);
+        else if (mid < 0.44) put(benches, 1.5, 1, 45.5, Math.PI);
+      }
+    }
+  }
+
+  // Promenade: benches face the sea, lamps lean over Ocean Avenue.
+  const clear = (z: number, m: number): boolean => RING_JUNCTIONS.west.every((j) => Math.abs(z - j) > CITY.halfRoad + m) && Math.abs(z - 205) > 7;
+  for (let z = -178; z < 486; z += 24) if (clear(z, 3) && Math.abs(z - 193) > 9) lamps.push(it(-339.2, z, Math.PI / 2));
+  for (let z = -170; z < 480; z += 28) if (clear(z, 4)) benches.push(it(-350.2, z, -Math.PI / 2));
+  for (let z = -156; z < 480; z += 56) if (clear(z, 4)) bins.push(it(-350.2, z, 0));
+  // Ring road lighting on the outer shoulder.
+  for (let x = -360; x < 600; x += 48) {
+    lamps.push({ x, y: 0, z: RING.zMin - RING.halfW - 1.2, rot: 0, s: 1.1 }, { x, y: 0, z: RING.zMax + RING.halfW + 1.2, rot: Math.PI, s: 1.1 });
+  }
+  for (let z = -216; z < 530; z += 48) {
+    lamps.push({ x: RING.xMax + RING.halfW + 1.2, y: 0, z, rot: -Math.PI / 2, s: 1.1 });
+    if (Math.abs(z - 205) > 14) lamps.push({ x: RING.xMin - RING.halfW - 1.2, y: 0, z, rot: Math.PI / 2, s: 1.1 });
+  }
+
+  CITY.xs.forEach((x, ix) => CITY.zs.forEach((z, iz) => {
+    const legs: Array<[number, number, boolean]> = [
+      [0, 1, iz > 0 || (RING_JUNCTIONS.north as readonly number[]).includes(x)],
+      [0, -1, iz < CITY.zs.length - 1 || (RING_JUNCTIONS.south as readonly number[]).includes(x)],
+      [1, 0, ix > 0 || (RING_JUNCTIONS.west as readonly number[]).includes(z)],
+      [-1, 0, ix < CITY.xs.length - 1 || (RING_JUNCTIONS.east as readonly number[]).includes(z)],
+    ];
+    for (const [fx, fz, on] of legs) {
+      if (!on) continue;
+      // Far right-hand corner as seen by the approaching driver.
+      const o = 10.2, rx = -fz, rz = fx;
+      signals.push({ x: x + (fx + rx) * o, y: KERB, z: z + (fz + rz) * o, rot: Math.atan2(-fx, -fz), s: 1, ix, iz, axis: fz !== 0 ? "ns" : "ew" });
+    }
+  }));
+
+  const metal = art.city.metal, trim = art.city.trim;
+  const pools: InstancePool[] = [];
+  const pool = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, items: PoolItem[], radius: number, hit: number, cast = true, tinted = false): InstancePool => {
+    const p = new InstancePool(name, [{ geo, mat, cast, tinted }], items, radius);
+    if (hit > 0) items.forEach((q, i) => field.add(q.x, q.z, hit, false, p, i));
+    parent.add(p.group);
+    pools.push(p);
+    return p;
+  };
+  pool("lamps", lampGeo(), metal, lamps, 380, 0.14);
+  pool("signals", signalGeo(), metal, signals, 330, 0.16);
+  pool("hydrants", hydrantGeo(), trim, hydrants, 130, 0.2);
+  pool("bins", binGeo(), trim, bins, 130, 0.32);
+  pool("mail", mailGeo(), trim, mail, 140, 0.34);
+  pool("meters", meterGeo(), metal, meters, 110, 0.08);
+  pool("news", newsGeo(), trim, news, 130, 0.42);
+  pool("benches", benchGeo(), trim, benches, 170, 0.5);
+  pool("shelters", shelterGeo(), metal, shelters, 230, 0.9);
+  pool("escapes", escapeGeo(), metal, input.escapes, 210, 0);
+  pool("tanks", tankGeo(), trim, input.tanks, 900, 0);
+  pool("units", unitGeo(), metal, input.units, 420, 0, false);
+  pool("containers", containerGeo(), trim, input.containers, 420, 0, true, true);
+
+  // Soil pits belong to street trees only.
+  pool("pits", shape((g) => g.floor(-0.7, -0.7, 0.7, 0.7, 0.012, 3, rgb("#54442f"))), trim, trees.map((t) => it(t.x, t.z, 0)), 200, 0, false);
+
+  const lights = new SignalLamps(signals);
+  parent.add(lights.mesh);
+
+  const seats: StreetSet["benches"] = [];
+  for (const b of benches) {
+    for (const o of [-0.55, 0.55]) {
+      const c = Math.cos(b.rot), s = Math.sin(b.rot);
+      seats.push({ x: b.x + o * c + 0.06 * s, y: b.y, z: b.z - o * s + 0.06 * c, yaw: b.rot });
+    }
+  }
+  return { pools, trees, benches: seats, update: (dt, x, z) => lights.update(dt, x, z) };
+}
