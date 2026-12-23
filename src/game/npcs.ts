@@ -428,7 +428,7 @@ export class NpcSystem {
         n.post = i;
         n.timer = 0;
         n.brave = false;
-        n.look.top = "#23292b";
+        n.look.top = "#d99a34";
         n.look.bottom = "#4a3524";
         this.hiring[i] = 45;
         return;

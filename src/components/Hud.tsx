@@ -291,7 +291,7 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
 
       {/* ---------------- NPC dialogue ---------------- */}
       {telemetry.dialogue && (
-        <div className="animate-hud-in absolute bottom-[11.2rem] left-1/2 w-[calc(100vw-2rem)] max-w-[520px] -translate-x-1/2 sm:bottom-[8.8rem]">
+        <div className="animate-hud-in absolute bottom-[16rem] left-1/2 w-[calc(100vw-2rem)] max-w-[520px] -translate-x-1/2 sm:bottom-[8.8rem]">
           <div className="panel rounded-2xl px-4 py-3 shadow-[0_18px_50px_-22px_rgba(0,0,0,0.88)]">
             <div className="flex items-center justify-between gap-2 text-[9.5px] font-extrabold uppercase tracking-[0.18em]">
               <span
