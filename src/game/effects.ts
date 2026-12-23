@@ -9,7 +9,7 @@ const CASINGS = 56;
 
 /**
  * Lightweight GPU-friendly effects: impact sparks, tyre/engine smoke and
- * persistent skid marks, plus gunfire: tracers, bullet holes, spent casings,
+ * skid marks that wear away, plus gunfire: tracers, bullet holes, spent casings,
  * flames and one shared flash light. Everything uses fixed-size ring buffers,
  * so heavy crashes and firefights never allocate during play.
  */
@@ -48,12 +48,17 @@ const PARTICLE_FRAG = /* glsl */ `
 const SKID_VERT = /* glsl */ `
   attribute float aAlpha;
   attribute float aSide;
+  attribute float aBorn;
+  uniform float uNow;
+  uniform float uHold;
+  uniform float uFade;
   varying float vAlpha;
   varying float vSide;
   varying vec2 vAt;
   varying float vFar;
   void main() {
-    vAlpha = aAlpha;
+    float left = 1.0 - smoothstep(uHold, uHold + uFade, uNow - aBorn);
+    vAlpha = aAlpha * left;
     vSide = aSide;
     vAt = position.xz;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
@@ -75,7 +80,7 @@ const SKID_FRAG = /* glsl */ `
     vec2 cell = floor(vAt * 26.0);
     float grain = 1.0 - 0.3 * near * fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
     float a = vAlpha * edge * ribs * grain;
-    if (a < 0.01) discard;
+    if (a < 0.004) discard;
     gl_FragColor = vec4(0.012, 0.012, 0.014, a);
   }
 `;
@@ -213,6 +218,8 @@ class ParticleBatch {
 }
 
 const SKID_CAP = 9000; // quads, roughly three kilometres of rubber
+const SKID_HOLD = 20; // seconds a mark stays fully dark
+const SKID_FADE = 20; // seconds it then takes to wear away
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _n = new THREE.Vector3(), _z = new THREE.Vector3(0, 0, 1);
 
@@ -227,7 +234,10 @@ export class EffectsSystem {
   private readonly skidPos: Float32Array;
   private readonly skidAlpha: Float32Array;
   private readonly skidSide: Float32Array;
+  private readonly skidBorn: Float32Array;
   private readonly skidMesh: THREE.Mesh;
+  private readonly skidNow = { value: 0 };
+  private skidLast = -Infinity;
   private skidHead = 0;
   private readonly tracerPos: Float32Array;
   private readonly tracerCol: Float32Array;
@@ -281,11 +291,14 @@ export class EffectsSystem {
     this.skidPos = new Float32Array(SKID_CAP * 6 * 3);
     this.skidAlpha = new Float32Array(SKID_CAP * 6);
     this.skidSide = new Float32Array(SKID_CAP * 6);
+    this.skidBorn = new Float32Array(SKID_CAP * 6);
     this.skidGeo = new THREE.BufferGeometry();
     this.skidGeo.setAttribute("position", new THREE.BufferAttribute(this.skidPos, 3).setUsage(THREE.DynamicDrawUsage));
     this.skidGeo.setAttribute("aAlpha", new THREE.BufferAttribute(this.skidAlpha, 1).setUsage(THREE.DynamicDrawUsage));
     this.skidGeo.setAttribute("aSide", new THREE.BufferAttribute(this.skidSide, 1).setUsage(THREE.DynamicDrawUsage));
+    this.skidGeo.setAttribute("aBorn", new THREE.BufferAttribute(this.skidBorn, 1).setUsage(THREE.DynamicDrawUsage));
     const skidMat = new THREE.ShaderMaterial({
+      uniforms: { uNow: this.skidNow, uHold: { value: SKID_HOLD }, uFade: { value: SKID_FADE } },
       vertexShader: SKID_VERT,
       fragmentShader: SKID_FRAG,
       transparent: true,
@@ -298,6 +311,7 @@ export class EffectsSystem {
     this.skidMesh = new THREE.Mesh(this.skidGeo, skidMat);
     this.skidMesh.frustumCulled = false;
     this.skidMesh.renderOrder = 5;
+    this.skidMesh.visible = false;
     this.group.add(this.skidMesh);
 
     // Bullet trails: additive line segments whose colour fades out.
@@ -467,6 +481,7 @@ export class EffectsSystem {
   addSkid(a: SkidEnd, b: SkidEnd): void {
     const base = this.skidHead * 6;
     this.skidHead = (this.skidHead + 1) % SKID_CAP;
+    this.skidLast = this.skidNow.value;
     const put = (k: number, e: SkidEnd, right: boolean): void => {
       const i = base + k;
       this.skidPos[i * 3] = e[right ? 2 : 0];
@@ -474,6 +489,7 @@ export class EffectsSystem {
       this.skidPos[i * 3 + 2] = e[right ? 3 : 1];
       this.skidAlpha[i] = e[5];
       this.skidSide[i] = right ? 1 : -1;
+      this.skidBorn[i] = this.skidLast;
     };
     put(0, a, false);
     put(1, a, true);
@@ -481,7 +497,7 @@ export class EffectsSystem {
     put(3, a, false);
     put(4, b, true);
     put(5, b, false);
-    for (const [name, size] of [["position", 3], ["aAlpha", 1], ["aSide", 1]] as const) {
+    for (const [name, size] of [["position", 3], ["aAlpha", 1], ["aSide", 1], ["aBorn", 1]] as const) {
       const attr = this.skidGeo.attributes[name] as THREE.BufferAttribute;
       attr.addUpdateRange(base * size, 6 * size);
       attr.needsUpdate = true;
@@ -497,6 +513,8 @@ export class EffectsSystem {
     this.sparks.update(dt);
     this.smoke.update(dt);
     this.fire.update(dt);
+    this.skidNow.value += dt;
+    this.skidMesh.visible = this.skidNow.value - this.skidLast < SKID_HOLD + SKID_FADE;
     this.light.intensity = this.light.intensity < 0.05 ? 0 : this.light.intensity * Math.exp(-this.lightFade * dt);
 
     let live = false;
