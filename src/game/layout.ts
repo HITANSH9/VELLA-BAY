@@ -82,6 +82,45 @@ export const WORLD_BOUNDS = {
   maxZ: 920,
 } as const;
 
+/** Gun shops. (x, z) is the middle of the building; the door faces south, onto the street. */
+export const SHOP = { w: 14, d: 12, h: 4.5, counterZ: -2.6, clerkZ: -4.1 } as const;
+export interface ShopSite {
+  name: string;
+  area: string;
+  x: number;
+  z: number;
+}
+export const SHOPS: readonly ShopSite[] = [
+  { name: "Vela Arms", area: "Civic Quarter", x: -181, z: 240 },
+  { name: "Vela Arms", area: "Eastside North", x: 299, z: -90 },
+  { name: "Vela Arms", area: "Eastgate", x: 519, z: 20 },
+  { name: "Vela Arms", area: "Marina District", x: 369, z: 460 },
+];
+
+/** Inside a shop's walls, give or take `m` metres. */
+export function shopAt(x: number, z: number, m = 0): number {
+  return SHOPS.findIndex((s) => Math.abs(x - s.x) < SHOP.w / 2 + m && Math.abs(z - s.z) < SHOP.d / 2 + m);
+}
+
+/** Landing pads and what each is there for. Roof pads take their height from the building. */
+export interface HelipadSite {
+  name: string;
+  why: string;
+  x: number;
+  z: number;
+  r: number;
+  roof: boolean;
+}
+export const HELIPADS = {
+  hospital: { name: "Hospital helipad", why: "Emergency patients, straight to the trauma ward", x: 397, z: -139, r: 7.4, roof: true },
+  tower: { name: "Bayline Tower helipad", why: "Executive transfers for the business district", x: 33.4, z: -36.6, r: 8, roof: true },
+  hotel: { name: "Hotel Solana helipad", why: "Resort guests from the airport", x: -299, z: 220, r: 7.6, roof: true },
+  beach: { name: "Bay Rescue helipad", why: "Lifeguard and sea rescue flights", x: -366.6, z: 285, r: 8, roof: false },
+  freight: { name: "Eastgate freight helipad", why: "Urgent cargo for the industrial yards", x: 520.5, z: 449, r: 9, roof: false },
+} as const satisfies Record<string, HelipadSite>;
+/** Top of the beach pad's concrete, above the sand. */
+export const BEACH_PAD_Y = 0.3;
+
 /** Half-extent (metres) of the square world map. */
 export const MAP_EXTENT = 960;
 

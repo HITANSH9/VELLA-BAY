@@ -1,15 +1,17 @@
 import * as THREE from "three";
+import { buildHelipad } from "./helipads";
+import { buildShops } from "./armory";
 import { buildAttractions } from "./attractions";
 import { Builder, rectAt, type Rect } from "./buildings";
 import { ColliderGrid } from "./collision";
 import { buildEnvironment } from "./environment";
 import { ChunkedGeo, WHITE, rgb, type RGB } from "./geo";
 import { buildPavements, buildStreets, buildTerrain } from "./ground";
-import { BLOCK_KINDS, CITY, KERB, RING, RING_JUNCTIONS, SPAWN, isRoadAt } from "./layout";
+import { BLOCK_KINDS, CITY, KERB, RING, RING_JUNCTIONS, SPAWN, isRoadAt, HELIPADS } from "./layout";
 import type { InstancePool, PoolItem } from "./pools";
 import { PropField, buildProps } from "./props";
 import { advanceSignals } from "./signals";
-import { coastX, mulberry32, terrainHeight } from "./terrain";
+import { coastX, mulberry32, terrainHeight, padY } from "./terrain";
 import { buildArtLibrary, makeSignMaterial, type SignOptions } from "./textures";
 import { buildVegetation } from "./vegetation";
 
@@ -74,7 +76,13 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
   /*  Block recipes                                                    */
   /* ================================================================ */
 
-  const downtown = (cx: number, cz: number, flagship: boolean): void => {
+  /** Lift head and stairs for a roof that is otherwise kept clear for helicopters. */
+  const roofAccess = (x: number, z: number, y: number): void => {
+    geo.at("plain", x, z).box(x, y, z, 3.2, 2.5, 3.4, [0.8, 0.75, 0.68], { uv: 12.8 });
+    geo.at("metal", x, z).box(x, y, z + 1.72, 1.1, 2.1, 0.06, rgb("#4a5254"));
+  };
+
+  const downtown = (cx: number, cz: number, flagship: boolean, bayline = false): void => {
     [[-1, -1], [1, -1], [-1, 1], [1, 1]].forEach(([sx, sz], i) => {
       const r = rectAt(cx + sx * 21.6, cz + sz * 21.6, 11, 11);
       if (flagship && i === 0) {
@@ -85,6 +93,13 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
         for (const [dx, dz, rot] of [[0, 11.6, 0], [0, -11.6, Math.PI], [11.6, 0, Math.PI / 2], [-11.6, 0, -Math.PI / 2]]) {
           letters("VELA", x + dx, y - 9, z + dz, 15, 4.6, rot, { transparent: true, fg: "#fff0cf" });
         }
+        return;
+      }
+      if (bayline && i === 0) {
+        const p = HELIPADS.tower, y = city.slab(r, 17, "deco", [], "lobby", true);
+        buildHelipad(group, geo, p, y + 1.15, [p.x + 9, p.z - 9], { plinth: 1.1 });
+        roofAccess(p.x - 13, p.z + 13, y);
+        for (const [dz, rot] of [[17.9, 0], [-17.9, Math.PI]]) letters("BAYLINE", p.x, y - 3, p.z + dz, 17, 3.6, rot, { transparent: true, fg: "#fff0cf" });
         return;
       }
       const k = rnd();
@@ -107,7 +122,12 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
   const HOTELS: Record<number, [string, "deco" | "stucco"]> = { 1: ["THE VESPER", "deco"], 3: ["HOTEL SOLANA", "deco"], 5: ["DUNES INN", "stucco"] };
   const hotel = (cx: number, cz: number, row: number): void => {
     const [name, style] = HOTELS[row];
-    const top = city.slab(rectAt(cx - 24, cz, 10, 22), row === 5 ? 9 : 13, style, ["e", "w"], "lobby");
+    const top = city.slab(rectAt(cx - 24, cz, 10, 22), row === 5 ? 9 : 13, style, ["e", "w"], "lobby", row === 3);
+    if (row === 3) {
+      const p = HELIPADS.hotel;
+      buildHelipad(group, geo, p, top + 1.15, [p.x + 9, p.z + 10], { plinth: 1.1 });
+      roofAccess(p.x, p.z - 34, top);
+    }
     city.slab(rectAt(cx + 17.6, cz - 25.6, 13, 8), 4, style, ["s"], "shops");
     letters(name, cx - 41.2, top + 3.4, cz, 26, 5, -Math.PI / 2, { transparent: true, fg: "#fff2da" });
     letters(name, cx - 41.6, 5.9, cz, 10, 1.5, -Math.PI / 2, { bg: "#14211e", fg: "#f7e7c6" });
@@ -123,14 +143,15 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
   };
 
   const hospital = (cx: number, cz: number): void => {
-    const r = rectAt(cx, cz - 12.8, 23, 13), top = city.slab(r, 6, "concrete", [], "lobby");
+    const r = rectAt(cx, cz - 12.8, 23, 13), top = city.slab(r, 6, "concrete", [], "lobby", true);
     city.slab(rectAt(cx + 22.4, cz + 25.6, 9, 7), 2, "concrete", [], "lobby");
     letters("SANTA VELA HOSPITAL", cx, top + 0.9, cz + 8.4, 27, 2.8, 0, { bg: "#f3efe6", fg: "#8e2a22" });
     const g = geo.at("trim", cx, cz), red = rgb("#c23a2c");
     g.box(cx - 30, top - 5.4, cz + 8.2, 1.2, 4.2, 0.4, red);
     g.box(cx - 30, top - 3.9, cz + 8.21, 4.2, 1.2, 0.4, red);
-    g.cyl(cx + 12, top + 0.03, cz - 14, 7, 7, 0.24, 28, rgb("#6d7274"));
-    for (const [dx, w, d] of [[-2, 0.8, 5.4], [2, 0.8, 5.4], [0, 4, 0.8]]) g.box(cx + 12 + dx, top + 0.27, cz - 14, w, 0.03, d, WHITE);
+    buildHelipad(group, geo, HELIPADS.hospital, top + 1.15, [cx + 24, cz - 22], { cross: true, plinth: 1.1 });
+    roofAccess(cx + 1, cz - 14, top);
+    for (const dx of [-28, -20]) geo.at("metal", cx, cz).box(cx + dx, top + 0.02, cz - 14, 3.4, 1.5, 5, rgb("#a7acab"));
     for (let k = 0; k < 6; k++) trees.push({ x: cx - 36 + k * 8, y: KERB, z: cz + 22 + (k % 2) * 9 });
   };
 
@@ -178,11 +199,13 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) for (const d of [32, 39]) trees.push({ x: cx + sx * d, y: KERB, z: cz + sz * 36 });
   };
 
-  const industrial = (cx: number, cz: number): void => {
+  const industrial = (cx: number, cz: number, pad: boolean): void => {
     city.shed(rectAt(cx - 20.8, cz - 20.8, 12, 12), 9);
     city.shed(rectAt(cx + 22.4, cz - 17.6, 11, 14), 11);
     city.shed(rectAt(cx - 16, cz + 24, 15, 10), 8);
     const tones = [0xb5482e, 0x2f6a78, 0xc99a3a, 0x5b6b3f, 0x7c8488];
+    // One yard gives up its container stacks for the freight helipad.
+    if (pad) return;
     for (let k = 0; k < 5; k++) {
       const x = cx + 14.5 + k * 5, z = cz + 23;
       for (let h = 0; h < 1 + Math.floor(rnd() * 3); h++) containers.push({ x, y: KERB + h * 2.6, z, rot: 0, s: 1, tint: pick(tones) });
@@ -238,14 +261,14 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
     for (let c = 0; c < CITY.blockCX.length; c++) {
       const cx = CITY.blockCX[c], cz = CITY.blockCZ[r];
       switch (BLOCK_KINDS[r][c]) {
-        case "downtown": downtown(cx, cz, c === 2 && r === 1); break;
+        case "downtown": downtown(cx, cz, c === 2 && r === 1, c === 3 && r === 1); break;
         case "towers": towers(cx, cz); break;
         case "hotel": hotel(cx, cz, r); break;
         case "hospital": hospital(cx, cz); break;
         case "mall": mall(cx, cz); break;
         case "arena": arena(cx, cz); break;
         case "parking": parking(cx, cz); break;
-        case "industrial": industrial(cx, cz); break;
+        case "industrial": industrial(cx, cz, r === 5 && c === 7); break;
         case "parkLaurel": park(cx, cz, "LAUREL PARK", true); break;
         case "parkPalm": park(cx, cz, "PALM GROVE", false); break;
         case "parkMarina": park(cx, cz, "MARINA GREEN", false); break;
@@ -278,14 +301,15 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
     kerbCar(CITY.xs[i] + 8 + s, z - 6.6, -Math.PI / 2);
   }
 
+  const onPad = (x: number, z: number): boolean => Math.hypot(x - HELIPADS.beach.x, z - HELIPADS.beach.z) < 13 || (Math.abs(x - HELIPADS.beach.x) < 7 && Math.abs(z - HELIPADS.beach.z - 13.4) < 5);
   const sandy = (x: number, z: number, m: number): boolean => {
     for (const dx of [-m, m]) for (const dz of [-m, m]) if (isRoadAt(x + dx, z + dz)) return false;
     return x > coastX(z) + 17 && Math.abs(z - 205) > 13;
   };
-  for (let z = -184; z < 488; z += 15) if (RING_JUNCTIONS.west.every((j) => Math.abs(z - j) > 11) && Math.abs(z - 205) > 9) palms.push({ x: -353.6, y: 0, z, s: 1.05 });
+  for (let z = -184; z < 488; z += 15) if (RING_JUNCTIONS.west.every((j) => Math.abs(z - j) > 11) && Math.abs(z - 205) > 9 && !onPad(-355, z)) palms.push({ x: -353.6, y: 0, z, s: 1.05 });
   for (let k = 0; k < 190; k++) {
     const z = -230 + rnd() * 770, x = rnd() < 0.45 ? -374 + rnd() * 15 : coastX(z) + 20 + rnd() * 42;
-    if (x > -358 || !sandy(x, z, 2.6) || palms.some((p) => Math.hypot(p.x - x, p.z - z) < 6.5)) continue;
+    if (x > -358 || onPad(x, z) || !sandy(x, z, 2.6) || palms.some((p) => Math.hypot(p.x - x, p.z - z) < 6.5)) continue;
     if (k % 3 === 0) palms.push({ x, y: terrainHeight(x, z), z, s: 0.85 + rnd() * 0.35 });
     else if (k % 3 === 1) bushes.push({ x, y: terrainHeight(x, z), z });
   }
@@ -342,6 +366,31 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
     }
   });
 
+  // Bay Rescue: a pad on the sand, a hut beside it and boards to the promenade.
+  {
+    const p = HELIPADS.beach, y = padY(), hut = geo.at("trim", p.x, p.z), white = rgb("#f2ead8"), red = rgb("#c8372a");
+    buildHelipad(group, geo, p, y, [p.x + 7.6, p.z - 6.4], { plinth: 0.9 });
+    const hx = p.x + 1, hz = p.z + 13.4, hy = terrainHeight(hx, hz) - 0.1;
+    hut.box(hx, hy, hz, 5, 2.9, 3.4, white);
+    hut.box(hx, hy + 1.1, hz, 5.04, 0.5, 3.44, red);
+    hut.box(hx, hy + 2.9, hz, 5.6, 0.16, 4, red, { bottom: true });
+    hut.box(hx - 1.2, hy, hz - 1.72, 1, 2.1, 0.06, rgb("#2d4a52"));
+    geo.at("glassBlue", hx, hz).box(hx + 1.1, hy + 1.72, hz - 1.72, 1.7, 0.85, 0.05, WHITE);
+    letters("BAY RESCUE", hx, hy + 3.5, hz - 2.02, 4.8, 0.82, Math.PI, { bg: "#c8372a", fg: "#fff4e0" });
+    city.solid({ x0: hx - 2.5, x1: hx + 2.5, z0: hz - 1.7, z1: hz + 1.7 }, 3.2);
+  }
+  // Freight pad beside the container stacks.
+  {
+    const p = HELIPADS.freight, y = KERB + 0.05, g = geo.at("trim", p.x, p.z);
+    buildHelipad(group, geo, p, y, [p.x - 11.4, p.z - 10.5], { plinth: 0.05 });
+    for (const [dx, dz] of [[-11.6, 6.5], [-11.6, 8.2]]) {
+      g.box(p.x + dx, KERB, p.z + dz, 1.3, 0.14, 1.3, rgb("#a27a4c"));
+      g.box(p.x + dx, KERB + 0.14, p.z + dz, 1.15, 1, 1.15, rgb("#c0935c"));
+      city.solid({ x0: p.x + dx - 0.6, x1: p.x + dx + 0.6, z0: p.z + dz - 0.6, z1: p.z + dz + 0.6 }, 1.3);
+    }
+  }
+  const shops = buildShops(group, city, (x, z, r) => field.add(x, z, r, true));
+
   geo.flush(group, art.city, new Set(["street", "streetEnd", "streetStop", "ring", "asphalt", "paving", "lawn", "plank", "sign"]));
 
   const street = buildProps(group, art, field, { escapes: city.escapes, tanks: city.tanks, units: city.units, containers, parkBenches }, rnd);
@@ -376,6 +425,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
       greenery.update(time);
       field.update(dt);
       street.update(dt, focus.x, focus.z);
+      shops.update(focus.x, focus.z);
       for (const p of pools) p.refresh(focus.x, focus.z, wide ? 2.2 : 1);
     },
   };

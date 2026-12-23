@@ -1,5 +1,5 @@
 import { Color } from "three";
-import { kerbAt } from "./layout";
+import {BEACH_PAD_Y, HELIPADS, kerbAt} from "./layout";
 
 /**
  * Vela Bay — terrain, coastline, biome colours and seeded randomness.
@@ -177,12 +177,25 @@ export function pierSurfaceY(x: number, z: number): number | null {
   return null;
 }
 
+let padTop: number | null = null;
+/** Height of the beach helipad's deck: level, clear of the highest sand under it. */
+export function padY(): number {
+  if (padTop !== null) return padTop;
+  const p = HELIPADS.beach;
+  let top = -9;
+  for (let k = 0; k < 24; k++) top = Math.max(top, terrainHeight(p.x + Math.sin(k) * p.r * ((k % 4) / 3), p.z + Math.cos(k) * p.r * ((k % 4) / 3)));
+  return (padTop = top + BEACH_PAD_Y);
+}
+
 /** Walkable / driveable surface height: pier, pavement or terrain. */
 export function groundY(x: number, z: number): number {
   const pier = pierSurfaceY(x, z);
   if (pier !== null) return pier;
   const k = kerbAt(x, z);
   if (k > 0) return k;
+  const pad = HELIPADS.beach, off = Math.hypot(x - pad.x, z - pad.z);
+  // The rescue pad is a low plinth with a ramped edge.
+  if (off < pad.r + 1.5) return Math.max(terrainHeight(x, z), padY() - Math.max(0, off - pad.r) * 0.25);
   return Math.max(terrainHeight(x, z), WATER_Y - 1.4);
 }
 

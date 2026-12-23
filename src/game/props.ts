@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { GeoBucket, rgb, type RGB } from "./geo";
-import { BLOCK_KINDS, CITY, KERB, RING, RING_JUNCTIONS } from "./layout";
+import { BLOCK_KINDS, CITY, KERB, RING, RING_JUNCTIONS, SHOPS } from "./layout";
 import { InstancePool, type PoolItem } from "./pools";
 import { lightFor, type Axis } from "./signals";
 import type { ArtLibrary } from "./textures";
@@ -349,6 +349,8 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
   const trees: Array<{ x: number; z: number }> = [];
   const it = (x: number, z: number, rot: number, s = 1): PoolItem => ({ x, y: KERB, z, rot, s });
 
+  // Nothing stands between a gun shop's door and the kerb.
+  const doorway = (x: number, z: number, wide = 3.4): boolean => SHOPS.some((s) => Math.abs(x - s.x) < wide && z > s.z && z < s.z + 14);
   for (let r = 0; r < CITY.blockCZ.length; r++) {
     for (let c = 0; c < CITY.blockCX.length; c++) {
       const cx = CITY.blockCX[c], cz = CITY.blockCZ[r], kind = BLOCK_KINDS[r][c];
@@ -359,14 +361,14 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
         const put = (list: PoolItem[], t: number, chance: number, off?: number, turn = 0): void => {
           if (rnd() < chance) {
             const [x, z] = p(t, off);
-            list.push(it(x, z, rot + turn));
+            if (!doorway(x, z)) list.push(it(x, z, rot + turn));
           }
         };
         put(lamps, -20, 1);
         put(lamps, 20, 1);
         for (const t of [-30, -9.5, 9.5, 30]) if (rnd() < leafy) {
           const [x, z] = p(t + (rnd() - 0.5) * 2, 45.4);
-          trees.push({ x, z });
+          if (!doorway(x, z, 11)) trees.push({ x, z });
         }
         put(bins, -34, 0.55);
         put(bins, 25.5, 0.4);

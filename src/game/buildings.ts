@@ -342,8 +342,8 @@ export class Builder {
     return y + 11;
   }
 
-  /** Post-war slab with ribbon windows and optional balconies on two sides. */
-  slab(r: Rect, floors: number, style: FacadeStyle, balconies: Side[], ground: "shops" | "lobby"): number {
+  /** Post-war slab with ribbon windows and optional balconies on two sides. `clear` leaves the roof free for a landing pad. */
+  slab(r: Rect, floors: number, style: FacadeStyle, balconies: Side[], ground: "shops" | "lobby", clear = false): number {
     const tint = mul(rgb(this.pick(WASHES[style] ?? ["#ffffff", "#ece6da", "#dfe4e4"])), 0.96);
     const trim = tintTo(TRIM_BASE, "#d8d3c8");
     const f = FACADES[style];
@@ -367,7 +367,7 @@ export class Builder {
     this.ledge(r, ALL_FRONT, top - 0.14, 0.3, 0.34, trim);
     this.parapet(r, top, 1, trim, "trim");
     this.roof(r, top + 0.02);
-    this.rooftop(r, top + 0.02, true, ALL_FRONT);
+    if (!clear) this.rooftop(r, top + 0.02, true, ALL_FRONT);
     this.solid(r, top + 1);
     return top;
   }

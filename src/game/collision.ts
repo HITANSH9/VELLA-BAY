@@ -26,7 +26,8 @@ export class ColliderGrid {
     return Math.floor((v + 2000) / this.size);
   }
 
-  near(x: number, z: number, r: number, fn: (c: Collider) => void): void {
+  /** Boxes that start above head height (ceilings) only matter to rays. */
+  near(x: number, z: number, r: number, fn: (c: Collider) => void, overhead = false): void {
     this.tick++;
     for (let a = this.cell(x - r); a <= this.cell(x + r); a++) {
       for (let b = this.cell(z - r); b <= this.cell(z + r); b++) {
@@ -36,6 +37,7 @@ export class ColliderGrid {
           if (this.stamp[i] === this.tick) continue;
           this.stamp[i] = this.tick;
           const c = this.all[i];
+          if (!overhead && c.minY > 2.6) continue;
           if (x + r > c.minX && x - r < c.maxX && z + r > c.minZ && z - r < c.maxZ) fn(c);
         }
       }
@@ -75,7 +77,7 @@ export class ColliderGrid {
         this.normal.y = Math.abs(axis) === 2 ? Math.sign(axis) : 0;
         this.normal.z = Math.abs(axis) === 3 ? Math.sign(axis) : 0;
       }
-    });
+    }, true);
     return best;
   }
 }
