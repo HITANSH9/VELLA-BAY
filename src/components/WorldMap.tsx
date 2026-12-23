@@ -1,7 +1,8 @@
+import MealIcon from "@/components/MealIcon";
 import PistolIcon from "@/components/PistolIcon";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { HELIPADS, MAP_EXTENT, SHOPS } from "@/game/layout";
-import { drawArrow, drawLabels, drawPad, drawPin, drawPistol, drawRoute, getBaseMap } from "@/game/mapcanvas";
+import { HELIPADS, MAP_EXTENT, VENUES } from "@/game/layout";
+import { drawArrow, drawLabels, drawMeal, drawPad, drawPin, drawPistol, drawRoute, getBaseMap } from "@/game/mapcanvas";
 import type { OpenWorldGame } from "@/game/engine";
 
 interface WorldMapProps {
@@ -136,7 +137,7 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
       drawLabels(ctx, toScreen, zoom, dpr);
       const mark = Math.min(1.5, Math.max(0.85, zoom ** 0.4)) * dpr;
       for (const p of Object.values(HELIPADS)) drawPad(ctx, ...toScreen(p.x, p.z), 8 * mark, zoom > 1.25 ? p.name : "", dpr);
-      for (const s of SHOPS) drawPistol(ctx, ...toScreen(s.x, s.z), 14 * mark, 1, zoom > 0.7 ? s.name : "", dpr);
+      for (const s of VENUES) (s.kind === "guns" ? drawPistol : drawMeal)(ctx, ...toScreen(s.x, s.z), 14 * mark, 1, zoom > 0.7 ? s.name : "", dpr);
       if (snap.waypoint) {
         const [wx, wy] = toScreen(snap.waypoint.x, snap.waypoint.z);
         drawPin(ctx, wx, wy, 11 * dpr, time);
@@ -334,6 +335,10 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
             <span className="inline-flex items-center gap-1.5">
               <PistolIcon className="h-3 w-4 text-gold" />
               Gun shop
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <MealIcon className="h-3.5 w-3.5 text-[#ff8f78]" />
+              Food
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="grid h-3.5 w-3.5 place-items-center rounded-full border border-cream/70 text-[8px] leading-none text-cream">H</span>

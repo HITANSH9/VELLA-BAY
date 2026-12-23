@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Armory from "@/components/Armory";
+import Diner from "@/components/Diner";
 import GameCanvas from "@/components/GameCanvas";
 import Hud from "@/components/Hud";
 import HelpModal from "@/components/HelpModal";
 import Intro from "@/components/Intro";
 import TouchControls from "@/components/TouchControls";
+import WeaponWheel from "@/components/WeaponWheel";
 import WorldMap from "@/components/WorldMap";
 import type { OpenWorldGame, Telemetry } from "@/game/engine";
 import { getBaseMap } from "@/game/mapcanvas";
@@ -41,7 +43,10 @@ const INITIAL_TELEMETRY: Telemetry = {
   cash: 0,
   armour: 0,
   owned: ["fists", "pistol"],
-  shopping: false,
+  shopping: null,
+  fed: 0,
+  energy: 0,
+  eating: null,
   healthFlash: 0,
   crashCount: 0,
   feed: [],
@@ -104,7 +109,7 @@ export default function App() {
 
   /* The simulation pauses while any overlay is open. */
   useEffect(() => {
-    gameRef.current?.setPaused(helpOpen || mapOpen || telemetry.shopping);
+    gameRef.current?.setPaused(helpOpen || mapOpen || telemetry.shopping !== null);
   }, [helpOpen, mapOpen, telemetry.shopping]);
 
   const handleStart = useCallback(async (): Promise<void> => {
@@ -181,7 +186,9 @@ export default function App() {
           <Hud game={game} telemetry={telemetry} isTouch={isTouch} onOpenHelp={openHelp} onOpenMap={openMap} />
           {isTouch && !mapOpen && !telemetry.shopping && <TouchControls game={game} telemetry={telemetry} />}
           {mapOpen && <WorldMap game={game} onClose={closeMap} />}
-          {telemetry.shopping && <Armory game={game} onClose={closeShop} />}
+          {telemetry.shopping === "guns" && <Armory game={game} onClose={closeShop} />}
+          {telemetry.shopping === "food" && <Diner game={game} onClose={closeShop} />}
+          <WeaponWheel game={game} />
           {helpOpen && <HelpModal
             onClose={closeHelp}
             quality={game.getQuality()}

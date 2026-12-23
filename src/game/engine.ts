@@ -5,7 +5,9 @@ import { animateCharacter, createCharacterRig, type CharacterRig } from "./chara
 import { stepCar } from "./driving";
 import { EffectsSystem, type SkidEnd } from "./effects";
 import { HAZE } from "./environment";
-import { PIER, RING, SPAWN, WORLD_BOUNDS, isFirmAt, isRoadAt, SHOP, SHOPS, shopAt } from "./layout";
+import { PIER, RING, SPAWN, WORLD_BOUNDS, isFirmAt, isRoadAt, SHOP, VENUES, shopAt, venueLocal, type VenueId } from "./layout";
+import { dishGeometry, dishMaterial, sliceGeometry } from "./dishes";
+import { EATERIES, ENERGY_MAX, ENERGY_PACE, FED_MAX, MEAL, RECOVER, type Dish, type DishId } from "./food";
 import { setMapFootprints, streetAt } from "./mapcanvas";
 import { LOSE_SIGHT, POLICE, NpcSystem, type Agent, type Hitter, type NpcDialogue, type NpcEvent } from "./npcs";
 import { PickupSystem } from "./pickups";
@@ -89,8 +91,12 @@ export interface Telemetry {
   /** Body armour left, 0..100. */
   armour: number;
   owned: WeaponId[];
-  /** The shop screen is open. */
-  shopping: boolean;
+  /** Which kind of counter the player is being served at. */
+  shopping: "guns" | "food" | null;
+  /** Seconds left of quicker recovery and of quicker feet, and what is being eaten. */
+  fed: number;
+  energy: number;
+  eating: { name: string; done: number; drink: boolean } | null;
   /** Fades from 1 after the player is hurt. */
   healthFlash: number;
   crashCount: number;
@@ -122,6 +128,29 @@ export interface ShopView {
   guns: Array<{ id: GunId; owned: boolean; mag: number; reserve: number; room: number }>;
 }
 
+export interface MenuView {
+  id: VenueId;
+  name: string;
+  area: string;
+  cash: number;
+  hp: number;
+  fed: number;
+  energy: number;
+}
+
+/** The weapon wheel, read every frame by its overlay; the same object is reused. */
+export interface WheelView {
+  open: boolean;
+  /** Only what the player owns, clockwise from the bottom. */
+  slots: Array<{ id: WeaponId; mag: number; reserve: number; angle: number }>;
+  /** Under the pointer, or null in the middle. */
+  pick: WeaponId;
+  held: WeaponId;
+  /** Pointer, in pixels from the centre of the screen. */
+  x: number;
+  y: number;
+}
+
 export type ShopItem = `gun:${GunId}` | `box:${GunId}` | `fill:${GunId}` | "armour" | "aid";
 
 export type DownBy = "police" | "fight" | "blast";
@@ -139,10 +168,20 @@ const BUFFER = 0.16;
 const FUSE = 4.5;
 /** Sidestep, m/s. */
 const DODGE_SPEED = 8.5;
+/** Weapon wheel: how slowly the world runs while it is open, and the pixels around its centre that pick nothing. */
+const WHEEL_TIME = 0.14;
+const WHEEL_DEAD = 34;
+/** Screen angle of slot `i` of `n`, clockwise from straight up. The first one, bare hands, sits at the bottom. */
+const wheelAngle = (i: number, n: number): number => Math.PI + (i / n) * Math.PI * 2;
+/** Mouthfuls per meal. */
+const BITES = 5;
 const BLAST = 8;
 /** Seconds a burnt-out car stays, and the limit when the player is looking at it. */
 const WRECK_LIFE = 75;
 const WRECK_SEEN = 120;
+
+/** 0..1: how near the mouth the hand is, `t` mouthfuls in. */
+export const lifted = (t: number): number => Math.max(0, Math.sin((t - Math.floor(t)) * Math.PI)) ** 2;
 
 interface ShotHit {
   t: number;
@@ -257,6 +296,16 @@ export class OpenWorldGame {
   /** The shop whose counter the player is at, and the one whose screen is open. */
   private counter = -1;
   private shop = -1;
+  private relock = false;
+  /* eating */
+  private fed = 0;
+  private energy = 0;
+  private meal: { dish: Dish; t: number; healed: number; bites: number } | null = null;
+  private readonly plate = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(new THREE.BufferGeometry(), dishMaterial());
+  private readonly grip = new THREE.Vector3();
+  /* weapon wheel */
+  private readonly wheel: WheelView = { open: false, slots: [], pick: "fists", held: "fists", x: 0, y: 0 };
+  private pace = 1;
   /** Raising the weapon after a switch. */
   private drawT = 0;
   /** Time left on a remembered trigger pull. */
@@ -351,6 +400,9 @@ export class OpenWorldGame {
 
     this.rig = createCharacterRig();
     this.scene.add(this.rig.root);
+    this.plate.castShadow = true;
+    this.plate.visible = false;
+    this.rig.root.add(this.plate);
     this.pos.y = groundY(this.pos.x, this.pos.z);
 
     this.fleet = new Fleet(this.scene, soft);
@@ -479,6 +531,11 @@ export class OpenWorldGame {
 
   private readonly onKey = (e: KeyboardEvent): void => {
     if (this.phase !== "playing" || this.paused) return;
+    if (e.code === "AltLeft" || e.code === "AltRight") {
+      e.preventDefault();
+      if (!e.repeat) this.openWheel();
+      return;
+    }
     if (!/^(Key[WASDEGHFCVZXRQ]|Digit[1-4]|Comma|Period|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space)$/.test(e.code)) return;
     e.preventDefault();
     this.wakeAudio();
@@ -491,6 +548,7 @@ export class OpenWorldGame {
       if (!e.repeat) this.pressT = BUFFER;
       return;
     }
+    if (this.wheel.open && /^(KeyQ|Digit)/.test(e.code)) return;
     if (e.code === "KeyQ") return void (e.repeat || this.selectWeapon(this.lastGun));
     if (e.code.startsWith("Digit")) {
       const slot = Number(e.code.slice(5)) - 1;
@@ -502,6 +560,11 @@ export class OpenWorldGame {
   };
 
   private readonly onKeyUp = (e: KeyboardEvent): void => {
+    if (e.code === "AltLeft" || e.code === "AltRight") {
+      // Left alone, a lone Alt moves the focus to the browser's own menu.
+      if (this.phase === "playing") e.preventDefault();
+      this.closeWheel(true);
+    }
     if (e.code === "KeyF") this.keyFire = false;
     this.keys.delete(e.code);
   };
@@ -509,6 +572,7 @@ export class OpenWorldGame {
   private readonly onMouseDown = (e: MouseEvent): void => {
     if (this.phase !== "playing" || this.paused) return;
     if (document.pointerLockElement !== this.renderer.domElement || performance.now() < this.noFire) return;
+    if (this.wheel.open) return;
     if (e.button === 0) {
       this.fireHeld = true;
       this.pressT = BUFFER;
@@ -541,6 +605,7 @@ export class OpenWorldGame {
     this.touchRun = this.touchBrake = false;
     this.fireHeld = this.keyFire = this.aimHeld = false;
     this.pressT = 0;
+    this.closeWheel(false);
   };
 
   private axis(neg: string, neg2: string, pos: string, pos2: string, extra: number): number {
@@ -608,6 +673,68 @@ export class OpenWorldGame {
     if (this.phase === "playing" && !this.paused) this.cam.look(dx * 1.5, dy * 1.5);
   }
 
+  /* ---------------- weapon wheel ---------------- */
+
+  /** Time slows and the mouse moves over the wheel instead of the view, until it is let go. */
+  openWheel(): void {
+    if (this.phase !== "playing" || this.paused || this.down || this.wheel.open) return;
+    if (this.car) return this.say("Weapons stay put while you drive");
+    const w = this.wheel, have = SLOTS.filter((id) => this.owned.has(id));
+    w.open = true;
+    w.slots = have.map((id, i) => ({ id, mag: this.mags[id].mag, reserve: this.mags[id].reserve, angle: wheelAngle(i, have.length) }));
+    w.pick = w.held = this.weapon;
+    w.x = w.y = 0;
+    this.fireHeld = this.keyFire = false;
+    this.pressT = 0;
+    this.cam.divert = (e) => {
+      if (e.pointerType === "touch") return;
+      if (this.cam.mouseLooking) this.steerWheel(e.movementX || 0, e.movementY || 0);
+      else {
+        const b = this.renderer.domElement.getBoundingClientRect();
+        this.pointWheel(e.clientX - b.left - b.width / 2, e.clientY - b.top - b.height / 2);
+      }
+    };
+    this.wakeAudio();
+    this.sfx.wheel(true);
+  }
+
+  /** Move the wheel's pointer by some pixels. */
+  steerWheel(dx: number, dy: number): void {
+    if (this.wheel.open) this.pointWheel(this.wheel.x + dx, this.wheel.y + dy);
+  }
+
+  private pointWheel(x: number, y: number): void {
+    const w = this.wheel, reach = Math.min(this.container.clientWidth, this.container.clientHeight) * 0.36, d = Math.hypot(x, y), k = d > reach ? reach / d : 1;
+    w.x = x * k;
+    w.y = y * k;
+    if (d < WHEEL_DEAD) return;
+    const at = Math.atan2(x, -y);
+    let best = 9, pick = w.pick;
+    for (const s of w.slots) {
+      const off = Math.abs(Math.atan2(Math.sin(at - s.angle), Math.cos(at - s.angle)));
+      if (off < best) {
+        best = off;
+        pick = s.id;
+      }
+    }
+    if (pick === w.pick) return;
+    w.pick = pick;
+    this.sfx.tick();
+  }
+
+  /** Let go: `take` equips whatever is lit up. */
+  closeWheel(take: boolean): void {
+    if (!this.wheel.open) return;
+    this.wheel.open = false;
+    this.cam.divert = null;
+    this.noFire = performance.now() + 120;
+    if (take) this.selectWeapon(this.wheel.pick);
+  }
+
+  getWheel(): WheelView {
+    return this.wheel;
+  }
+
   cycleWeapon(): void {
     if (this.phase !== "playing" || this.paused) return;
     const have = SLOTS.filter((id) => this.owned.has(id));
@@ -662,7 +789,7 @@ export class OpenWorldGame {
   }
 
   /* ================================================================ */
-  /*  Gun shops                                                        */
+  /*  Shops and restaurants                                            */
   /* ================================================================ */
 
   private findCounter(): void {
@@ -670,34 +797,95 @@ export class OpenWorldGame {
     if (this.car || this.down) return;
     const i = shopAt(this.pos.x, this.pos.z);
     if (i < 0) return;
-    const front = this.pos.z - SHOPS[i].z - SHOP.counterZ;
+    const front = venueLocal(VENUES[i], this.pos.x, this.pos.z)[1] - SHOP.counterZ;
     if (front > 0 && front < 2.4) this.counter = i;
   }
 
   private openShop(): void {
-    const state = this.npcs.clerkAt(this.counter);
-    if (state !== "ready") return this.say(state === "gone" ? "Nobody at the counter · come back shortly" : "The clerk is hiding · put the gun away");
+    const state = this.npcs.clerkAt(this.counter), food = VENUES[this.counter].kind === "food";
+    if (this.meal) return this.say("Finish what you've got first");
+    if (state !== "ready") return this.say(state === "gone" ? "Nobody at the counter · come back shortly" : `The ${food ? "cook" : "clerk"} is hiding · put the gun away`);
     this.shop = this.counter;
     this.release();
+    this.relock = this.cam.mouseLooking;
     this.cam.releaseLock();
     this.wakeAudio();
-    this.sfx.till();
+    if (food) this.sfx.bell();
+    else this.sfx.till();
   }
 
   closeShop(): void {
     if (this.shop < 0) return;
-    this.npcs.serve(this.shop, ["Mind how you go.", "Come back when you run dry.", "Safety on until you're outside."][Math.floor(Math.random() * 3)]);
+    const lines = EATERIES[VENUES[this.shop].id]?.goodbye ?? ["Mind how you go.", "Come back when you run dry.", "Safety on until you're outside."];
+    this.npcs.serve(this.shop, lines[Math.floor(Math.random() * lines.length)]);
     this.shop = -1;
     this.noFire = performance.now() + 250;
+    // The click that leaves the counter also hands the mouse back to the camera, if it had it before.
+    if (this.relock) this.cam.requestLock(true);
   }
 
   getShop(): ShopView | null {
-    const s = SHOPS[this.shop];
-    if (!s) return null;
+    const s = VENUES[this.shop];
+    if (s?.kind !== "guns") return null;
     return {
       name: s.name, area: s.area, cash: this.cash, hp: Math.round(this.playerHp), armour: Math.round(this.armour),
       guns: GUNS.map((id) => ({ id, owned: this.owned.has(id), mag: this.mags[id].mag, reserve: this.mags[id].reserve, room: WEAPONS[id].maxReserve - this.mags[id].reserve })),
     };
+  }
+
+  getMenu(): MenuView | null {
+    const s = VENUES[this.shop];
+    if (s?.kind !== "food") return null;
+    return { id: s.id, name: s.name, area: s.area, cash: this.cash, hp: Math.round(this.playerHp), fed: this.fed, energy: this.energy };
+  }
+
+  /** Pay for a dish and start on it; the screen closes and the hero eats where he stands. */
+  order(id: DishId): { ok: boolean; text: string } {
+    const dish = EATERIES[VENUES[this.shop]?.id]?.menu.find((d) => d.id === id);
+    if (!dish) return { ok: false, text: "Not on the menu" };
+    if (dish.price > this.cash) {
+      this.sfx.dry();
+      return { ok: false, text: `$${dish.price - this.cash} short` };
+    }
+    this.cash -= dish.price;
+    this.sfx.till();
+    this.meal = { dish, t: 0, healed: 0, bites: 0 };
+    this.plate.geometry = id === "margherita" ? sliceGeometry() : dishGeometry(id);
+    this.closeShop();
+    return { ok: true, text: dish.name };
+  }
+
+  /** Whatever is left goes down in one, so stopping early never wastes the money. */
+  private finishMeal(): void {
+    const m = this.meal;
+    if (!m) return;
+    this.meal = null;
+    this.playerHp = Math.min(100, this.playerHp + m.dish.heal - m.healed);
+    this.fed = Math.min(FED_MAX, this.fed + m.dish.fed);
+    this.energy = Math.min(ENERGY_MAX, this.energy + m.dish.energy);
+    this.say(m.dish.fed && m.dish.energy ? "Well fed and full of energy" : m.dish.fed ? "Well fed · you recover faster" : "Full of energy · you move faster");
+    this.sfx.pickup();
+  }
+
+  private digest(dt: number): void {
+    this.fed = Math.max(0, this.fed - dt);
+    this.energy = Math.max(0, this.energy - dt);
+    const m = this.meal;
+    if (!m) return;
+    if (this.down) return void (this.meal = null);
+    if (this.car || this.aimHeld || this.fireHeld || this.keyFire || this.swing || this.touchAimT > 0) return this.finishMeal();
+    m.t += dt;
+    const done = Math.min(1, m.t / MEAL), heal = m.dish.heal * done - m.healed;
+    this.playerHp = Math.min(100, this.playerHp + heal);
+    m.healed += heal;
+    // One sound per mouthful, as the hand reaches the mouth.
+    const bites = Math.floor((m.t / MEAL) * BITES + 0.5);
+    if (bites > m.bites && bites <= BITES) {
+      m.bites = bites;
+      if (m.dish.kind === "drink") this.sfx.sip();
+      else this.sfx.bite();
+    }
+    if (done >= 1) this.finishMeal();
   }
 
   /** What one purchase costs right now, and how many rounds come with it. Null when there is no use for it. */
@@ -969,7 +1157,7 @@ export class OpenWorldGame {
     const m = Math.min(1, Math.hypot(ix, iz)), facing = this.facing, run = !facing && (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.touchRun);
     const wade = pierSurfaceY(this.pos.x, this.pos.z) === null && terrainHeight(this.pos.x, this.pos.z) < WATER_Y - 0.2 ? 0.5 : 1;
     const pace = this.swing ? 1.1 : this.aiming ? 2.1 : this.guarding ? 2 : 3.4;
-    const top = (run ? 6.6 : pace) * wade * m;
+    const top = (run && !this.meal ? 6.6 : pace) * (this.energy > 0 ? ENERGY_PACE : 1) * wade * m;
     const l = Math.hypot(ix, iz) || 1, wx = ((s * iz - c * ix) / l) * top, wz = ((c * iz + s * ix) / l) * top;
     // A punch steps in at its own speed until the fist lands.
     this.dodgeT = Math.max(0, this.dodgeT - dt);
@@ -1418,6 +1606,7 @@ export class OpenWorldGame {
 
   private selectWeapon(id: WeaponId): void {
     if (id === this.weapon || this.down) return;
+    if (this.owned.has(id)) this.finishMeal();
     if (!this.owned.has(id)) return this.say(`No ${WEAPONS[id].name} yet · sold at Vela Arms`);
     this.lastGun = this.weapon;
     this.weapon = id;
@@ -1572,6 +1761,8 @@ export class OpenWorldGame {
     this.healthFlash = this.flinch = this.bloom = 0;
     this.reloadT = 0;
     this.wounds.length = 0;
+    this.meal = null;
+    this.fed = this.energy = 0;
     this.npcs.standDown();
     this.pos.set(SPAWN.x, groundY(SPAWN.x, SPAWN.z), SPAWN.z);
     this.yaw = SPAWN.yaw;
@@ -1624,6 +1815,7 @@ export class OpenWorldGame {
       this.heat = Math.max(0, this.heat - 5 * dt);
       this.syncWanted();
     }
+    this.digest(dt);
     this.pickups.update(dt, this.pos.x, this.pos.z, this.car || this.down ? null : (n) => this.earn(n, "Cash"));
     this.view.over = "none";
     if (this.down) {
@@ -1632,7 +1824,7 @@ export class OpenWorldGame {
       if (this.downT <= 0) this.respawn();
       return;
     }
-    if (this.playerHp < 100 && performance.now() - this.hurtAt > 5000) this.playerHp = Math.min(100, this.playerHp + 7 * dt);
+    if (this.playerHp < 100 && performance.now() - this.hurtAt > (this.fed > 0 ? RECOVER.fedWait : RECOVER.wait) * 1000) this.playerHp = Math.min(100, this.playerHp + (this.fed > 0 ? RECOVER.fedRate : RECOVER.rate) * dt);
     if (this.touchCombat && gun && held) this.touchAimT = 0.9;
     this.aiming = gun && (this.aimHeld || this.touchAimT > 0);
     if (this.car) {
@@ -2123,7 +2315,7 @@ export class OpenWorldGame {
     this.heroKick = Math.max(0, this.heroKick - dt * 8);
     if (this.car) return;
     const w = WEAPONS[this.weapon], speed = Math.hypot(this.walkX, this.walkZ), s = this.swing, def = s ? COMBO[s.step] : null;
-    const gun = w.kind === "gun" && !this.down ? (this.weapon as GunId) : null, t = this.sinceShot;
+    const gun = w.kind === "gun" && !this.down && !this.meal ? (this.weapon as GunId) : null, t = this.sinceShot;
     // The pump comes back after the shot; a slide snaps, and stays open on an empty magazine.
     const cycle = w.shells ? (t > 0.2 && t < 0.58 ? Math.sin(((t - 0.2) / 0.38) * Math.PI) : 0) : this.mags[this.weapon].mag === 0 && this.reloadT <= 0 && this.weapon === "pistol" ? 1 : Math.max(0, 1 - t / 0.07);
     const heading = speed > 0.4 ? Math.atan2(this.walkX, this.walkZ) - this.yaw : 0;
@@ -2146,15 +2338,34 @@ export class OpenWorldGame {
       block: this.guarding,
       swing: s && def ? { arm: def.arm, heavy: s.step === 2, t: Math.min(1, s.t / def.len), at: def.hit / def.len } : null,
       flinch: this.flinch,
+      eat: this.meal ? { held: this.meal.dish.held, t: (this.meal.t / MEAL) * BITES } : null,
     });
     this.rig.root.updateMatrixWorld(true);
+    this.carryMeal();
+  }
+
+  /** The food goes where the hands are, always the right way up. */
+  private carryMeal(): void {
+    const m = this.meal, o = this.plate, b = this.rig.bones;
+    o.visible = m !== null;
+    if (!m) return;
+    // A slice is thin: tip its face up, or it is a line from every angle but above.
+    const slice = m.dish.id === "margherita", tilt = slice ? 0.85 : 0.3;
+    const held = m.dish.held, done = m.t / MEAL, lift = lifted((m.t / MEAL) * BITES);
+    this.rig.root.worldToLocal(b[held === "plate" ? "handL" : "handR"].getWorldPosition(this.grip));
+    if (held === "plate") o.position.set(this.grip.x * 0.4, this.grip.y + 0.045, this.grip.z + 0.12);
+    else o.position.set(this.grip.x - 0.03 + 0.05 * lift, this.grip.y - (held === "cup" ? 0.06 : 0.015) + 0.035 * lift, this.grip.z + 0.055);
+    // Hand food disappears a bite at a time; a cup tips up to drink.
+    o.scale.setScalar(held === "hand" ? (1 - 0.55 * done) * (slice ? 1.25 : 1) : held === "plate" ? 0.86 : 1);
+    o.rotation.set(held === "cup" ? -0.75 * lift : held === "hand" ? tilt * (1 - 0.8 * lift) : 0, held === "hand" ? Math.PI : 0, held === "hand" ? 0.3 : 0);
+    o.updateMatrixWorld(true);
   }
 
   /** Live crosshair state, read by the overlay on every frame. */
   getCombatView(): CombatView {
     const v = this.view, w = WEAPONS[this.weapon], gun = w.kind === "gun" && !this.car && !this.down;
     v.weapon = this.weapon;
-    v.on = gun && this.phase === "playing" && !this.paused;
+    v.on = gun && this.phase === "playing" && !this.paused && !this.meal && !this.wheel.open;
     v.spread = gun ? (0.5 * Math.tan(this.cone(w))) / Math.tan((this.camera.fov * Math.PI) / 360) : 0;
     v.aim = this.aiming ? 1 : 0;
     v.reload = this.reloading;
@@ -2250,8 +2461,9 @@ export class OpenWorldGame {
     this.raf = requestAnimationFrame(this.tick);
     const real = Math.max(0.001, (now - this.last) / 1000);
     this.last = now;
-    // A heavy blow holds the frame for an instant.
-    const raw = this.hitStop > 0 ? real * 0.12 : real, dt = Math.min(raw, 0.05);
+    // A heavy blow holds the frame for an instant; the weapon wheel slows it for as long as it is up.
+    this.pace += ((this.wheel.open ? WHEEL_TIME : 1) - this.pace) * (1 - Math.exp(-14 * real));
+    const raw = (this.hitStop > 0 ? real * 0.12 : real) * this.pace, dt = Math.min(raw, 0.05);
     this.hitStop = Math.max(0, this.hitStop - real);
     if (this.phase === "playing" && this.paused) return;
     this.cam.setEnabled(this.phase === "playing" && !this.paused);
@@ -2305,6 +2517,7 @@ export class OpenWorldGame {
     }
     if (!this.car) this.findCar();
     this.findCounter();
+    if (this.down || this.car) this.closeWheel(false);
     this.combat(Math.min(raw, 0.25));
     this.burn(dt);
     this.effects.update(dt);
@@ -2330,7 +2543,7 @@ export class OpenWorldGame {
       vehicleName: v ? v.name : null,
       location: this.locationAt(x, z),
       street: streetAt(x, z),
-      prompt: v ? null : this.counter >= 0 ? `Shop at ${SHOPS[this.counter].name}` : this.near ? `Drive the ${this.near.v.name}` : null,
+      prompt: v ? null : this.counter >= 0 ? `${VENUES[this.counter].kind === "food" ? "Order" : "Shop"} at ${VENUES[this.counter].name}` : this.near ? `Drive the ${this.near.v.name}` : null,
       npcPrompt: who ? `Talk to ${who.label}` : null,
       dialogue: this.npcs.dialogue(),
       drifting: this.drifting,
@@ -2353,7 +2566,10 @@ export class OpenWorldGame {
       cash: this.cash,
       armour: Math.round(this.armour),
       owned: SLOTS.filter((id) => this.owned.has(id)),
-      shopping: this.shop >= 0,
+      shopping: VENUES[this.shop]?.kind ?? null,
+      fed: Math.ceil(this.fed),
+      energy: Math.ceil(this.energy),
+      eating: this.meal ? { name: this.meal.dish.name, done: Math.min(1, this.meal.t / MEAL), drink: this.meal.dish.kind === "drink" } : null,
       notice: now - this.notice.at < 1800 ? this.notice.text : null,
       healthFlash: this.healthFlash,
       crashCount: this.crashes,

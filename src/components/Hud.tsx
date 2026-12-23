@@ -1,3 +1,4 @@
+import MealIcon from "@/components/MealIcon";
 import PistolIcon from "@/components/PistolIcon";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
@@ -31,6 +32,8 @@ function HintItem({ keys, label }: { keys: string[]; label: string }) {
     </span>
   );
 }
+
+const clock = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 
 function formatDistance(m: number): string {
   return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
@@ -124,6 +127,22 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
             </div>
           )}
           <div className="mt-1.5 font-display text-[21px] leading-none tracking-[0.03em] tabular-nums text-[#9be08f] text-shadow-soft">${telemetry.cash.toLocaleString("en-US")}</div>
+          {(telemetry.fed > 0 || telemetry.energy > 0) && (
+            <div className={`mt-1.5 flex gap-1.5 text-[11px] font-bold tabular-nums ${isTouch ? "flex-col items-start" : ""}`}>
+              {telemetry.fed > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-ink/60 px-2 py-1 text-[#ffb3a1]" title="Well fed: you recover faster">
+                  <MealIcon className="h-3 w-3" />
+                  {clock(telemetry.fed)}
+                </span>
+              )}
+              {telemetry.energy > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-ink/60 px-2 py-1 text-[#8fe3f0]" title="Energy: you move faster">
+                  <svg viewBox="0 0 24 24" className="h-3 w-3" fill="currentColor" aria-hidden="true"><path d="M14 1L4 14h6.5L9 23l11-13.5h-7z" /></svg>
+                  {clock(telemetry.energy)}
+                </span>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -155,8 +174,8 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
               </div>
             )}
             <div className="mt-2 flex items-center gap-1">
-              {SLOTS.map((id, i) => (
-                <span key={id} className={`flex-1 rounded-md px-0.5 py-1 text-center text-[8px] font-extrabold uppercase tracking-[0.06em] ${telemetry.weapon === id ? "bg-gold text-ink" : telemetry.owned.includes(id) ? "bg-cream/10 text-cream/55" : "bg-cream/5 text-cream/20 line-through"}`}>
+              {SLOTS.map((id, i) => telemetry.owned.includes(id) && (
+                <span key={id} className={`flex-1 rounded-md px-0.5 py-1 text-center text-[8px] font-extrabold uppercase tracking-[0.06em] ${telemetry.weapon === id ? "bg-gold text-ink" : "bg-cream/10 text-cream/55"}`}>
                   {i + 1} {WEAPONS[id].name.split(" ")[0]}
                 </span>
               ))}
@@ -291,7 +310,7 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
 
       {/* ---------------- NPC dialogue ---------------- */}
       {telemetry.dialogue && (
-        <div className="animate-hud-in absolute bottom-[16rem] left-1/2 w-[calc(100vw-2rem)] max-w-[520px] -translate-x-1/2 sm:bottom-[8.8rem]">
+        <div className="animate-hud-in absolute bottom-[19.5rem] left-1/2 w-[calc(100vw-2rem)] max-w-[520px] -translate-x-1/2 sm:bottom-[8.8rem]">
           <div className="panel rounded-2xl px-4 py-3 shadow-[0_18px_50px_-22px_rgba(0,0,0,0.88)]">
             <div className="flex items-center justify-between gap-2 text-[9.5px] font-extrabold uppercase tracking-[0.18em]">
               <span
@@ -308,8 +327,18 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
         </div>
       )}
 
+      {/* ---------------- meal in hand ---------------- */}
+      {telemetry.eating && (
+        <div className={`absolute left-1/2 w-[190px] -translate-x-1/2 rounded-2xl panel px-4 py-2.5 ${isTouch ? "bottom-[25.5rem]" : "bottom-[5.4rem]"}`} role="status">
+          <div className="truncate text-center text-[12px] font-semibold text-cream/90">{telemetry.eating.drink ? "Drinking" : "Eating"} · {telemetry.eating.name}</div>
+          <div className="mt-2 h-1 overflow-hidden rounded-full bg-cream/12">
+            <div className="h-full rounded-full bg-[#ff8f78] transition-[width] duration-150 ease-linear" style={{ width: `${Math.round(telemetry.eating.done * 100)}%` }} />
+          </div>
+        </div>
+      )}
+
       {/* ---------------- interaction prompts (desktop) ---------------- */}
-      {(telemetry.prompt || telemetry.npcPrompt) && !inCar && (
+      {!telemetry.eating && (telemetry.prompt || telemetry.npcPrompt) && !inCar && (
         <div className="absolute bottom-[5.4rem] left-1/2 hidden -translate-x-1/2 items-center gap-2.5 sm:flex">
           {telemetry.prompt && (
             <div className="flex items-center gap-2.5 rounded-full panel px-4 py-2 shadow-[0_18px_50px_-24px_rgba(0,0,0,0.8)]">
@@ -367,7 +396,7 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
               </div>
             )}
           </button>
-          <div className="mt-2 hidden items-center gap-2.5 text-[9px] font-bold uppercase tracking-[0.16em] text-cream/50 sm:flex">
+          <div className="mt-2 hidden items-center gap-2.5 text-[9px] font-bold uppercase tracking-[0.16em] text-cream/50 sm:flex sm:w-max">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-gold" />
               You
@@ -383,6 +412,10 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
             <span className="inline-flex items-center gap-1.5">
               <PistolIcon className="h-2.5 w-3.5 text-gold" />
               Guns
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <MealIcon className="h-3 w-3 text-[#ff8f78]" />
+              Food
             </span>
           </div>
         </div>
@@ -469,7 +502,7 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
               <HintItem keys={["LMB"]} label={telemetry.armed ? "Fire" : "Punch"} />
               <HintItem keys={["RMB"]} label={telemetry.armed ? "Aim" : "Block"} />
               {telemetry.armed && <HintItem keys={["R"]} label="Reload" />}
-              <HintItem keys={["1", "4"]} label="Weapons" />
+              <HintItem keys={["Alt"]} label="Hold for guns" />
               <HintItem keys={["Q"]} label="Last" />
               <HintItem keys={["E"]} label="Drive" />
               <HintItem keys={["M"]} label="Map" />

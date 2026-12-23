@@ -2,7 +2,8 @@ import * as THREE from "three";
 import type { ColliderGrid } from "./collision";
 import { Crowd, capTone, makeLook, type Look, type Prop } from "./crowd";
 import { Pose, cadence, stride } from "./gait";
-import { BLOCK_KINDS, CITY, PIER, RING, RING_JUNCTIONS, SPAWN, WALK_OFF, isPark, isRoadAt, SHOP, SHOPS, shopAt } from "./layout";
+import { BLOCK_KINDS, CITY, PIER, RING, RING_JUNCTIONS, SPAWN, WALK_OFF, isPark, isRoadAt, SEATS, SHOP, VENUES, shopAt, venueWorld } from "./layout";
+import { EATERIES } from "./food";
 import { redTimeLeft, type Axis } from "./signals";
 import { WATER_Y, clamp, coastX, groundY, mulberry32 } from "./terrain";
 import { dampAngle, type RoadHazard } from "./traffic";
@@ -14,8 +15,8 @@ import type { BenchSpot, TowelSpot } from "./world";
  * have health: hit hard enough and they are out for good.
  */
 
-type State = "walk" | "jog" | "wait" | "phone" | "look" | "chat" | "photo" | "bench" | "sun" | "workout" | "dance" | "watch" | "greet" | "flee" | "down" | "up" | "out" | "chase" | "aim" | "brawl" | "dive" | "clerk";
-type Role = "stroller" | "shopper" | "commuter" | "jogger" | "photographer" | "chatter" | "bench" | "sunbather" | "workout" | "dancer" | "spectator" | "clerk";
+type State = "walk" | "jog" | "wait" | "phone" | "look" | "chat" | "photo" | "bench" | "sun" | "workout" | "dance" | "watch" | "greet" | "flee" | "down" | "up" | "out" | "chase" | "aim" | "brawl" | "dive" | "clerk" | "dine";
+type Role = "stroller" | "shopper" | "commuter" | "jogger" | "photographer" | "chatter" | "bench" | "sunbather" | "workout" | "dancer" | "spectator" | "clerk" | "diner";
 type Kind = "walk" | "park" | "board" | "pier";
 
 interface Link {
@@ -79,6 +80,8 @@ export interface Agent {
   anchorYaw: number;
   /** Which shop counter they work behind, or -1. */
   post: number;
+  /** Seat in a restaurant (venue × seats + seat), or -1. */
+  table: number;
   seat: number;
   towel: number;
   /** Tells people apart in the hit feed. */
@@ -202,6 +205,7 @@ export interface StepContext {
 
 const LINES: Record<Role, readonly string[]> = {
   clerk: ["Everything on the wall is for sale. Except the wall.", "Boxes by the counter, long guns behind me.", "The shotgun kicks. Lean into it.", "Vests are on the left. You look like you need one."],
+  diner: ["Get the special. Trust me.", "I came in for a coffee two hours ago.", "Don't talk to me until this plate is empty.", "Best table in Vela Bay, right here."],
   stroller: ["This light never gets old.", "Taking the long way to the water tonight.", "Mind the crossing by the ring road, drivers fly through there.", "You from around here? Nice jacket."],
   shopper: ["Vela Records had a whole crate of new vinyl.", "I came out for bread. I have four bags.", "Casa Luna is doing half price till seven."],
   commuter: ["Thirty-second floor, no lift today. Don't ask.", "If my boss calls, you never saw me.", "I walk because the traffic is worse than my job."],
@@ -226,7 +230,7 @@ const BUMPED = ["Easy, big guy.", "Excuse you!", "Plenty of pavement, you know."
 
 const BOARD_X = -342.2;
 const DOWNED: ReadonlySet<State> = new Set(["down", "up", "out"]);
-const FIXED: ReadonlySet<State> = new Set(["chat", "photo", "bench", "sun", "workout", "dance", "watch", "clerk"]);
+const FIXED: ReadonlySet<State> = new Set(["chat", "photo", "bench", "sun", "workout", "dance", "watch", "clerk", "dine"]);
 const MAX = 128;
 const NEAR_TARGET = 88;
 /** Master switch. Off: crimes are never reported, so there are no stars and no officers. */
@@ -323,7 +327,8 @@ export class NpcSystem {
   private quiet = 5;
   private refill = 0.5;
   /** Seconds until each shop has somebody behind the counter again. */
-  private readonly hiring = SHOPS.map(() => 0);
+  private readonly hiring = VENUES.map(() => 0);
+  private readonly seating = VENUES.map(() => 0);
   private nextId = 1;
   /** Where the police last saw the player, and how long ago. */
   private readonly seen: { x: number; z: number; ago: number } = { x: SPAWN.x, z: SPAWN.z, ago: 99 };
@@ -369,7 +374,7 @@ export class NpcSystem {
       role, label, state, home: state, prop, look, x, y, z, yaw, pace: 1.1 + this.rnd() * 0.35, v: 0, node: -1, path: [], tx: x, tz: z,
       lane: (this.rnd() - 0.5) * 1.5, crossing: false, timer: 5 + this.rnd() * 14, phase: this.rnd() * 6.28, seed: Math.floor(this.rnd() * 1000),
       talk: 0, wave: 0, head: 0, hp: 100, hurt: 0, guard: 0, react: 0, noticed: 0, dx: 0, dz: 1, vx: 0, vz: 0, vy: 0, air: 0, lie: state === "sun" ? -Math.PI / 2 : 0, tip: 0,
-      anchorYaw: yaw, post: -1, seat: -1, towel: -1, cop, fire: 0,
+      anchorYaw: yaw, post: -1, table: -1, seat: -1, towel: -1, cop, fire: 0,
       id: this.nextId++, maxHp: 100, poise: 100, flinch: 0, flinchSide: 1, limp: 0, brave: !cop && role !== "sunbather" && role !== "bench" && this.rnd() < (role === "workout" ? 0.75 : 0.34), rush: false, threat: 0,
       swat, burst: 0, windup: 0, recoil: 0, strafe: this.rnd() < 0.5 ? -1 : 1, strafeT: 0, side: this.rnd() < 0.5 ? -1 : 1, search: false,
     };
@@ -415,32 +420,62 @@ export class NpcSystem {
     return made;
   }
 
-  /** Keep one person behind the counter of any shop the player is near. */
+  /** Keep one person behind the counter of any shop the player is near, and a few customers at the tables. */
   private staff(dt: number, c: StepContext): void {
-    SHOPS.forEach((s, i) => {
-      if (Math.abs(s.x - c.px) > 130 || Math.abs(s.z - c.pz) > 130) return;
+    VENUES.forEach((v, i) => {
+      const away = Math.hypot(v.x - c.px, v.z - c.pz);
+      if (away > 130) return;
+      const food = EATERIES[v.id];
+      if (food) this.seat(dt, c, i, away);
       const a = this.agents.find((q) => q.post === i);
       if (!a) {
         this.hiring[i] -= dt;
         if (this.hiring[i] > 0) return;
-        const n = this.make("clerk", "Vela Arms Clerk", "clerk", "none", s.x, s.z + SHOP.clerkZ, 0);
+        const [x, z] = venueWorld(v, 0, SHOP.clerkZ);
+        const n = this.make("clerk", food ? `${v.name} Cook` : "Vela Arms Clerk", "clerk", "none", x, z, v.turn ? Math.PI / 2 : 0);
         if (!n) return;
         n.post = i;
         n.timer = 0;
         n.brave = false;
-        n.look.top = "#d99a34";
-        n.look.bottom = "#4a3524";
+        n.look.top = food ? food.uniform : "#d99a34";
+        n.look.bottom = food ? "#2a2d30" : "#4a3524";
         this.hiring[i] = 45;
         return;
       }
-      if (a.hp <= 0 || DOWNED.has(a.state) || a.state === "clerk") return;
-      // Up again after a knock: back to work, head down for a while.
-      a.role = "clerk";
-      a.state = a.home = "clerk";
-      a.timer = 6;
-      a.lie = a.air = 0;
-      a.node = -1;
+      this.settle(a, "clerk");
     });
+  }
+
+  /** Up again after a knock: back to where they belong, head down for a while. */
+  private settle(a: Agent, state: "clerk" | "dine"): void {
+    if (a.hp <= 0 || DOWNED.has(a.state) || a.state === state) return;
+    a.role = state === "clerk" ? "clerk" : "diner";
+    a.state = a.home = state;
+    a.timer = 6;
+    a.lie = a.air = 0;
+    a.node = -1;
+  }
+
+  /** Fill the tables while nobody is watching the door. */
+  private seat(dt: number, c: StepContext, venue: number, away: number): void {
+    const first = venue * SEATS.length, here = this.agents.filter((a) => a.table >= first && a.table < first + SEATS.length);
+    for (const a of here) this.settle(a, "dine");
+    this.seating[venue] -= dt;
+    if (this.seating[venue] > 0 || here.length > 2 || away < 24) return;
+    this.seating[venue] = 40;
+    const v = VENUES[venue];
+    for (let k = 0; k < 12 && here.length < 5; k++) {
+      const q = first + Math.floor(this.rnd() * SEATS.length);
+      if (here.some((a) => a.table === q)) continue;
+      const [lx, lz, yaw] = SEATS[q - first], [x, z] = venueWorld(v, lx, lz);
+      if (away < 60 && this.visible(c, x, z)) continue;
+      const a = this.make("diner", `${v.name} Regular`, "dine", "none", x, z, yaw + (v.turn ? Math.PI / 2 : 0));
+      if (!a) return;
+      a.table = q;
+      a.timer = 0;
+      a.brave = false;
+      here.push(a);
+    }
   }
 
   /** Is anybody there to serve? */
@@ -452,7 +487,7 @@ export class NpcSystem {
   /** What the clerk says when somebody walks up, or buys. */
   serve(shop: number, text: string): void {
     const a = this.agents.find((q) => q.post === shop);
-    if (a) this.say(a, "Vela Arms", text, "chill");
+    if (a) this.say(a, VENUES[shop].name, text, "chill");
   }
 
   private spawn(c: StepContext, lo: number, hi: number): boolean {
@@ -734,9 +769,9 @@ export class NpcSystem {
   /** Start running after a human-sized delay. */
   private scare(a: Agent, dx: number, dz: number, delay: number, seconds: number, rush = false): void {
     if (DOWNED.has(a.state) || a.state === "dive") return;
-    if (a.post >= 0) {
-      // Nowhere to run behind a counter: get under it.
-      if (a.timer <= 0) this.say(a, "Under the counter", "Whoa, whoa! Not in here!", "startled");
+    if (a.post >= 0 || a.table >= 0) {
+      // Nowhere to run behind a counter or in a booth: get down.
+      if (a.timer <= 0) this.say(a, a.post >= 0 ? "Under the counter" : "Under the table", a.post >= 0 ? "Whoa, whoa! Not in here!" : "I'm just here for lunch!", "startled");
       a.timer = Math.max(a.timer, 4 + this.rnd() * 3);
       return;
     }
@@ -823,6 +858,8 @@ export class NpcSystem {
     const ahead = (dx * h.vx + dz * h.vz) / speed, off = (dx * h.vz - dz * h.vx) / speed;
     const left = (ahead - h.hl) / speed, wide = h.hw + 0.7 + Math.min(0.8, speed * 0.03);
     if (ahead < 0 || Math.abs(off) > wide) return;
+    // Walls between them and the street: traffic is somebody else's problem.
+    if (a.post >= 0 || a.table >= 0) return;
     if (a.state === "flee") {
       // Already running but still in its path: throw themselves clear.
       if (a.react <= 0 && speed > 7 && left < 0.75 && left > 0.1 && a.noticed <= 0) {
@@ -1051,13 +1088,24 @@ export class NpcSystem {
           this.brawl(a, dt, c, px, pz, pd);
           break;
         case "clerk": {
-          const s = SHOPS[a.post], dx = s.x - a.x, dz = s.z + SHOP.clerkZ - a.z, d = Math.hypot(dx, dz);
+          const v = VENUES[a.post], [hx, hz] = venueWorld(v, 0, SHOP.clerkZ), dx = hx - a.x, dz = hz - a.z, d = Math.hypot(dx, dz), face = v.turn ? Math.PI / 2 : 0;
           a.v = 0;
           a.x += dx * Math.min(1, (1.3 * dt) / Math.max(d, 0.01));
           a.z += dz * Math.min(1, (1.3 * dt) / Math.max(d, 0.01));
           a.y = groundY(a.x, a.z);
           a.phase += dt * 1.4;
-          a.yaw = dampAngle(a.yaw, pd < 7 && a.timer <= 0 ? clamp(Math.atan2(px, pz), -0.9, 0.9) : 0, 5, dt);
+          const off = Math.atan2(Math.sin(Math.atan2(px, pz) - face), Math.cos(Math.atan2(px, pz) - face));
+          a.yaw = dampAngle(a.yaw, face + (pd < 7 && a.timer <= 0 ? clamp(off, -0.9, 0.9) : 0), 5, dt);
+          break;
+        }
+        case "dine": {
+          const v = VENUES[Math.floor(a.table / SEATS.length)], [lx, lz, yaw] = SEATS[a.table % SEATS.length], [hx, hz] = venueWorld(v, lx, lz);
+          a.v = 0;
+          a.x += (hx - a.x) * Math.min(1, 3 * dt);
+          a.z += (hz - a.z) * Math.min(1, 3 * dt);
+          a.y = groundY(a.x, a.z);
+          a.phase += dt;
+          a.yaw = dampAngle(a.yaw, yaw + (v.turn ? Math.PI / 2 : 0), 5, dt);
           break;
         }
         case "phone":
@@ -1071,7 +1119,7 @@ export class NpcSystem {
           a.phase += dt * (a.state === "dance" ? 5.4 : a.state === "workout" ? 3.7 : 1.4);
       }
 
-      if (!c.inCar && pd < 0.75 && c.footSpeed > 1 && !DOWNED.has(a.state) && a.state !== "bench" && a.state !== "sun") {
+      if (!c.inCar && pd < 0.75 && c.footSpeed > 1 && !DOWNED.has(a.state) && a.state !== "bench" && a.state !== "sun" && a.state !== "dine") {
         a.x -= (px / (pd || 1)) * (0.75 - pd);
         a.z -= (pz / (pd || 1)) * (0.75 - pd);
         if (a.talk <= 0) {
@@ -1098,7 +1146,7 @@ export class NpcSystem {
   }
 
   private doing(a: Agent): string {
-    const m: Partial<Record<State, string>> = { jog: "Out for a run", wait: "Waiting to cross", phone: "On the phone", look: "Taking it in", chat: "Chatting", photo: "Taking photos", bench: "Relaxing", sun: "Sunbathing", workout: "Working out", dance: "Dancing", watch: "Watching the show", clerk: "Behind the counter" };
+    const m: Partial<Record<State, string>> = { jog: "Out for a run", wait: "Waiting to cross", phone: "On the phone", look: "Taking it in", chat: "Chatting", photo: "Taking photos", bench: "Relaxing", sun: "Sunbathing", workout: "Working out", dance: "Dancing", watch: "Watching the show", clerk: "Behind the counter", dine: "Having lunch" };
     return m[a.state] ?? (a.prop === "bag" ? "Shopping" : a.prop === "case" ? "Heading home" : "Strolling");
   }
 
@@ -1446,7 +1494,7 @@ export class NpcSystem {
       a.state = "greet";
       a.timer = 3.4;
     }
-    this.say(a, this.doing(a), this.pick(LINES[a.role]), "chill");
+    this.say(a, this.doing(a), this.pick((a.post >= 0 && EATERIES[VENUES[a.post].id]?.greeting) || LINES[a.role]), "chill");
   }
 
   /** The driver of a borrowed car climbs out and gets clear. */
@@ -1682,6 +1730,31 @@ export class NpcSystem {
         p.armOut[1] = 0.5 + 0.5 * Math.max(0, -h);
         p.elbow[0] = p.elbow[1] = 1.3;
         return p.plant();
+      }
+      case "dine": {
+        p.hip[0] = p.hip[1] = 1.52;
+        p.knee[0] = p.knee[1] = 1.5;
+        p.hipOut[0] = p.hipOut[1] = 0.08;
+        p.hipY = 0.58 / a.look.height;
+        if (a.timer > 0) {
+          // Face down on the table, arms over the head.
+          p.spinePitch = 0.95;
+          p.headPitch = 0.5;
+          p.arm[0] = p.arm[1] = 2.2;
+          p.elbow[0] = p.elbow[1] = 1.9;
+          return p;
+        }
+        // A forkful every few seconds, then a pause to chew.
+        const bite = Math.max(0, Math.sin(a.phase * 1.5 + s)) ** 2;
+        p.arm[1] = 0.62 + 0.1 * bite;
+        p.elbow[1] = 1.0 + 1.25 * bite;
+        p.armOut[1] = -0.12 - 0.2 * bite;
+        p.arm[0] = 0.62;
+        p.elbow[0] = 1.05;
+        p.armOut[0] = -0.1;
+        p.spinePitch = 0.12;
+        p.headPitch = 0.22 - 0.16 * bite;
+        return p;
       }
       case "clerk":
         if (a.timer > 0) {

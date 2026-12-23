@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { GeoBucket, rgb, type RGB } from "./geo";
-import { BLOCK_KINDS, CITY, KERB, RING, RING_JUNCTIONS, SHOPS } from "./layout";
+import { BLOCK_KINDS, CITY, KERB, RING, RING_JUNCTIONS, VENUES, venueLocal } from "./layout";
 import { InstancePool, type PoolItem } from "./pools";
 import { lightFor, type Axis } from "./signals";
 import type { ArtLibrary } from "./textures";
@@ -349,8 +349,11 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
   const trees: Array<{ x: number; z: number }> = [];
   const it = (x: number, z: number, rot: number, s = 1): PoolItem => ({ x, y: KERB, z, rot, s });
 
-  // Nothing stands between a gun shop's door and the kerb.
-  const doorway = (x: number, z: number, wide = 3.4): boolean => SHOPS.some((s) => Math.abs(x - s.x) < wide && z > s.z && z < s.z + 14);
+  // Nothing stands between a shop's door and the kerb.
+  const doorway = (x: number, z: number, wide = 3.4): boolean => VENUES.some((v) => {
+    const [lx, lz] = venueLocal(v, x, z);
+    return Math.abs(lx) < wide && lz > 0 && lz < 14;
+  });
   for (let r = 0; r < CITY.blockCZ.length; r++) {
     for (let c = 0; c < CITY.blockCX.length; c++) {
       const cx = CITY.blockCX[c], cz = CITY.blockCZ[r], kind = BLOCK_KINDS[r][c];
@@ -387,8 +390,8 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
   // Promenade: benches face the sea, lamps lean over Ocean Avenue.
   const clear = (z: number, m: number): boolean => RING_JUNCTIONS.west.every((j) => Math.abs(z - j) > CITY.halfRoad + m) && Math.abs(z - 205) > 7;
   for (let z = -178; z < 486; z += 24) if (clear(z, 3) && Math.abs(z - 193) > 9) lamps.push(it(-339.2, z, Math.PI / 2));
-  for (let z = -170; z < 480; z += 28) if (clear(z, 4)) benches.push(it(-350.2, z, -Math.PI / 2));
-  for (let z = -156; z < 480; z += 56) if (clear(z, 4)) bins.push(it(-350.2, z, 0));
+  for (let z = -170; z < 480; z += 28) if (clear(z, 4) && !doorway(-350.2, z, 9)) benches.push(it(-350.2, z, -Math.PI / 2));
+  for (let z = -156; z < 480; z += 56) if (clear(z, 4) && !doorway(-350.2, z)) bins.push(it(-350.2, z, 0));
   // Ring road lighting on the outer shoulder.
   for (let x = -360; x < 600; x += 48) {
     lamps.push({ x, y: 0, z: RING.zMin - RING.halfW - 1.2, rot: 0, s: 1.1 }, { x, y: 0, z: RING.zMax + RING.halfW + 1.2, rot: Math.PI, s: 1.1 });

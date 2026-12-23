@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import PistolIcon from "@/components/PistolIcon";
+import Turntable from "@/components/Turntable";
 import * as THREE from "three";
 import type { OpenWorldGame, ShopItem, ShopView } from "@/game/engine";
 import { buildGun } from "@/game/guns";
@@ -38,127 +39,22 @@ function buildGear(kind: "armour" | "aid"): THREE.Group {
   return g;
 }
 
-/** A slowly turning model on a lit stand. Drag to spin it. */
-function Turntable({ pick }: { pick: Pick }) {
-  const ref = useRef<HTMLCanvasElement | null>(null);
-  const show = useRef<((p: Pick) => void) | null>(null);
-
-  useEffect(() => {
-    const canvas = ref.current;
-    if (!canvas) return;
-    let renderer: THREE.WebGLRenderer;
-    try {
-      renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-    } catch {
-      return; // The list still works without the stand.
-    }
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.15;
-    const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(26, 2, 0.1, 20), turn = new THREE.Group();
-    camera.position.set(0, 0.42, 3.5);
-    camera.lookAt(0, -0.06, 0);
-    scene.add(turn, new THREE.HemisphereLight(0xfff0d8, 0x5a4634, 2.2));
-    const lamp = (color: number, power: number, x: number, y: number, z: number): void => {
-      const l = new THREE.DirectionalLight(color, power);
-      l.position.set(x, y, z);
-      scene.add(l);
-    };
-    lamp(0xffe2b8, 4.2, 2, 3, 3);
-    lamp(0xfff2e0, 2.4, -1, 0.8, 4);
-    lamp(0xffa04a, 5, -3, 1.4, -2.5);
-    lamp(0x8fd0d8, 2.2, 3, 0.4, -2);
-    const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.9, 0.05, 64), new THREE.MeshStandardMaterial({ color: 0x17191b, roughness: 0.35, metalness: 0.5 }));
-    const rim = new THREE.Mesh(new THREE.TorusGeometry(0.84, 0.008, 8, 80).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: 0xffb554 }));
-    disc.position.y = -0.52;
-    rim.position.y = -0.49;
-    scene.add(disc, rim);
-    let spin = 0.5, speed = 0.55, held = false, last = 0, raf = 0, then = performance.now(), grow = 0;
-    const free = (root: THREE.Object3D): void => root.traverse((o) => {
-      const m = o as THREE.Mesh;
-      m.geometry?.dispose();
-      (m.material as THREE.Material | undefined)?.dispose();
-    });
-    show.current = (p) => {
-      turn.children.slice().forEach((c) => {
-        turn.remove(c);
-        free(c);
-      });
-      const model = p === "armour" || p === "aid" ? buildGear(p) : buildGun(p).group, stand = new THREE.Group();
-      if (p !== "armour" && p !== "aid") {
-        // Lay the barrel along x with the sights on top.
-        model.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)));
-      }
-      // Showroom finish: brighter than the working guns, which are lit by the sun.
-      model.traverse((o) => {
-        const m = o as THREE.Mesh;
-        if (!m.isMesh) return;
-        const mat = (m.material as THREE.MeshStandardMaterial).clone();
-        if (p !== "armour" && p !== "aid") {
-          mat.color.multiplyScalar(2.6);
-          mat.metalness = 0.3;
-          mat.roughness = 0.38;
-        }
-        m.material = mat;
-      });
-      const box = new THREE.Box3().setFromObject(model), size = box.getSize(new THREE.Vector3());
-      model.position.sub(box.getCenter(new THREE.Vector3()));
-      stand.add(model);
-      stand.scale.setScalar(Math.min(1.55 / size.x, 0.92 / size.y));
-      turn.add(stand);
-      grow = 0;
-      spin = 0.5;
-    };
-    const down = (e: PointerEvent): void => {
-      held = true;
-      last = e.clientX;
-      canvas.setPointerCapture(e.pointerId);
-    };
-    const move = (e: PointerEvent): void => {
-      if (!held) return;
-      spin += (e.clientX - last) * 0.012;
-      last = e.clientX;
-    };
-    const up = (): void => void (held = false);
-    canvas.addEventListener("pointerdown", down);
-    canvas.addEventListener("pointermove", move);
-    canvas.addEventListener("pointerup", up);
-    canvas.addEventListener("pointercancel", up);
-    const tick = (now: number): void => {
-      raf = requestAnimationFrame(tick);
-      const dt = Math.min(0.05, (now - then) / 1000), w = canvas.clientWidth, h = canvas.clientHeight;
-      then = now;
-      if (!w || !h) return;
-      const ratio = Math.min(2, window.devicePixelRatio || 1);
-      if (canvas.width !== Math.round(w * ratio) || canvas.height !== Math.round(h * ratio)) {
-        renderer.setPixelRatio(ratio);
-        renderer.setSize(w, h, false);
-        camera.aspect = w / h;
-        camera.position.z = Math.max(3.5, 4.7 / camera.aspect);
-        camera.updateProjectionMatrix();
-      }
-      speed += ((held ? 0 : 0.55) - speed) * Math.min(1, dt * 5);
-      spin += speed * dt;
-      grow = Math.min(1, grow + dt * 3.2);
-      turn.rotation.y = spin;
-      turn.scale.setScalar(0.72 + 0.28 * (1 - (1 - grow) ** 3));
-      turn.position.y = Math.sin(now * 0.0014) * 0.02;
-      renderer.render(scene, camera);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => {
-      cancelAnimationFrame(raf);
-      canvas.removeEventListener("pointerdown", down);
-      canvas.removeEventListener("pointermove", move);
-      canvas.removeEventListener("pointerup", up);
-      canvas.removeEventListener("pointercancel", up);
-      show.current = null;
-      free(scene);
-      renderer.dispose();
-    };
-  }, []);
-
-  useEffect(() => show.current?.(pick), [pick]);
-  return <canvas ref={ref} className="h-full w-full cursor-grab touch-none active:cursor-grabbing" aria-hidden="true" />;
+/** Showroom finish: brighter than the working guns, which are lit by the sun. */
+function buildStock(p: Pick): THREE.Object3D {
+  if (p === "armour" || p === "aid") return buildGear(p);
+  const model = buildGun(p).group;
+  // Lay the barrel along x with the sights on top.
+  model.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, 1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0)));
+  model.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    const mat = (m.material as THREE.MeshStandardMaterial).clone();
+    mat.color.multiplyScalar(2.6);
+    mat.metalness = 0.3;
+    mat.roughness = 0.38;
+    m.material = mat;
+  });
+  return model;
 }
 
 function Bar({ label, value, text }: { label: string; value: number; text: string }) {
@@ -264,7 +160,7 @@ export default function Armory({ game, onClose }: { game: OpenWorldGame; onClose
         </nav>
 
         <div className="relative h-[34vh] min-h-[180px] md:h-auto" style={{ background: "radial-gradient(ellipse 60% 55% at 50% 52%, rgba(200,132,48,0.30), rgba(200,132,48,0) 72%)" }}>
-          <Turntable pick={pick} />
+          <Turntable id={pick} build={buildStock} />
           {receipt && (
             <div key={receipt.at} role="status" className={`animate-hud-in absolute left-1/2 top-3 -translate-x-1/2 whitespace-nowrap rounded-full px-4 py-2 text-[13px] font-bold ${receipt.ok ? "bg-[#9be08f] text-ink" : "bg-coral text-ink"}`}>
               {receipt.text}

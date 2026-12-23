@@ -172,6 +172,33 @@ export class CombatSfx {
   }
 
   /** Till drawer and a bell. */
+  /** The weapon wheel coming up, and the pointer moving on to another gun. */
+  wheel(open: boolean): void {
+    this.burst(this.out(1, 0), { type: "bandpass", from: open ? 500 : 1500, to: open ? 1700 : 500, len: 0.12, level: 0.07, q: 1.2, attack: 0.03 });
+    this.click(1500, 0.07, 0.02);
+  }
+
+  tick(): void {
+    this.click(3200, 0.09);
+  }
+
+  /** Counter bell. */
+  bell(): void {
+    const out = this.out(1, 0);
+    for (const [f, l] of [[2093, 0.09], [4186, 0.03], [5870, 0.015]]) this.osc(out, "sine", f, f * 0.998, 0.9, l);
+  }
+
+  bite(): void {
+    const out = this.out(1, 0);
+    for (let k = 0; k < 4; k++) this.burst(out, { type: "bandpass", from: 1500 + Math.random() * 1400, to: 700, len: 0.05, level: 0.09 - k * 0.014, q: 1.4, delay: k * (0.055 + Math.random() * 0.03) });
+  }
+
+  sip(): void {
+    const out = this.out(1, 0);
+    this.burst(out, { type: "bandpass", from: 900, to: 2300, len: 0.3, level: 0.045, q: 3, attack: 0.08 });
+    this.osc(out, "sine", 210, 120, 0.1, 0.09, 0.36);
+  }
+
   till(): void {
     this.click(900, 0.1);
     this.click(2600, 0.16, 0.05);

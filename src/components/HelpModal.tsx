@@ -23,12 +23,13 @@ const SECTIONS: Array<{ title: string; rows: Array<{ keys: string[]; label: stri
       { keys: ["Shift"], label: "Sprint" },
       { keys: ["Space"], label: "Jump" },
       { keys: ["G"], label: "Greet & talk to nearby locals" },
-      { keys: ["E"], label: "Take the nearest car, or shop at a gun counter" },
+      { keys: ["E"], label: "Take the nearest car, shop at a gun counter, or order at a restaurant" },
     ],
   },
   {
     title: "Combat",
     rows: [
+      { keys: ["Alt"], label: "Hold for the weapon wheel: move the mouse to a gun and let go to take it. Time slows meanwhile, and it holds only what you own" },
       { keys: ["1", "2", "3", "4"], label: "Fists, Vela 9 pistol, Harbor SMG, Bay Broom shotgun (buy the last two at Vela Arms)" },
       { keys: ["Q"], label: "Back to the last weapon you held" },
       { keys: ["LMB"], label: "Fire. Click fast with the pistol, hold for the SMG. Bare hands: jab, cross, haymaker" },
@@ -190,12 +191,21 @@ export default function HelpModal({ onClose, quality, onQuality, sensitivity, on
               <li className="flex gap-2.5">
                 <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-gold" />
                 <span>
+                  Hungry? Four restaurants are marked with a fork and knife: Pier Grill, Tandoor House, Casa Luna and
+                  Koi Noodle Bar. Food patches you up and has you recover faster for a few minutes; most drinks have you
+                  running faster.
+                </span>
+              </li>
+              <li className="flex gap-2.5">
+                <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-gold" />
+                <span>
                   On a phone: use the floating stick, tap{" "}
                   <span className="font-bold text-cream/85">DRIVE</span> or{" "}
                   <span className="font-bold text-cream/85">JUMP</span>, hold{" "}
                   <span className="font-bold text-cream/85">RUN</span> to sprint and{" "}
-                  <span className="font-bold text-cream/85">FIRE</span> to aim and shoot. Drag any open part
-                  of the view to orbit the camera.
+                  <span className="font-bold text-cream/85">FIRE</span> to aim and shoot. Hold{" "}
+                  <span className="font-bold text-cream/85">SWAP</span> and slide your thumb for the weapon wheel. Drag
+                  any open part of the view to orbit the camera.
                 </span>
               </li>
             </ul>

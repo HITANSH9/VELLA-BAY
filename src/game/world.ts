@@ -1,13 +1,14 @@
 import * as THREE from "three";
 import { buildHelipad } from "./helipads";
 import { buildShops } from "./armory";
+import { buildEateries } from "./eatery";
 import { buildAttractions } from "./attractions";
 import { Builder, rectAt, type Rect } from "./buildings";
 import { ColliderGrid } from "./collision";
 import { buildEnvironment } from "./environment";
 import { ChunkedGeo, WHITE, rgb, type RGB } from "./geo";
 import { buildPavements, buildStreets, buildTerrain } from "./ground";
-import { BLOCK_KINDS, CITY, KERB, RING, RING_JUNCTIONS, SPAWN, isRoadAt, HELIPADS } from "./layout";
+import { BLOCK_KINDS, CITY, KERB, RING, RING_JUNCTIONS, SPAWN, isRoadAt, HELIPADS, shopAt } from "./layout";
 import type { InstancePool, PoolItem } from "./pools";
 import { PropField, buildProps } from "./props";
 import { advanceSignals } from "./signals";
@@ -389,7 +390,12 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
       city.solid({ x0: p.x + dx - 0.6, x1: p.x + dx + 0.6, z0: p.z + dz - 0.6, z1: p.z + dz + 0.6 }, 1.3);
     }
   }
-  const shops = buildShops(group, city, (x, z, r) => field.add(x, z, r, true));
+  const post = (x: number, z: number, r: number): void => void field.add(x, z, r, true);
+  const shops = buildShops(group, city, post);
+  const eateries = buildEateries(group, city, (x0, z0, x1, z1) => {
+    geo.at("plank", x0, z0).floor(x0, z0, x1, z1, KERB, 4);
+    geo.at("trim", x0, z0).box((x0 + x1) / 2, -0.1, (z0 + z1) / 2, x1 - x0, KERB + 0.1, z1 - z0, rgb("#6b4c33"), { top: false });
+  }, post);
 
   geo.flush(group, art.city, new Set(["street", "streetEnd", "streetStop", "ring", "asphalt", "paving", "lawn", "plank", "sign"]));
 
@@ -397,9 +403,9 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
   for (const t of street.trees) trees.push({ x: t.x, y: KERB, z: t.z });
   const inside = new ColliderGrid(city.colliders);
   const greenery = buildVegetation(group, art, field, {
-    trees: trees.filter((t) => !inside.blocked(t.x, t.z, 1.2)),
-    palms: palms.filter((t) => !inside.blocked(t.x, t.z, 0.8)),
-    bushes,
+    trees: trees.filter((t) => !inside.blocked(t.x, t.z, 1.2) && shopAt(t.x, t.z, 2.4) < 0),
+    palms: palms.filter((t) => !inside.blocked(t.x, t.z, 0.8) && shopAt(t.x, t.z, 2.4) < 0),
+    bushes: bushes.filter((t) => shopAt(t.x, t.z, 1.4) < 0),
   });
   const attractions = buildAttractions(group, art);
   const pools: InstancePool[] = [...street.pools, ...greenery.pools];
@@ -426,6 +432,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
       field.update(dt);
       street.update(dt, focus.x, focus.z);
       shops.update(focus.x, focus.z);
+      eateries.update(focus.x, focus.z);
       for (const p of pools) p.refresh(focus.x, focus.z, wide ? 2.2 : 1);
     },
   };

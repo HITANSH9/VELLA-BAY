@@ -89,6 +89,9 @@ export class CameraRig {
     document.addEventListener("pointerlockchange", this.onLock);
   }
 
+  /** Takes over mouse movement while something on screen needs it, such as the weapon wheel. */
+  divert: ((e: PointerEvent) => void) | null = null;
+
   get mouseLooking(): boolean {
     return this.locked;
   }
@@ -121,6 +124,8 @@ export class CameraRig {
   /** `force` lets the Start button capture the mouse before the world is enabled. */
   requestLock(force = false): void {
     if (this.locked || (!this.enabled && !force)) return;
+    // A captured mouse freezes finger positions, which would jam the stick and the weapon wheel.
+    if (window.matchMedia("(hover: none) and (pointer: coarse)").matches) return;
     try {
       const p = this.canvas.requestPointerLock() as unknown as Promise<void> | undefined;
       if (p && typeof p.catch === "function") p.catch(() => undefined);
@@ -289,6 +294,7 @@ export class CameraRig {
 
   private readonly onMove = (e: PointerEvent): void => {
     if (!this.enabled) return;
+    if (this.divert && !this.pts.has(e.pointerId)) return this.divert(e);
     if (this.locked) {
       this.look(e.movementX || 0, e.movementY || 0);
       return;
@@ -316,6 +322,7 @@ export class CameraRig {
     if (!this.enabled) return;
     if (!this.locked && e.target !== this.canvas) return;
     e.preventDefault();
+    if (this.divert) return;
     this.zoomBy(Math.exp(e.deltaY * 0.0011));
   };
 

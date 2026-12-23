@@ -422,6 +422,8 @@ export interface HeroMotion {
   swing?: { arm: 0 | 1; heavy: boolean; t: number; at: number } | null;
   /** Reaction to being hit, 0..1. */
   flinch?: number;
+  /** Eating: how the food is held, and the count of mouthfuls so far (the hand is at the mouth half way through each). */
+  eat?: { held: "hand" | "cup" | "plate"; t: number } | null;
 }
 
 export function animateCharacter(rig: CharacterRig, dt: number, m: HeroMotion): void {
@@ -471,6 +473,7 @@ export function animateCharacter(rig: CharacterRig, dt: number, m: HeroMotion): 
   rig.fists += ((!gun && (m.guard || m.swing || m.block) ? 1 : 0) - rig.fists) * (1 - Math.exp(-14 * dt));
   if (gun) poseGun(rig, gun, pitch, kick, m);
   else if (rig.fists > 0.01) poseFists(rig, m);
+  if (m.eat) poseMeal(rig, m.eat);
   const flinch = m.flinch ?? 0;
   if (flinch > 0) {
     p.spinePitch += 0.24 * flinch;
@@ -536,6 +539,21 @@ function poseGun(rig: CharacterRig, id: GunId, pitch: number, kick: number, m: H
     }
   }
   if (!m.airborne) p.plant();
+}
+
+/** Right hand to the mouth and back; the left holds the plate, if there is one. */
+function poseMeal(rig: CharacterRig, eat: NonNullable<HeroMotion["eat"]>): void {
+  const p = rig.pose, up = Math.max(0, Math.sin((eat.t - Math.floor(eat.t)) * Math.PI)) ** 2, plate = eat.held === "plate";
+  p.arm[1] = mix(plate ? 0.62 : 0.42, 0.92, up);
+  p.elbow[1] = mix(plate ? 1.25 : 1.45, 2, up);
+  p.armOut[1] = mix(plate ? -0.3 : -0.12, -0.86, up);
+  if (plate) {
+    p.arm[0] = 0.5;
+    p.elbow[0] = 1.2;
+    p.armOut[0] = -0.3;
+  }
+  p.headYaw *= 0.2;
+  p.headPitch = mix(plate ? 0.26 : 0.1, eat.held === "cup" ? -0.18 : 0.08, up);
 }
 
 /** Boxing stance, straight punches, a full-body haymaker, and a high guard. */

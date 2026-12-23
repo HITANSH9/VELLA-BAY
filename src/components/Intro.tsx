@@ -9,11 +9,11 @@ const CONTROL_ROWS: Array<{ keys: string[]; label: string }> = [
   { keys: ["W", "A", "S", "D"], label: "Walk, steer and drive" },
   { keys: ["Shift"], label: "Sprint on foot" },
   { keys: ["Space"], label: "Jump / handbrake" },
-  { keys: ["E"], label: "Take or leave any vehicle" },
+  { keys: ["E"], label: "Take or leave a car, shop, order food" },
   { keys: ["G", "H"], label: "Greet locals / honk horn" },
   { keys: ["Mouse"], label: "Click the view, then look freely around" },
   { keys: [",", "."], label: "Orbit the camera · C looks back" },
-  { keys: ["1", "4"], label: "Weapons · LMB fire · RMB aim" },
+  { keys: ["Alt"], label: "Hold for weapons · LMB fire · RMB aim" },
   { keys: ["M"], label: "Whole-city map & GPS routes" },
 ];
 

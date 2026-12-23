@@ -288,6 +288,30 @@ export function drawPistol(g: CanvasRenderingContext2D, x: number, y: number, s:
   if (label) caption(g, label, x, y + s + 9 * dpr, dpr, "#ffd894");
 }
 
+/** Fork and knife in a 24 x 24 box: the restaurant mark on both maps and in the legends. */
+export const FORK_KNIFE = "M6 2v6.4M8.5 2v6.4M11 2v6.4M6 8.2c0 2.2 1 3 2.5 3s2.5-.8 2.5-3M8.5 11.2V22M17.5 22v-8.5h-2.6C14.6 7.6 15.4 3.6 17.5 2z";
+
+export function drawMeal(g: CanvasRenderingContext2D, x: number, y: number, s: number, alpha = 1, label = "", dpr = 1): void {
+  g.save();
+  g.globalAlpha = alpha;
+  g.translate(x, y);
+  g.beginPath();
+  g.arc(0, 0, s, 0, 7);
+  g.fillStyle = "#c2412f";
+  g.fill();
+  g.lineWidth = Math.max(1.2, s * 0.14);
+  g.strokeStyle = "#fff1dc";
+  g.stroke();
+  const k = (s * 1.24) / 24;
+  g.scale(k, k);
+  g.translate(-12, -12);
+  g.lineWidth = 2;
+  g.lineCap = g.lineJoin = "round";
+  g.stroke(new Path2D(FORK_KNIFE));
+  g.restore();
+  if (label) caption(g, label, x, y + s + 9 * dpr, dpr, "#ffd9cd");
+}
+
 /** Helipad symbol: a ringed H. */
 export function drawPad(g: CanvasRenderingContext2D, x: number, y: number, s: number, label = "", dpr = 1): void {
   g.save();

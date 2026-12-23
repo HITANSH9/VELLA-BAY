@@ -63,6 +63,60 @@ function HoldButton({ label, hint, onHold, onDrag, tone = "default" }: HoldButto
   );
 }
 
+/** Tap for the next weapon; hold and slide for the wheel. */
+function SwapButton({ game }: { game: OpenWorldGame }) {
+  const finger = useRef<{ id: number; x: number; y: number; timer: number; wheel: boolean; at: number; moved: boolean } | null>(null);
+  const end = (e: React.PointerEvent, take: boolean): void => {
+    const f = finger.current;
+    if (!f || f.id !== e.pointerId) return;
+    finger.current = null;
+    window.clearTimeout(f.timer);
+    // A quick tap stays a tap, even when a slow phone has already brought the wheel up.
+    const tap = !f.moved && e.timeStamp - f.at < 260;
+    if (f.wheel) game.closeWheel(take && !tap);
+    if (take && (tap || !f.wheel)) game.cycleWeapon();
+  };
+  useEffect(() => () => {
+    if (!finger.current) return;
+    window.clearTimeout(finger.current.timer);
+    game.closeWheel(false);
+  }, [game]);
+  return (
+    <button
+      type="button"
+      aria-label="Switch weapon. Hold for the weapon wheel."
+      onPointerDown={(e) => {
+        e.preventDefault();
+        capture(e.currentTarget, e.pointerId);
+        const f = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: 0, wheel: false, at: e.timeStamp, moved: false };
+        f.timer = window.setTimeout(() => {
+          f.wheel = true;
+          game.openWheel();
+        }, 200);
+        finger.current = f;
+      }}
+      onPointerMove={(e) => {
+        const f = finger.current;
+        if (!f?.wheel || f.id !== e.pointerId) return;
+        // A thumb's worth of travel covers the whole wheel.
+        game.steerWheel((e.clientX - f.x) * 1.9, (e.clientY - f.y) * 1.9);
+        f.moved = true;
+        f.x = e.clientX;
+        f.y = e.clientY;
+      }}
+      onPointerUp={(e) => end(e, true)}
+      onPointerCancel={(e) => end(e, false)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") game.cycleWeapon();
+      }}
+      onContextMenu={(e) => e.preventDefault()}
+      className="touch-btn pointer-events-auto flex h-[56px] w-[56px] select-none items-center justify-center rounded-full text-[9px] font-extrabold uppercase tracking-[0.14em] text-gold shadow-[0_12px_28px_-14px_rgba(0,0,0,0.9)] transition-transform duration-100 active:scale-95"
+    >
+      <span className="font-extrabold uppercase leading-none text-[9px] tracking-[0.14em]">SWAP</span>
+    </button>
+  );
+}
+
 /**
  * Touch-only controls: a floating analog stick for movement/throttle plus
  * context-sensitive action buttons. Gestures on the unobstructed canvas are
@@ -205,15 +259,7 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
 
         {!inCar && !telemetry.down && (
           <div className="flex flex-col items-center gap-2.5">
-            <button
-              type="button"
-              aria-label="Switch weapon"
-              onClick={() => game.cycleWeapon()}
-              onPointerDown={(e) => e.preventDefault()}
-              className="touch-btn pointer-events-auto flex h-[56px] w-[56px] select-none items-center justify-center rounded-full text-[9px] font-extrabold uppercase tracking-[0.14em] text-gold shadow-[0_12px_28px_-14px_rgba(0,0,0,0.9)] transition-transform duration-100 active:scale-95"
-            >
-              <span className="font-extrabold uppercase leading-none text-[9px] tracking-[0.14em]">SWAP</span>
-            </button>
+            <SwapButton game={game} />
             {telemetry.armed && telemetry.mag < WEAPONS[telemetry.weapon].mag && telemetry.reserve > 0 && (
               <button
                 type="button"
@@ -267,7 +313,7 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
               : "border-cream/15 bg-cream/10 text-cream/40"
           }`}
         >
-          {inCar ? "EXIT" : telemetry.prompt?.startsWith("Shop") ? "SHOP" : "DRIVE"}
+          {inCar ? "EXIT" : telemetry.prompt?.startsWith("Shop") ? "SHOP" : telemetry.prompt?.startsWith("Order") ? "ORDER" : "DRIVE"}
         </button>
       </div>
     </div>

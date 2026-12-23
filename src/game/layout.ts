@@ -97,10 +97,47 @@ export const SHOPS: readonly ShopSite[] = [
   { name: "Vela Arms", area: "Marina District", x: 369, z: 460 },
 ];
 
-/** Inside a shop's walls, give or take `m` metres. */
-export function shopAt(x: number, z: number, m = 0): number {
-  return SHOPS.findIndex((s) => Math.abs(x - s.x) < SHOP.w / 2 + m && Math.abs(z - s.z) < SHOP.d / 2 + m);
+/** Restaurants. Same counter and clerk positions as the gun shops, in a wider room. */
+export const EATERY = { w: 16, d: 12, h: 4.4 } as const;
+/** Places to sit, in the room's own axes: x, z and the way the sitter faces. */
+export const SEATS: ReadonlyArray<readonly [number, number, number]> = [-6.62, 6.62].flatMap((x) => [0.3, 3.25].flatMap((z) => [[x, z - 0.8, 0], [x, z + 0.8, Math.PI]] as const));
+
+export type VenueId = "arms1" | "arms2" | "arms3" | "arms4" | "pier" | "tandoor" | "luna" | "koi";
+/** Anywhere with a counter to buy things at. `turn` 1 faces the door east instead of south. */
+export interface Venue extends ShopSite {
+  id: VenueId;
+  kind: "guns" | "food";
+  turn: 0 | 1;
+  w: number;
+  d: number;
 }
+const eatery = (id: VenueId, name: string, area: string, x: number, z: number, turn: 0 | 1 = 0): Venue => ({ id, kind: "food", name, area, x, z, turn, w: EATERY.w, d: EATERY.d });
+export const VENUES: readonly Venue[] = [
+  ...SHOPS.map((s, i): Venue => ({ ...s, id: (["arms1", "arms2", "arms3", "arms4"] as const)[i], kind: "guns", turn: 0, w: SHOP.w, d: SHOP.d })),
+  eatery("pier", "Pier Grill", "Vesper Beach", -359.5, 240, 1),
+  eatery("tandoor", "Tandoor House", "Civic Quarter", -157, 240),
+  eatery("luna", "Casa Luna", "Palm Grove", 187, 239),
+  eatery("koi", "Koi Noodle Bar", "Marina District", 393, 460),
+];
+
+/** World position to the venue's own axes (door towards +z), and back. */
+export function venueLocal(v: Venue, x: number, z: number): [number, number] {
+  return v.turn ? [v.z - z, x - v.x] : [x - v.x, z - v.z];
+}
+export function venueWorld(v: Venue, lx: number, lz: number): [number, number] {
+  return v.turn ? [v.x + lz, v.z - lx] : [v.x + lx, v.z + lz];
+}
+
+/** Which venue's walls hold this spot, give or take `m` metres, or -1. */
+export function shopAt(x: number, z: number, m = 0): number {
+  return VENUES.findIndex((v) => {
+    const [lx, lz] = venueLocal(v, x, z);
+    return Math.abs(lx) < v.w / 2 + m && Math.abs(lz) < v.d / 2 + m;
+  });
+}
+
+/** Timber deck the beach restaurant stands on, joined to the promenade. */
+export const DECK = { x0: -367, x1: BOARDWALK.x0, z0: 230.5, z1: 249.5 } as const;
 
 /** Landing pads and what each is there for. Roof pads take their height from the building. */
 export interface HelipadSite {
@@ -193,6 +230,7 @@ export function kerbAt(x: number, z: number): number {
       return ex > 0 && ez > 0 && ex * ex + ez * ez > CORNER_R * CORNER_R ? 0 : KERB;
     }
   }
+  if (x >= DECK.x0 && x < DECK.x1 && z > DECK.z0 && z < DECK.z1) return KERB;
   const near = (list: readonly number[], v: number): boolean => list.some((j) => Math.abs(v - j) < CITY.halfRoad);
   const inZ = z >= CITY.minZ - OUTER_W && z <= CITY.maxZ + OUTER_W;
   if (x >= BOARDWALK.x0 && x < BOARDWALK.x1 && inZ) return near(RING_JUNCTIONS.west, z) ? 0 : KERB;
