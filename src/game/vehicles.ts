@@ -329,6 +329,12 @@ export class Vehicle {
   braking = false;
   role: "player" | "parked" | "traffic" = "parked";
   health = 100;
+  /** Seconds until a burning car goes up; 0 while it is not on fire. */
+  burning = 0;
+  /** Burnt out: nobody is driving this again. */
+  wrecked = false;
+  /** The player is to blame for the fire. */
+  blamed = false;
   /** Knocked-loose traffic, cleaned up once far away. */
   transient = false;
   /** Own meshes, present once the car is driven or dented. */
@@ -408,6 +414,7 @@ export class Fleet {
   private readonly glassMat: THREE.MeshStandardMaterial;
   private readonly detailMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.35 });
   private readonly tailMat = new THREE.MeshBasicMaterial();
+  private readonly soot = new THREE.MeshStandardMaterial({ color: 0x141211, roughness: 0.95 });
 
   constructor(scene: THREE.Scene, low: boolean) {
     this.group.name = "fleet";
@@ -483,6 +490,21 @@ export class Fleet {
     v.own = { group, body, tail };
   }
 
+  /** Burnt-out shell: scorched paint, no glass, dead lights. */
+  char(v: Vehicle): void {
+    this.personalise(v);
+    if (!v.own) return;
+    v.wrecked = true;
+    const paint = v.own.body.material as THREE.MeshStandardMaterial;
+    paint.color.set("#1b1816");
+    paint.roughness = 0.95;
+    paint.metalness = 0.1;
+    if (paint instanceof THREE.MeshPhysicalMaterial) paint.clearcoat = 0;
+    const [, detail, glass] = v.own.group.children as THREE.Mesh[];
+    detail.material = this.soot;
+    glass.visible = false;
+  }
+
   sync(camera: THREE.PerspectiveCamera): void {
     _frustum.setFromProjectionMatrix(_pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const b of Object.values(this.batches)) b.n = 0;
@@ -495,7 +517,7 @@ export class Fleet {
       if (!seen) continue;
       _q.setFromEuler(_e.set(v.pitch, v.yaw, v.roll, "YXZ"));
       _m.compose(_p.set(v.x, v.y, v.z), _q, _one);
-      const glow = v.braking ? 1.9 : 0.36;
+      const glow = v.wrecked ? 0.01 : v.braking ? 1.9 : 0.36;
       _c.setRGB(glow, glow * 0.018, glow * 0.012);
       if (v.own) {
         v.own.group.matrix.copy(_m);

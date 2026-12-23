@@ -5,6 +5,8 @@ export class ColliderGrid {
   private readonly cells = new Map<number, number[]>();
   private readonly stamp: Uint32Array;
   private tick = 0;
+  /** Outward face of the box the last `ray` stopped at. */
+  readonly normal = { x: 0, y: 1, z: 0 };
 
   constructor(readonly all: readonly Collider[], private readonly size = 34) {
     this.stamp = new Uint32Array(all.length);
@@ -48,22 +50,31 @@ export class ColliderGrid {
     return hit;
   }
 
-  /** Distance along a short ray to the first box, or `max`. */
+  /** Distance along a short ray to the first box, or `max`. The face it met is left in `normal`. */
   ray(o: { x: number; y: number; z: number }, dx: number, dy: number, dz: number, max: number): number {
     let best = max;
     this.near(o.x + (dx * max) / 2, o.z + (dz * max) / 2, max / 2 + 1, (c) => {
-      let t0 = 0, t1 = best;
-      for (const [p, d, lo, hi] of [[o.x, dx, c.minX, c.maxX], [o.y, dy, c.minY, c.maxY], [o.z, dz, c.minZ, c.maxZ]] as const) {
+      let t0 = 0, t1 = best, axis = 0;
+      for (const [p, d, lo, hi, n] of [[o.x, dx, c.minX, c.maxX, 1], [o.y, dy, c.minY, c.maxY, 2], [o.z, dz, c.minZ, c.maxZ, 3]] as const) {
         if (Math.abs(d) < 1e-7) {
           if (p < lo || p > hi) return;
           continue;
         }
         const a = (lo - p) / d, b = (hi - p) / d;
-        t0 = Math.max(t0, Math.min(a, b));
+        const enter = Math.min(a, b);
+        if (enter > t0) {
+          t0 = enter;
+          axis = d > 0 ? -n : n;
+        }
         t1 = Math.min(t1, Math.max(a, b));
         if (t0 > t1) return;
       }
-      if (t0 > 1e-3) best = Math.min(best, t0);
+      if (t0 > 1e-3 && t0 < best) {
+        best = t0;
+        this.normal.x = Math.abs(axis) === 1 ? Math.sign(axis) : 0;
+        this.normal.y = Math.abs(axis) === 2 ? Math.sign(axis) : 0;
+        this.normal.z = Math.abs(axis) === 3 ? Math.sign(axis) : 0;
+      }
     });
     return best;
   }

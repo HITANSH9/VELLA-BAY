@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { rgb, type RGB } from "./geo";
+import type { GunId } from "./weapons";
 import { ANKLE, FOREARM, Pose, THIGH, UPPER_ARM, cadence, stride } from "./gait";
 
 /**
@@ -163,14 +164,30 @@ const SKIN = rgb("#a8714c"), SOLE = rgb("#efeae0");
 
 export interface CharacterRig {
   root: THREE.Group;
-  guns: { pistol: THREE.Group; long: THREE.Group };
-  muzzles: { pistol: THREE.Object3D; long: THREE.Object3D };
+  guns: Record<GunId, Gun>;
   bones: Record<BoneName, THREE.Bone>;
   pose: Pose;
   phase: number;
   time: number;
   move: number;
   run: number;
+  /** 0 = gun held low, 1 = shouldered and pointing where the reticle is. */
+  ready: number;
+  /** Boxing guard, 0..1. */
+  fists: number;
+  strafe: number;
+}
+
+export interface Gun {
+  group: THREE.Group;
+  tip: THREE.Object3D;
+  /** Where spent cases leave the gun. */
+  port: THREE.Object3D;
+  /** Pistol slide, bolt or pump, moved by `travel` metres when it cycles. */
+  slide: THREE.Mesh;
+  mag: THREE.Object3D | null;
+  travel: number;
+  rest: number;
 }
 
 export function createCharacterRig(): CharacterRig {
@@ -370,34 +387,68 @@ export function createCharacterRig(): CharacterRig {
     m.castShadow = true;
     parent.add(m);
   };
-  const buildGun = (long: boolean): [THREE.Group, THREE.Object3D] => {
-    const g = new THREE.Group();
-    if (long) {
-      partFor(g, 0.042, 0.5, 0.075, 0, -0.3, 0.004, steel);
-      partFor(g, 0.05, 0.16, 0.045, 0, -0.6, 0.004, steel);
-      partFor(g, 0.055, 0.11, 0.13, 0, -0.5, 0.085, steel);
-      partFor(g, 0.04, 0.12, 0.05, 0, -0.3, -0.07, steel);
-      partFor(g, 0.048, 0.07, 0.3, 0, -0.365, -0.18, grip, 0.05);
-      partFor(g, 0.032, 0.11, 0.05, 0, -0.02, -0.085, grip);
+  const polymer = new THREE.MeshStandardMaterial({ color: 0x24282b, roughness: 0.62, metalness: 0.2 });
+  const accent = new THREE.MeshStandardMaterial({ color: 0xd97b2b, roughness: 0.5, metalness: 0.2 });
+  // The barrel runs down −y and the sights face +z, so a raised arm points the gun.
+  const buildGun = (id: GunId): Gun => {
+    const g = new THREE.Group(), tip = new THREE.Object3D(), port = new THREE.Object3D();
+    const slide = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), steel);
+    slide.castShadow = true;
+    let mag: THREE.Object3D | null = null, travel = 0.03;
+    const put = (w: number, h: number, d: number, y: number, z: number): void => {
+      slide.scale.set(w, h, d);
+      slide.position.set(0, y, z);
+    };
+    if (id === "pistol") {
+      partFor(g, 0.03, 0.165, 0.024, 0, -0.105, 0.0, polymer);
+      partFor(g, 0.03, 0.05, 0.115, 0, -0.03, -0.055, polymer, -0.2);
+      partFor(g, 0.008, 0.045, 0.006, 0, -0.085, -0.034, steel);
+      put(0.031, 0.19, 0.034, -0.11, 0.028);
+      partFor(g, 0.006, 0.01, 0.01, 0, -0.195, 0.05, accent);
+      mag = new THREE.Group();
+      partFor(mag, 0.022, 0.034, 0.1, 0, -0.03, -0.07, steel, -0.2);
+      tip.position.set(0, -0.215, 0.028);
+      port.position.set(-0.02, -0.1, 0.045);
+      travel = 0.035;
+    } else if (id === "smg") {
+      partFor(g, 0.044, 0.27, 0.064, 0, -0.13, 0.012, polymer);
+      partFor(g, 0.036, 0.12, 0.044, 0, -0.32, 0.012, steel);
+      partFor(g, 0.02, 0.08, 0.02, 0, -0.41, 0.014, steel);
+      partFor(g, 0.03, 0.045, 0.1, 0, -0.015, -0.06, polymer, -0.18);
+      partFor(g, 0.03, 0.045, 0.09, 0, -0.27, -0.055, polymer);
+      partFor(g, 0.022, 0.19, 0.022, 0, 0.09, 0.03, steel);
+      partFor(g, 0.034, 0.022, 0.1, 0, 0.19, 0.005, polymer);
+      partFor(g, 0.012, 0.03, 0.026, 0, -0.06, 0.056, steel);
+      partFor(g, 0.008, 0.012, 0.03, 0, -0.35, 0.05, accent);
+      put(0.05, 0.05, 0.018, -0.14, 0.036);
+      mag = new THREE.Group();
+      partFor(mag, 0.026, 0.05, 0.17, 0, -0.15, -0.1, steel, 0.08);
+      tip.position.set(0, -0.46, 0.014);
+      port.position.set(-0.03, -0.14, 0.036);
+      travel = 0.04;
     } else {
-      partFor(g, 0.034, 0.2, 0.055, 0, -0.115, 0.0, steel);
-      partFor(g, 0.036, 0.015, 0.03, 0, -0.21, 0.0, steel);
-      partFor(g, 0.04, 0.07, 0.07, 0, -0.13, -0.05, steel);
-      partFor(g, 0.032, 0.135, 0.05, 0, -0.02, -0.082, grip);
-      partFor(g, 0.012, 0.03, 0.022, 0, -0.12, 0.04, steel);
+      partFor(g, 0.044, 0.21, 0.066, 0, -0.12, 0.008, steel);
+      partFor(g, 0.026, 0.52, 0.026, 0, -0.47, 0.026, steel);
+      partFor(g, 0.024, 0.42, 0.024, 0, -0.42, -0.006, steel);
+      partFor(g, 0.034, 0.05, 0.1, 0, 0.0, -0.045, grip, -0.35);
+      partFor(g, 0.036, 0.25, 0.058, 0, 0.13, 0.012, grip, 0.06);
+      partFor(g, 0.038, 0.018, 0.1, 0, 0.26, 0.004, polymer);
+      partFor(g, 0.008, 0.01, 0.016, 0, -0.72, 0.045, accent);
+      put(0.046, 0.15, 0.05, -0.43, -0.01);
+      slide.material = grip;
+      tip.position.set(0, -0.75, 0.026);
+      port.position.set(-0.03, -0.12, 0.02);
+      travel = 0.13;
     }
-    const tip = new THREE.Object3D();
-    tip.position.set(0, long ? -0.68 : -0.235, 0.004);
-    g.add(tip);
+    g.add(slide, tip, port);
+    if (mag) g.add(mag);
     g.position.set(0, -0.075, 0.012);
     g.visible = false;
     bones.handR.add(g);
-    return [g, tip];
+    return { group: g, tip, port, slide, mag, travel, rest: slide.position.y };
   };
-  const [pistol, muzzlePistol] = buildGun(false);
-  const [longGun, muzzleLong] = buildGun(true);
 
-  return { root, bones, guns: { pistol, long: longGun }, muzzles: { pistol: muzzlePistol, long: muzzleLong }, pose: new Pose(), phase: 0, time: 0, move: 0, run: 0 };
+  return { root, bones, guns: { pistol: buildGun("pistol"), smg: buildGun("smg"), shotgun: buildGun("shotgun") }, pose: new Pose(), phase: 0, time: 0, move: 0, run: 0, ready: 0, fists: 0, strafe: 0 };
 }
 
 export function applyPose(rig: CharacterRig): void {
@@ -422,10 +473,27 @@ export interface HeroMotion {
   speed: number;
   airborne: boolean;
   wave: boolean;
-  /** Weapon held ready: one hand for a pistol, two for a long gun. */
-  gun?: "pistol" | "long" | null;
+  gun?: GunId | null;
+  /** Gun up and on target, rather than carried low. */
+  ready?: boolean;
+  /** Reticle elevation in radians, up positive. */
+  pitch?: number;
   /** Recoil, 0..1, decaying after each shot. */
   kick?: number;
+  /** Slide, bolt or pump position, 0..1. */
+  cycle?: number;
+  /** Reload progress 0..1; undefined when not reloading. */
+  reload?: number;
+  /** Direction of travel relative to facing, radians; lets legs strafe and backpedal. */
+  heading?: number;
+  /** Fists up. */
+  guard?: boolean;
+  /** Arms crossed in front of the face. */
+  block?: boolean;
+  /** A punch in progress: which arm, how heavy, and 0..1 through it with the fist landing at `at`. */
+  swing?: { arm: 0 | 1; heavy: boolean; t: number; at: number } | null;
+  /** Reaction to being hit, 0..1. */
+  flinch?: number;
 }
 
 export function animateCharacter(rig: CharacterRig, dt: number, m: HeroMotion): void {
@@ -433,7 +501,11 @@ export function animateCharacter(rig: CharacterRig, dt: number, m: HeroMotion): 
   rig.time += dt;
   rig.move += (Math.min(1, m.speed / 1.2) - rig.move) * k;
   rig.run += (Math.max(0, Math.min(1, (m.speed - 2.2) / 3.6)) - rig.run) * k;
-  rig.phase += cadence(Math.max(m.speed, rig.move * 0.6)) * dt;
+  // Facing the target while moving: hips turn towards the travel, and walking backwards runs the gait in reverse.
+  const heading = m.heading ?? 0, backwards = Math.abs(heading) > 1.75;
+  const twist = backwards ? heading - Math.sign(heading) * Math.PI : heading;
+  rig.strafe += (clamp(twist, -1.15, 1.15) * rig.move - rig.strafe) * k;
+  rig.phase += cadence(Math.max(m.speed, rig.move * 0.6)) * dt * (backwards ? -1 : 1);
   const t = rig.time, idle = 1 - rig.move;
   if (m.airborne) {
     p.hip[0] = 0.95;
@@ -462,27 +534,124 @@ export function animateCharacter(rig: CharacterRig, dt: number, m: HeroMotion): 
     p.elbow[1] = 0.75 + 0.35 * Math.sin(t * 11);
     p.headYaw = 0;
   }
-  // Weapon at the ready: the right arm carries the gun forward; the left braces a long gun.
-  const gun = m.airborne ? null : m.gun ?? null;
-  rig.guns.pistol.visible = gun === "pistol";
-  rig.guns.long.visible = gun === "long";
-  if (gun) {
-    const k = clamp(m.kick ?? 0, 0, 1), bob = rig.move * 0.03 * Math.sin(rig.phase * 2);
-    p.arm[1] = 1.52 - 0.17 * k + bob;
-    p.armOut[1] = -0.1;
-    p.elbow[1] = 0.08 + 0.32 * k;
-    if (gun === "long") {
-      p.arm[0] = 1.18 - 0.08 * k + bob;
-      p.elbow[0] = 0.62 + 0.16 * k;
-      p.armOut[0] = -0.62;
-    } else {
-      p.arm[0] = 0.3 + 0.2 * k;
-      p.elbow[0] = 0.55;
-      p.armOut[0] = 0.18;
-    }
-    p.spineYaw = 0.2;
-    p.headYaw *= 0.2;
-    p.plant();
+  p.hipYaw += rig.strafe;
+  p.spineYaw -= rig.strafe;
+
+  const gun = m.gun ?? null, pitch = m.pitch ?? 0, kick = clamp(m.kick ?? 0, 0, 1);
+  for (const id of ["pistol", "smg", "shotgun"] as const) rig.guns[id].group.visible = gun === id;
+  rig.ready += ((gun && m.ready ? 1 : 0) - rig.ready) * (1 - Math.exp(-(m.ready ? 24 : 7) * dt));
+  rig.fists += ((!gun && (m.guard || m.swing || m.block) ? 1 : 0) - rig.fists) * (1 - Math.exp(-14 * dt));
+  if (gun) poseGun(rig, gun, pitch, kick, m);
+  else if (rig.fists > 0.01) poseFists(rig, m);
+  const flinch = m.flinch ?? 0;
+  if (flinch > 0) {
+    p.spinePitch += 0.24 * flinch;
+    p.spineYaw += 0.2 * flinch;
+    p.headPitch += 0.2 * flinch;
   }
   applyPose(rig);
+}
+
+const mix = (a: number, b: number, k: number): number => a + (b - a) * k;
+/** Smooth 0 → 1 → 0 bump over `t` in [a, b]. */
+const bump = (t: number, a: number, b: number): number => (t <= a || t >= b ? 0 : Math.sin(((t - a) / (b - a)) * Math.PI));
+
+/** Both arms carry the gun: low while moving about, up and tracking the reticle when fighting. */
+function poseGun(rig: CharacterRig, id: GunId, pitch: number, kick: number, m: HeroMotion): void {
+  const p = rig.pose, r = rig.ready, long = id !== "pistol", g = rig.guns[id];
+  const bob = rig.move * 0.035 * Math.sin(rig.phase * 2) * (1 - r * 0.6);
+  // Leaning into the aim keeps the arms in line with the shot when looking up or down.
+  const lean = clamp(pitch, -0.9, 0.9) * 0.35 * r;
+  p.spinePitch = mix(p.spinePitch, 0.04, r) - lean;
+  const up = Math.PI / 2 + clamp(pitch, -0.95, 0.95) - lean + p.spinePitch;
+  p.spineYaw = mix(p.spineYaw, long ? 0.42 - rig.strafe : 0.12 - rig.strafe, r);
+  p.headYaw = mix(p.headYaw * 0.4, long ? -0.42 : -0.12, r);
+  p.headPitch = mix(p.headPitch, -clamp(pitch, -0.6, 0.6) * 0.5, r);
+  if (long) {
+    // Stock in the shoulder: elbow bent, support hand out on the fore-end.
+    const elbow = mix(1.05, id === "smg" ? 0.5 : 0.34, r) + 0.2 * kick;
+    p.elbow[1] = elbow;
+    p.arm[1] = mix(0.12, up - elbow + 0.14 * kick, r) + bob;
+    p.armOut[1] = mix(0.02, 0.34, r);
+    p.arm[0] = mix(0.6, up - 0.36, r) + bob - 0.06 * kick;
+    p.elbow[0] = mix(0.95, 0.5, r) + 0.14 * kick;
+    p.armOut[0] = mix(-0.42, id === "smg" ? -0.42 : -0.3, r);
+  } else {
+    p.elbow[1] = mix(0.5, 0.1, r) + 0.3 * kick;
+    p.arm[1] = mix(0.28, up - 0.1 + 0.06 * kick, r) + bob;
+    p.armOut[1] = mix(0.12, 0.1, r);
+    p.arm[0] = mix(p.arm[0], up - 0.22, r);
+    p.elbow[0] = mix(p.elbow[0], 0.32 + 0.24 * kick, r);
+    p.armOut[0] = mix(p.armOut[0], -0.72, r);
+  }
+
+  g.slide.position.y = g.rest + g.travel * clamp(m.cycle ?? 0, 0, 1);
+  if (g.mag) g.mag.visible = true;
+  if (m.reload !== undefined) {
+    const t = m.reload, tilt = bump(t, 0, 1);
+    p.headPitch += 0.22 * tilt;
+    p.arm[1] = mix(p.arm[1], long ? 0.35 : 0.95, Math.min(1, tilt * 1.5));
+    p.elbow[1] = mix(p.elbow[1], long ? 1.1 : 0.75, Math.min(1, tilt * 1.5));
+    if (id === "shotgun") {
+      // One shell: hand to the belt, then up into the tube.
+      const feed = Math.sin(t * Math.PI);
+      p.arm[0] = mix(0.05, 0.72, feed);
+      p.elbow[0] = mix(0.85, 1.25, feed);
+      p.armOut[0] = mix(0.12, -0.4, feed);
+    } else {
+      const away = bump(t, 0.12, 0.62);
+      p.arm[0] = mix(0.7, -0.05, away);
+      p.elbow[0] = mix(1.2, 0.7, away);
+      p.armOut[0] = mix(-0.42, 0.14, away);
+      if (g.mag) g.mag.visible = t < 0.16 || t > 0.52;
+      if (t > 0.74) g.slide.position.y = g.rest + g.travel * bump(t, 0.74, 0.98);
+    }
+  }
+  if (!m.airborne) p.plant();
+}
+
+/** Boxing stance, straight punches, a full-body haymaker, and a high guard. */
+function poseFists(rig: CharacterRig, m: HeroMotion): void {
+  const p = rig.pose, f = rig.fists, sway = Math.sin(rig.time * 5) * 0.04;
+  for (const k of [0, 1]) {
+    p.arm[k] = mix(p.arm[k], (k ? 0.72 : 0.95) + sway * (k ? 1 : -1), f);
+    p.elbow[k] = mix(p.elbow[k], 1.85, f);
+    p.armOut[k] = mix(p.armOut[k], -0.12, f);
+  }
+  p.spinePitch = mix(p.spinePitch, 0.14, f);
+  p.spineYaw = mix(p.spineYaw, -0.28 - rig.strafe, f);
+  p.headYaw = mix(p.headYaw, 0.2, f);
+  if (rig.move < 0.4) {
+    const s = f * (1 - rig.move);
+    p.hip[0] = mix(p.hip[0], 0.34, s);
+    p.knee[0] = mix(p.knee[0], 0.38, s);
+    p.hip[1] = mix(p.hip[1], -0.2, s);
+    p.knee[1] = mix(p.knee[1], 0.34, s);
+    p.foot[0] = p.hip[0] - p.knee[0];
+    p.foot[1] = p.hip[1] - p.knee[1];
+  }
+  if (m.block) {
+    for (const k of [0, 1]) {
+      p.arm[k] = 1.25;
+      p.elbow[k] = 2.05;
+      p.armOut[k] = -0.42;
+    }
+    p.spinePitch = 0.26;
+    p.headPitch = 0.22;
+    p.spineYaw = -rig.strafe;
+  }
+  const w = m.swing;
+  if (w) {
+    // Wind up, snap out at the moment of contact, recover.
+    const out = w.t < w.at ? Math.pow(w.t / w.at, 2.4) : Math.pow(1 - (w.t - w.at) / (1 - w.at), 1.4);
+    const wind = w.t < w.at ? Math.sin((w.t / w.at) * Math.PI) : 0, side = w.arm ? 1 : -1, reach = w.heavy ? 0.62 : 0.4;
+    p.arm[w.arm] = mix(p.arm[w.arm], 1.5, out) - wind * (w.heavy ? 0.9 : 0.3);
+    p.elbow[w.arm] = mix(p.elbow[w.arm], w.heavy ? 0.55 : 0.06, out);
+    p.armOut[w.arm] = mix(p.armOut[w.arm], w.heavy ? 0.1 : -0.16, out) + wind * (w.heavy ? 0.75 : 0.1);
+    p.spineYaw = side * (reach * out - (w.heavy ? 0.6 : 0.25) * wind) - rig.strafe;
+    p.hipYaw += side * reach * 0.35 * out;
+    p.spinePitch = 0.12 + (w.heavy ? 0.3 : 0.14) * out;
+    p.headYaw = -p.spineYaw * 0.7;
+  }
+  if (!m.airborne) p.plant();
 }

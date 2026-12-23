@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import type { OpenWorldGame, Telemetry } from "@/game/engine";
 import { HERO } from "@/game/layout";
 import { SLOTS, WEAPONS } from "@/game/weapons";
+import CombatOverlay from "./CombatOverlay";
 import Minimap from "./Minimap";
 
 interface HudProps {
@@ -52,9 +53,8 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
   const health = telemetry.vehicleHealth ?? 100;
   const healthColor = health > 60 ? "#76e2a8" : health > 30 ? "#f3a23c" : "#ef5a3c";
   const arrivedVisible = telemetry.arrivedAt > 0 && now - telemetry.arrivedAt < 3400;
-  const onFoot = !inCar;
-  const gap = 5 + telemetry.bloom * 12;
-  const hit = telemetry.hitMark > 0.05;
+  const weak = !telemetry.down && telemetry.playerHp < 35;
+  const lowMag = telemetry.armed && telemetry.mag <= Math.ceil(WEAPONS[telemetry.weapon].mag * 0.25);
 
   return (
     <section
@@ -72,44 +72,38 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
         />
       )}
 
+      {weak && (
+        <div
+          className="low-health pointer-events-none absolute inset-0"
+          style={{ background: "radial-gradient(ellipse at center, rgba(120,10,4,0) 46%, rgba(130,12,6,0.6) 100%)", opacity: 0.35 + (35 - telemetry.playerHp) / 55 }}
+        />
+      )}
+
       {/* ---------------- wanted stars ---------------- */}
       {telemetry.wanted > 0 && !telemetry.down && (
         <div className="absolute left-1/2 top-[4.6rem] flex -translate-x-1/2 items-center gap-0.5 rounded-full panel px-3.5 py-1.5 shadow-[0_18px_50px_-24px_rgba(0,0,0,0.8)]" role="status" aria-label={`Wanted level ${telemetry.wanted} of 5`}>
           {[1, 2, 3, 4, 5].map((n) => (
-            <svg key={n} viewBox="0 0 24 24" className={`h-5 w-5 drop-shadow-[0_2px_5px_rgba(0,0,0,0.8)] transition-colors duration-300 sm:h-6 sm:w-6 ${n <= telemetry.wanted ? "text-gold" : "text-cream/20"}`} fill="currentColor" aria-hidden="true">
+            <svg key={n} viewBox="0 0 24 24" className={`h-5 w-5 drop-shadow-[0_2px_5px_rgba(0,0,0,0.8)] transition-colors duration-300 sm:h-6 sm:w-6 ${n <= telemetry.wanted ? `text-gold ${telemetry.evading ? "evading" : ""}` : "text-cream/20"}`} fill="currentColor" aria-hidden="true">
               <path d="M12 2.4l2.9 6.1 6.7.9-4.9 4.6 1.2 6.7L12 17.6l-5.9 3.1 1.2-6.7L2.4 9.4l6.7-.9z" />
             </svg>
           ))}
-          <span className="ml-2 hidden text-[9px] font-extrabold uppercase tracking-[0.2em] text-cream/70 sm:inline">Vela PD</span>
+          <span className="ml-2 hidden text-[9px] font-extrabold uppercase tracking-[0.2em] text-cream/70 sm:inline">{telemetry.evading ? "Losing them" : "Vela PD"}</span>
         </div>
       )}
 
-      {/* ---------------- crosshair ---------------- */}
-      {onFoot && telemetry.armed && !telemetry.down && (
-        <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" aria-hidden="true">
-          <div className="relative h-12 w-12">
-            <span className={`absolute left-1/2 top-1/2 h-[3px] w-[3px] -translate-x-1/2 -translate-y-1/2 rounded-full ${hit ? "bg-coral" : "bg-cream"} shadow-[0_0_5px_rgba(0,0,0,0.95)]`} />
-            {[[0, -1], [0, 1], [-1, 0], [1, 0]].map(([dx, dy]) => (
-              <span
-                key={`${dx}_${dy}`}
-                className="absolute left-1/2 top-1/2 bg-cream shadow-[0_0_4px_rgba(0,0,0,0.95)]"
-                style={{
-                  width: dx ? 2 : 9,
-                  height: dy ? 2 : 9,
-                  opacity: telemetry.aiming ? 0.95 : 0.7,
-                  transform: `translate(-50%, -50%) translate(${dx * (gap + 5)}px, ${dy * (gap + 5)}px)`,
-                }}
-              />
-            ))}
-            {hit && (
-              <span
-                className="absolute left-1/2 top-1/2 text-[22px] font-light leading-none text-coral"
-                style={{ transform: `translate(-50%, -50%) scale(${0.7 + telemetry.hitMark * 0.5}) rotate(${(1 - telemetry.hitMark) * 35}deg)`, textShadow: "0 0 6px rgba(0,0,0,0.9)", opacity: telemetry.hitMark }}
-              >
-                ×
-              </span>
-            )}
-          </div>
+      {/* ---------------- crosshair, hit markers, damage direction ---------------- */}
+      {!telemetry.down && <CombatOverlay game={game} />}
+
+      {/* ---------------- burning car, pickups, empty guns ---------------- */}
+      {!telemetry.down && (telemetry.burning || telemetry.notice) && (
+        <div className="absolute left-1/2 top-[62%] -translate-x-1/2" role="status">
+          {telemetry.burning ? (
+            <div className="animate-pulse rounded-full border border-coral/70 bg-[#3a120c]/85 px-5 py-2.5 text-[12px] font-extrabold uppercase tracking-[0.16em] text-cream">
+              Car on fire — {isTouch ? "tap exit" : "press E"} to bail out
+            </div>
+          ) : (
+            <div className="animate-hud-in whitespace-nowrap rounded-full panel px-4 py-2 text-[11px] font-extrabold uppercase tracking-[0.14em] text-gold">{telemetry.notice}</div>
+          )}
         </div>
       )}
 
@@ -132,7 +126,7 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
           <button type="button" onClick={() => game.cycleWeapon()} aria-label="Switch weapon" className="text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-gold">
             {telemetry.weaponName}
           </button>
-          <span className="text-[10.5px] font-bold tabular-nums text-cream/85">{telemetry.armed ? `${telemetry.mag}/${telemetry.reserve}` : "Melee"}</span>
+          <span className={`text-[10.5px] font-bold tabular-nums ${lowMag ? "text-coral" : "text-cream/85"}`}>{telemetry.armed ? `${telemetry.mag}/${telemetry.reserve}` : "Melee"}</span>
         </div>
       ) : (
         <div className="absolute bottom-[15.4rem] left-4 w-[178px] sm:bottom-[17.4rem] sm:left-6 sm:w-[214px]">
@@ -141,7 +135,7 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
               <span className="truncate text-[12px] font-extrabold uppercase tracking-[0.12em] text-cream/90">{telemetry.weaponName}</span>
               {telemetry.armed ? (
                 <span className="shrink-0 text-[11.5px] font-bold tabular-nums text-cream/80">
-                  {telemetry.mag}
+                  <span className={lowMag ? "text-coral" : ""}>{telemetry.mag}</span>
                   <span className="text-cream/40"> / {telemetry.reserve}</span>
                 </span>
               ) : (
@@ -167,7 +161,7 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
       {/* ---------------- downed overlay ---------------- */}
       {telemetry.down && (
         <div className="pointer-events-auto absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[#2a0704]/72 px-6 text-center backdrop-blur-[2px]">
-          <div className="eyebrow text-coral">Vela PD wins this round</div>
+          <div className="eyebrow text-coral">{{ police: "Vela PD wins this round", fight: "Beaten by a local", blast: "Caught in the blast" }[telemetry.downBy]}</div>
           <div className="font-display text-[46px] uppercase leading-none text-cream sm:text-[64px]">You went down</div>
           <p className="max-w-md text-[12.5px] leading-relaxed text-cream/75">Patched up at Santa Vela Hospital. You&apos;ll wake up on Ocean Avenue with your ammunition restocked.</p>
         </div>
@@ -279,7 +273,7 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
           <div key={f.id} className={`animate-hud-in w-full rounded-xl border px-3 py-2 backdrop-blur-md ${f.kind === "out" ? "border-coral/60 bg-[#3a120c]/80" : "border-cream/15 bg-ink/70"}`}>
             <div className="flex items-baseline justify-between gap-2">
               <span className="truncate text-[11px] font-bold text-cream/95">{f.label}</span>
-              <span className={`shrink-0 text-[10px] font-extrabold uppercase tracking-[0.12em] ${f.kind === "out" ? "text-coral" : "text-gold"}`}>{f.kind === "out" ? "Eliminated" : `-${f.damage} HP`}</span>
+              <span className={`shrink-0 text-[10px] font-extrabold uppercase tracking-[0.12em] ${f.kind === "out" ? "text-coral" : "text-gold"}`}>{f.kind === "out" ? (f.head ? "Headshot" : "Eliminated") : `-${f.damage} HP`}</span>
             </div>
             <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-cream/15">
               <div className="h-full rounded-full" style={{ width: `${f.hp}%`, background: f.hp > 55 ? "#5fd08e" : f.hp > 25 ? "#f3a23c" : "#ef5a3c" }} />
@@ -461,10 +455,11 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
             <>
               <HintItem keys={["W", "A", "S", "D"]} label="Move" />
               <HintItem keys={["Shift"]} label="Sprint" />
-              <HintItem keys={["LMB"]} label="Fire" />
-              <HintItem keys={["RMB"]} label="Aim" />
-              <HintItem keys={["R"]} label="Reload" />
+              <HintItem keys={["LMB"]} label={telemetry.armed ? "Fire" : "Punch"} />
+              <HintItem keys={["RMB"]} label={telemetry.armed ? "Aim" : "Block"} />
+              {telemetry.armed && <HintItem keys={["R"]} label="Reload" />}
               <HintItem keys={["1", "4"]} label="Weapons" />
+              <HintItem keys={["Q"]} label="Last" />
               <HintItem keys={["E"]} label="Drive" />
               <HintItem keys={["M"]} label="Map" />
             </>

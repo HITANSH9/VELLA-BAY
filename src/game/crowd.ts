@@ -21,7 +21,7 @@ export interface Look {
   slim: boolean;
 }
 
-export type Prop = "none" | "phone" | "coffee" | "bag" | "case" | "camera" | "boombox" | "mat" | "gun";
+export type Prop = "none" | "phone" | "coffee" | "bag" | "case" | "camera" | "boombox" | "mat" | "gun" | "rifle";
 
 const W0 = [0, 0, 0] as const;
 const r = (y: number, rx: number, rz: number, x = 0, z = 0, c: RGB = WHITE, p = 2.3): Ring => ({ x, y, z, rx, rz, p, c, w: W0 });
@@ -84,10 +84,10 @@ const _h = new THREE.Vector3(), _t = new THREE.Vector3(), _a = new THREE.Vector3
 const _sphere = new THREE.Sphere(new THREE.Vector3(), 1.4), _frustum = new THREE.Frustum(), _pv = new THREE.Matrix4();
 
 const PROP_SIZE: Record<Prop, readonly [number, number, number]> = {
-  none: [0, 0, 0], gun: [0.04, 0.3, 0.075], phone: [0.018, 0.15, 0.075], coffee: [0.075, 0.12, 0.075], bag: [0.12, 0.32, 0.3], case: [0.1, 0.3, 0.42], camera: [0.15, 0.1, 0.11], boombox: [0.62, 0.32, 0.2], mat: [0.7, 0.025, 1.8],
+  none: [0, 0, 0], gun: [0.032, 0.21, 0.07], rifle: [0.045, 0.56, 0.085], phone: [0.018, 0.15, 0.075], coffee: [0.075, 0.12, 0.075], bag: [0.12, 0.32, 0.3], case: [0.1, 0.3, 0.42], camera: [0.15, 0.1, 0.11], boombox: [0.62, 0.32, 0.2], mat: [0.7, 0.025, 1.8],
 };
 const PROP_TONE: Record<Prop, readonly string[]> = {
-  none: ["#000000"], gun: ["#14171a"], phone: ["#15181b"], coffee: ["#efe7d6", "#c98a55"], bag: ["#d9532f", "#e8dcc4", "#2c8b8a", "#d8a33a"], case: ["#3a2a1e", "#23282c"], camera: ["#17191b"], boombox: ["#2a2f33"], mat: ["#2c8b8a", "#d9693f", "#7a5fa0"],
+  none: ["#000000"], gun: ["#14171a"], rifle: ["#1b1e20"], phone: ["#15181b"], coffee: ["#efe7d6", "#c98a55"], bag: ["#d9532f", "#e8dcc4", "#2c8b8a", "#d8a33a"], case: ["#3a2a1e", "#23282c"], camera: ["#17191b"], boombox: ["#2a2f33"], mat: ["#2c8b8a", "#d9693f", "#7a5fa0"],
 };
 
 export class Crowd {

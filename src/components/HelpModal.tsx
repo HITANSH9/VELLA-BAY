@@ -30,10 +30,12 @@ const SECTIONS: Array<{ title: string; rows: Array<{ keys: string[]; label: stri
     title: "Combat",
     rows: [
       { keys: ["1", "2", "3", "4"], label: "Fists, Vela 9 pistol, Harbor SMG, Bay Broom shotgun" },
-      { keys: ["LMB"], label: "Fire or swing (click the view once to capture the mouse first)" },
-      { keys: ["RMB"], label: "Hold to aim: tighter view, steady reticle, accurate shots" },
+      { keys: ["Q"], label: "Back to the last weapon you held" },
+      { keys: ["LMB"], label: "Fire. Click fast with the pistol, hold for the SMG. Bare hands: jab, cross, haymaker" },
+      { keys: ["RMB"], label: "Hold to aim over the shoulder; with bare hands, hold to block" },
+      { keys: ["SPACE"], label: "While aiming or blocking and moving: sidestep" },
       { keys: ["R"], label: "Reload; guns also reload themselves when you run dry" },
-      { keys: ["F"], label: "Fire from the keyboard (repeats while held)" },
+      { keys: ["F"], label: "Fire from the keyboard" },
     ],
   },
   {
@@ -179,11 +181,18 @@ export default function HelpModal({ onClose, quality, onQuality, sensitivity, on
               <li className="flex gap-2.5">
                 <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-gold" />
                 <span>
-                  Fire a gun or put someone on the ground and Vela PD takes an interest: the stars at the top of
-                  the screen are how many officers are coming. Head shots hurt most, shooting a car dents and
-                  damages it, and people&apos;s condition shows above their heads while they are hurt. Stay out of
-                  sight of the officers for a while and the heat fades — or empty your own condition bar and you
-                  wake up on Ocean Avenue with full ammunition.
+                  Fire a gun or hurt someone and Vela PD comes running; more stars bring more officers, and tactical
+                  units from four up. Keep moving, or put a car or a corner between you: both really stop bullets.
+                  Break their line of sight and the stars start to flash, then fade.
+                </span>
+              </li>
+              <li className="flex gap-2.5">
+                <span className="mt-[7px] h-1.5 w-1.5 shrink-0 rounded-full bg-gold" />
+                <span>
+                  Head shots hurt most, leg shots slow people down, and the shotgun knocks them flat up close. The
+                  circle around the reticle is where the next round can land, so stop and aim to tighten it. Some locals
+                  hit back. Shoot a car enough and it burns, then blows up — with anyone near it. Officers drop
+                  ammunition and first aid.
                 </span>
               </li>
               <li className="flex gap-2.5">
@@ -192,7 +201,8 @@ export default function HelpModal({ onClose, quality, onQuality, sensitivity, on
                   On a phone: use the floating stick, tap{" "}
                   <span className="font-bold text-cream/85">DRIVE</span> or{" "}
                   <span className="font-bold text-cream/85">JUMP</span>, hold{" "}
-                  <span className="font-bold text-cream/85">RUN</span> to sprint. Drag any open part
+                  <span className="font-bold text-cream/85">RUN</span> to sprint and{" "}
+                  <span className="font-bold text-cream/85">FIRE</span> to aim and shoot. Drag any open part
                   of the view to orbit the camera.
                 </span>
               </li>

@@ -1,11 +1,17 @@
 import * as THREE from "three";
 
-const TRACER_CAP = 28;
+const TRACER_CAP = 72;
+/** Tracers are streaks: this fast (m/s), this long (m). */
+const TRACER_SPEED = 260;
+const TRACER_LEN = 9;
+const HOLES = 180;
+const CASINGS = 56;
 
 /**
  * Lightweight GPU-friendly effects: impact sparks, tyre/engine smoke and
- * persistent skid marks. Everything lives in three draw calls with fixed-size
- * ring buffers, so heavy crashes never allocate during play.
+ * persistent skid marks, plus gunfire: tracers, bullet holes, spent casings,
+ * flames and one shared flash light. Everything uses fixed-size ring buffers,
+ * so heavy crashes and firefights never allocate during play.
  */
 
 const PARTICLE_VERT = /* glsl */ `
@@ -189,6 +195,8 @@ class ParticleBatch {
 }
 
 const SKID_CAP = 1400; // quads
+const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
+const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _n = new THREE.Vector3(), _z = new THREE.Vector3(0, 0, 1);
 
 export class EffectsSystem {
   readonly group = new THREE.Group();
@@ -201,9 +209,18 @@ export class EffectsSystem {
   private skidHead = 0;
   private readonly tracerPos: Float32Array;
   private readonly tracerCol: Float32Array;
-  private readonly tracerLife: Float32Array;
+  /** Per tracer: origin, unit direction, length, distance flown (-1 = idle). */
+  private readonly tracer: Float32Array;
   private readonly tracerGeo: THREE.BufferGeometry;
   private tracerHead = 0;
+  private readonly fire: ParticleBatch;
+  private readonly holes: THREE.InstancedMesh;
+  private holeHead = 0;
+  private readonly casings: THREE.InstancedMesh;
+  private readonly brass: Array<{ p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; spin: THREE.Vector3; floor: number; life: number }> = [];
+  private casingHead = 0;
+  private readonly light = new THREE.PointLight(0xffb060, 0, 22, 1.6);
+  private lightFade = 20;
 
   constructor(scene: THREE.Scene) {
     this.group.name = "effects";
@@ -211,7 +228,33 @@ export class EffectsSystem {
 
     this.sparks = new ParticleBatch(600, { additive: true, gravity: -12, grow: 0.2, drag: 0.8, fadeIn: false });
     this.smoke = new ParticleBatch(520, { additive: false, gravity: 0.9, grow: 2.6, drag: 1.6, fadeIn: true });
-    this.group.add(this.sparks.points, this.smoke.points);
+    this.fire = new ParticleBatch(320, { additive: true, gravity: 2.4, grow: 0.7, drag: 1.4, fadeIn: false });
+    this.group.add(this.sparks.points, this.smoke.points, this.fire.points, this.light);
+
+    // Bullet holes: a dark pit with a chipped rim.
+    const c = document.createElement("canvas");
+    c.width = c.height = 32;
+    const g = c.getContext("2d") as CanvasRenderingContext2D, ring = g.createRadialGradient(16, 16, 1, 16, 16, 15);
+    ring.addColorStop(0, "#fff");
+    ring.addColorStop(0.34, "#eee");
+    ring.addColorStop(0.5, "#555");
+    ring.addColorStop(1, "#000");
+    g.fillStyle = ring;
+    g.fillRect(0, 0, 32, 32);
+    this.holes = new THREE.InstancedMesh(
+      new THREE.PlaneGeometry(1, 1),
+      new THREE.MeshBasicMaterial({ color: 0x0b0a09, alphaMap: new THREE.CanvasTexture(c), transparent: true, opacity: 0.9, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }),
+      HOLES,
+    );
+    this.casings = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.0065, 0.0065, 0.026, 6), new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.3, metalness: 0.85 }), CASINGS);
+    for (const m of [this.holes, this.casings]) {
+      m.count = 0;
+      m.frustumCulled = false;
+      m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.group.add(m);
+    }
+    this.holes.renderOrder = 4;
+    for (let i = 0; i < CASINGS; i++) this.brass.push({ p: new THREE.Vector3(0, -1000, 0), v: new THREE.Vector3(), q: new THREE.Quaternion(), spin: new THREE.Vector3(), floor: 0, life: 0 });
 
     this.skidPos = new Float32Array(SKID_CAP * 6 * 3);
     this.skidAlpha = new Float32Array(SKID_CAP * 6);
@@ -235,7 +278,7 @@ export class EffectsSystem {
     // Bullet trails: additive line segments whose colour fades out.
     this.tracerPos = new Float32Array(TRACER_CAP * 6);
     this.tracerCol = new Float32Array(TRACER_CAP * 6);
-    this.tracerLife = new Float32Array(TRACER_CAP);
+    this.tracer = new Float32Array(TRACER_CAP * 8).fill(-1);
     this.tracerGeo = new THREE.BufferGeometry();
     this.tracerGeo.setAttribute("position", new THREE.BufferAttribute(this.tracerPos, 3).setUsage(THREE.DynamicDrawUsage));
     this.tracerGeo.setAttribute("color", new THREE.BufferAttribute(this.tracerCol, 3).setUsage(THREE.DynamicDrawUsage));
@@ -245,20 +288,105 @@ export class EffectsSystem {
     this.group.add(trail);
   }
 
-  /** A bullet trail from muzzle to impact. */
+  /** A bullet streaking from muzzle to impact. */
   emitTracer(ax: number, ay: number, az: number, bx: number, by: number, bz: number): void {
+    const dx = bx - ax, dy = by - ay, dz = bz - az, len = Math.hypot(dx, dy, dz);
+    if (len < 0.6) return;
     const i = this.tracerHead;
     this.tracerHead = (i + 1) % TRACER_CAP;
-    this.tracerPos.set([ax, ay, az, bx, by, bz], i * 6);
-    this.tracerLife[i] = 0.085;
-    this.tracerCol.set([1, 0.82, 0.5, 1, 0.55, 0.26], i * 6);
+    this.tracer.set([ax, ay, az, dx / len, dy / len, dz / len, len, 0], i * 8);
   }
 
-  /** Short muzzle flash: a hot cluster at the end of the barrel. */
-  emitFlash(x: number, y: number, z: number, size: number): void {
-    for (let k = 0; k < 3; k++) {
-      this.sparks.emit(x + (Math.random() - 0.5) * 0.1, y, z + (Math.random() - 0.5) * 0.1, (Math.random() - 0.5) * 1.2, Math.random() * 0.8, (Math.random() - 0.5) * 1.2, 0.055 + k * 0.015, size * (1 - k * 0.25), 1, 0.78, 0.42, 1);
+  /** Muzzle flash: a hot core, a jet along the barrel, a wisp of smoke and a flicker of light. */
+  emitFlash(x: number, y: number, z: number, size: number, dx = 0, dy = 0, dz = 0): void {
+    this.fire.emit(x, y, z, 0, 0, 0, 0.05, size, 1, 0.86, 0.6, 1);
+    for (let k = 1; k < 5; k++) {
+      const f = k * size * 0.24;
+      this.fire.emit(x + dx * f, y + dy * f, z + dz * f, dx * 3, dy * 3, dz * 3, 0.04 + Math.random() * 0.025, size * (0.72 - k * 0.13), 1, 0.66, 0.3, 0.9);
     }
+    this.smoke.emit(x + dx * 0.2, y + dy * 0.2, z + dz * 0.2, dx * 1.6, 0.35, dz * 1.6, 0.4 + Math.random() * 0.3, size * 0.34, 0.75, 0.74, 0.72, 0.16);
+    this.flare(x, y + 0.1, z, 9 + size * 16, 11, 26);
+  }
+
+  private flare(x: number, y: number, z: number, power: number, reach: number, fade: number): void {
+    if (power < this.light.intensity) return;
+    this.light.position.set(x, y, z);
+    this.light.intensity = power;
+    this.light.distance = reach;
+    this.lightFade = fade;
+  }
+
+  /** Bullet meets a hard surface: dust or sparks along the normal and, on masonry, a hole. */
+  emitImpact(x: number, y: number, z: number, nx: number, ny: number, nz: number, metal: boolean, hole: boolean): void {
+    const jet = (s: number): number => (Math.random() - 0.5) * s;
+    for (let k = 0; k < (metal ? 7 : 3); k++) {
+      const v = 2 + Math.random() * 5;
+      this.sparks.emit(x, y, z, nx * v + jet(3.4), ny * v + 1 + jet(3), nz * v + jet(3.4), 0.12 + Math.random() * 0.2, 0.035 + Math.random() * 0.035, 1, 0.7, 0.35, 1);
+    }
+    if (!metal) for (let k = 0; k < 3; k++) {
+      const v = 0.8 + Math.random() * 1.4, t = 0.52 + Math.random() * 0.14;
+      this.smoke.emit(x, y, z, nx * v + jet(0.7), ny * v + jet(0.7), nz * v + jet(0.7), 0.35 + Math.random() * 0.35, 0.13 + Math.random() * 0.1, t, t * 0.96, t * 0.88, 0.5);
+    }
+    if (!hole) return;
+    const i = this.holeHead;
+    this.holeHead = (i + 1) % HOLES;
+    _p.set(x + nx * 0.012, y + ny * 0.012, z + nz * 0.012);
+    _q.setFromUnitVectors(_z, _n.set(nx, ny, nz));
+    this.holes.setMatrixAt(i, _m.compose(_p, _q, _s.setScalar(0.09 + Math.random() * 0.05)));
+    this.holes.count = Math.max(this.holes.count, i + 1);
+    this.holes.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Someone is hit: a short, dark puff that carries on with the bullet. */
+  emitWound(x: number, y: number, z: number, dx: number, dy: number, dz: number, strong: boolean): void {
+    for (let k = 0; k < (strong ? 7 : 4); k++) {
+      const v = 0.6 + Math.random() * 2.2, t = 0.24 + Math.random() * 0.14;
+      this.smoke.emit(x, y, z, dx * v + (Math.random() - 0.5) * 1.3, dy * v + (Math.random() - 0.3) * 1.1, dz * v + (Math.random() - 0.5) * 1.3, 0.22 + Math.random() * 0.24, 0.07 + Math.random() * 0.08, t, t * 0.13, t * 0.1, 0.72);
+    }
+  }
+
+  /** A spent case thrown out to the right of the gun. */
+  emitCasing(x: number, y: number, z: number, rx: number, rz: number, floor: number): void {
+    const b = this.brass[this.casingHead];
+    this.casingHead = (this.casingHead + 1) % CASINGS;
+    const v = 1.5 + Math.random() * 0.9;
+    b.p.set(x, y, z);
+    b.v.set(rx * v + (Math.random() - 0.5) * 0.5, 1.6 + Math.random() * 0.8, rz * v + (Math.random() - 0.5) * 0.5);
+    b.spin.set(Math.random() * 24 - 12, Math.random() * 24 - 12, Math.random() * 24 - 12);
+    b.floor = floor + 0.008;
+    b.life = 7;
+  }
+
+  /** Flames licking off a burning car. */
+  emitFire(x: number, y: number, z: number, spread: number): void {
+    for (let k = 0; k < 3; k++) {
+      const h = Math.random();
+      this.fire.emit(x + (Math.random() - 0.5) * spread, y + Math.random() * 0.25, z + (Math.random() - 0.5) * spread, (Math.random() - 0.5) * 0.6, 1.1 + Math.random() * 1.6, (Math.random() - 0.5) * 0.6, 0.3 + Math.random() * 0.35, 0.34 + Math.random() * 0.34, 1, 0.42 + h * 0.28, 0.1 + h * 0.08, 0.75);
+    }
+    if (Math.random() < 0.6) this.emitSmoke(x, y + 0.5, z, 1, true, spread);
+    this.flare(x, y + 0.6, z, 10 + Math.random() * 6, 12, 6);
+  }
+
+  emitExplosion(x: number, y: number, z: number): void {
+    const ball = (): [number, number, number] => {
+      const a = Math.random() * Math.PI * 2, u = Math.random() * 1.2 - 0.2, r = Math.sqrt(Math.max(0, 1 - u * u));
+      return [Math.cos(a) * r, u, Math.sin(a) * r];
+    };
+    this.fire.emit(x, y + 0.8, z, 0, 0, 0, 0.16, 9, 1, 0.86, 0.6, 1);
+    for (let k = 0; k < 46; k++) {
+      const [a, b, c] = ball(), v = 2 + Math.random() * 7, h = Math.random();
+      this.fire.emit(x + a * 0.6, y + 0.6 + b * 0.5, z + c * 0.6, a * v, b * v + 1.5, c * v, 0.35 + Math.random() * 0.55, 1.1 + Math.random() * 1.7, 1, 0.38 + h * 0.34, 0.08 + h * 0.14, 0.85);
+    }
+    for (let k = 0; k < 60; k++) {
+      const [a, b, c] = ball(), v = 6 + Math.random() * 14;
+      this.sparks.emit(x, y + 0.7, z, a * v, Math.abs(b) * v + 3, c * v, 0.5 + Math.random() * 0.8, 0.07 + Math.random() * 0.09, 1, 0.62, 0.25, 1);
+    }
+    for (let k = 0; k < 40; k++) {
+      const [a, b, c] = ball(), v = 1 + Math.random() * 4.5, t = 0.07 + Math.random() * 0.09;
+      this.smoke.emit(x + a, y + 0.8 + b * 0.8, z + c, a * v, 1.4 + Math.random() * 2.6, c * v, 1.4 + Math.random() * 1.8, 1 + Math.random() * 0.9, t, t, t, 0.62);
+    }
+    this.light.intensity = 0;
+    this.flare(x, y + 2, z, 240, 45, 7);
   }
 
   emitSparks(x: number, y: number, z: number, dirX: number, dirZ: number, count: number): void {
@@ -338,35 +466,70 @@ export class EffectsSystem {
 
   /** Pixels covered by one metre at one metre distance. */
   setScale(px: number): void {
-    for (const b of [this.sparks, this.smoke]) (b.points.material as THREE.ShaderMaterial).uniforms.uScale.value = px;
+    for (const b of [this.sparks, this.smoke, this.fire]) (b.points.material as THREE.ShaderMaterial).uniforms.uScale.value = px;
   }
 
   update(dt: number): void {
     this.sparks.update(dt);
     this.smoke.update(dt);
+    this.fire.update(dt);
+    this.light.intensity = this.light.intensity < 0.05 ? 0 : this.light.intensity * Math.exp(-this.lightFade * dt);
+
     let live = false;
     for (let i = 0; i < TRACER_CAP; i++) {
-      if (this.tracerLife[i] <= 0) continue;
+      const o = i * 8, t = this.tracer, len = t[o + 6];
+      if (t[o + 7] < 0) continue;
       live = true;
-      this.tracerLife[i] -= dt;
-      const k = Math.max(0, this.tracerLife[i] / 0.085);
-      this.tracerCol[i * 6] = 1 * k;
-      this.tracerCol[i * 6 + 1] = 0.82 * k;
-      this.tracerCol[i * 6 + 2] = 0.5 * k;
-      this.tracerCol[i * 6 + 3] = 1 * k * k;
-      this.tracerCol[i * 6 + 4] = 0.55 * k * k;
-      this.tracerCol[i * 6 + 5] = 0.26 * k * k;
-      if (this.tracerLife[i] <= 0) this.tracerCol.set([0, 0, 0, 0, 0, 0], i * 6);
+      const head = Math.min(len, t[o + 7] + 1.5), tail = Math.min(len, Math.max(0, t[o + 7] - TRACER_LEN));
+      for (let k = 0; k < 3; k++) {
+        this.tracerPos[i * 6 + k] = t[o + k] + t[o + 3 + k] * tail;
+        this.tracerPos[i * 6 + 3 + k] = t[o + k] + t[o + 3 + k] * head;
+      }
+      this.tracerCol.set([0.35, 0.2, 0.08, 1.5, 1.15, 0.7], i * 6);
+      t[o + 7] += TRACER_SPEED * dt;
+      if (tail >= len) {
+        t[o + 7] = -1;
+        this.tracerCol.fill(0, i * 6, i * 6 + 6);
+      }
     }
     if (live) {
       (this.tracerGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
       (this.tracerGeo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
     }
+    this.tumble(dt);
+  }
+
+  private tumble(dt: number): void {
+    let n = 0;
+    for (const b of this.brass) {
+      if (b.life <= 0) continue;
+      b.life -= dt;
+      if (b.v.lengthSq() > 0) {
+        b.v.y -= 12 * dt;
+        b.p.addScaledVector(b.v, dt);
+        b.q.multiply(_q.setFromEuler(_e.set(b.spin.x * dt, b.spin.y * dt, b.spin.z * dt)));
+        if (b.p.y < b.floor) {
+          b.p.y = b.floor;
+          if (b.v.y > -1) {
+            b.v.set(0, 0, 0);
+            b.q.setFromEuler(_e.set(Math.PI / 2, 0, b.spin.x));
+          } else {
+            b.v.set(b.v.x * 0.5, -b.v.y * 0.34, b.v.z * 0.5);
+            b.spin.multiplyScalar(0.5);
+          }
+        }
+      }
+      this.casings.setMatrixAt(n++, _m.compose(b.p, b.q, _s.setScalar(1.35 * Math.min(1, b.life))));
+    }
+    if (n === 0 && this.casings.count === 0) return;
+    this.casings.count = n;
+    this.casings.instanceMatrix.needsUpdate = true;
   }
 
   dispose(): void {
     this.sparks.dispose();
     this.smoke.dispose();
+    this.fire.dispose();
     this.skidGeo.dispose();
     (this.skidMesh.material as THREE.Material).dispose();
     this.tracerGeo.dispose();

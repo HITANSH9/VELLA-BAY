@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { OpenWorldGame, Telemetry } from "@/game/engine";
+import { WEAPONS } from "@/game/weapons";
 
 interface TouchControlsProps {
   game: OpenWorldGame;
@@ -10,11 +11,23 @@ interface HoldButtonProps {
   label: string;
   hint: string;
   onHold: (held: boolean) => void;
+  /** Thumb movement in pixels while the button is held. */
+  onDrag?: (dx: number, dy: number) => void;
   tone?: "default" | "active";
 }
 
-function HoldButton({ label, hint, onHold, tone = "default" }: HoldButtonProps) {
+/** Keep a held pointer even when the thumb slides off. Browsers may refuse; the control still works. */
+function capture(el: Element, id: number): void {
+  try {
+    el.setPointerCapture(id);
+  } catch {
+    /* optional */
+  }
+}
+
+function HoldButton({ label, hint, onHold, onDrag, tone = "default" }: HoldButtonProps) {
   const activePointer = useRef<number | null>(null);
+  const last = useRef({ x: 0, y: 0 });
   const stop = () => {
     if (activePointer.current !== null) {
       activePointer.current = null;
@@ -31,8 +44,14 @@ function HoldButton({ label, hint, onHold, tone = "default" }: HoldButtonProps) 
       onPointerDown={(e) => {
         e.preventDefault();
         activePointer.current = e.pointerId;
-        (e.currentTarget as HTMLButtonElement).setPointerCapture?.(e.pointerId);
+        last.current = { x: e.clientX, y: e.clientY };
         onHold(true);
+        capture(e.currentTarget, e.pointerId);
+      }}
+      onPointerMove={(e) => {
+        if (!onDrag || activePointer.current !== e.pointerId) return;
+        onDrag(e.clientX - last.current.x, e.clientY - last.current.y);
+        last.current = { x: e.clientX, y: e.clientY };
       }}
       onPointerUp={stop}
       onPointerCancel={stop}
@@ -88,6 +107,8 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
       game.setTouchMove(0, 0);
       game.setTouchSprint(false);
       game.setTouchBrake(false);
+      game.setFireHeld(false);
+      game.setAimHeld(false);
     };
   }, [game]);
 
@@ -108,7 +129,7 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
         onPointerDown={(e) => {
           e.preventDefault();
           pointerRef.current = e.pointerId;
-          (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+          capture(e.currentTarget, e.pointerId);
           updateFromPointer(e.clientX, e.clientY);
         }}
         onPointerMove={(e) => {
@@ -157,7 +178,7 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
                 onPointerDown={(e) => e.preventDefault()}
                 className="touch-btn pointer-events-auto flex h-[66px] w-[66px] select-none items-center justify-center rounded-full text-[9px] font-extrabold uppercase tracking-[0.14em] text-cream shadow-[0_12px_28px_-14px_rgba(0,0,0,0.9)] transition-transform duration-100 active:scale-95"
               >
-                JUMP
+                <span className="font-extrabold uppercase leading-none text-[9px] tracking-[0.14em]">JUMP</span>
               </button>
             </>
           )}
@@ -191,12 +212,30 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
               onPointerDown={(e) => e.preventDefault()}
               className="touch-btn pointer-events-auto flex h-[56px] w-[56px] select-none items-center justify-center rounded-full text-[9px] font-extrabold uppercase tracking-[0.14em] text-gold shadow-[0_12px_28px_-14px_rgba(0,0,0,0.9)] transition-transform duration-100 active:scale-95"
             >
-              SWAP
+              <span className="font-extrabold uppercase leading-none text-[9px] tracking-[0.14em]">SWAP</span>
             </button>
+            {telemetry.armed && telemetry.mag < WEAPONS[telemetry.weapon].mag && telemetry.reserve > 0 && (
+              <button
+                type="button"
+                aria-label="Reload"
+                onClick={() => game.triggerReload()}
+                onPointerDown={(e) => e.preventDefault()}
+                className="touch-btn pointer-events-auto flex h-[48px] w-[56px] select-none items-center justify-center rounded-full text-[8.5px] font-extrabold uppercase tracking-[0.1em] text-cream transition-transform duration-100 active:scale-95"
+              >
+                <span className="font-extrabold uppercase leading-none text-[8.5px] tracking-[0.06em]">RELOAD</span>
+              </button>
+            )}
+            <HoldButton
+              label={telemetry.weapon === "fists" ? "BLOCK" : "AIM"}
+              hint={telemetry.weapon === "fists" ? "Hold to block punches" : "Hold to aim"}
+              onHold={(held) => game.setAimHeld(held)}
+              onDrag={(dx, dy) => game.dragLook(dx, dy)}
+            />
             <HoldButton
               label={telemetry.weapon === "fists" ? "PUNCH" : "FIRE"}
-              hint="Hold to fire or swing"
+              hint="Hold to fire or swing, drag to look"
               onHold={(held) => game.setFireHeld(held)}
+              onDrag={(dx, dy) => game.dragLook(dx, dy)}
               tone="active"
             />
           </div>

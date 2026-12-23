@@ -14,7 +14,7 @@ import type { BenchSpot, TowelSpot } from "./world";
  * have health: hit hard enough and they are out for good.
  */
 
-type State = "walk" | "jog" | "wait" | "phone" | "look" | "chat" | "photo" | "bench" | "sun" | "workout" | "dance" | "watch" | "greet" | "flee" | "down" | "up" | "out" | "chase" | "aim";
+type State = "walk" | "jog" | "wait" | "phone" | "look" | "chat" | "photo" | "bench" | "sun" | "workout" | "dance" | "watch" | "greet" | "flee" | "down" | "up" | "out" | "chase" | "aim" | "brawl";
 type Role = "stroller" | "shopper" | "commuter" | "jogger" | "photographer" | "chatter" | "bench" | "sunbather" | "workout" | "dancer" | "spectator";
 type Kind = "walk" | "park" | "board" | "pier";
 
@@ -79,10 +79,40 @@ export interface Agent {
   anchorYaw: number;
   seat: number;
   towel: number;
+  /** Tells people apart in the hit feed. */
+  id: number;
+  maxHp: number;
+  /** Balance: hits wear it down, and at zero they go over. Recovers when left alone. */
+  poise: number;
+  /** Reeling from a hit, 1 fading to 0; negative side means pushed forwards. */
+  flinch: number;
+  flinchSide: number;
+  /** Seconds left of a leg wound. */
+  limp: number;
+  /** Would rather swing back than run. */
+  brave: boolean;
+  /** Fleeing for their life rather than stepping out of the way. */
+  rush: boolean;
+  /** Seconds a gun has been held on them. */
+  threat: number;
   /** On duty police officer. */
   cop: boolean;
-  /** Seconds until the officer may fire again. */
+  /** Tactical unit: armour and an automatic. */
+  swat: boolean;
+  /** Seconds until the next burst (police) or swing (brawlers). */
   fire: number;
+  /** Rounds left in the current burst, and the wait for the next one. */
+  burst: number;
+  windup: number;
+  /** Recoil pose, 1 fading to 0. */
+  recoil: number;
+  /** Sidestep direction while shooting, and when to change it. */
+  strafe: number;
+  strafeT: number;
+  /** Which way round an obstacle this officer prefers. */
+  side: number;
+  /** Combing the area after losing sight of the player. */
+  search: boolean;
 }
 
 export interface NpcDialogue {
@@ -93,8 +123,16 @@ export interface NpcDialogue {
 }
 
 export interface NpcEvent {
-  type: "hit" | "out" | "vanish" | "shoot";
+  type: "hit" | "out" | "vanish" | "shoot" | "melee";
   label: string;
+  /** Who, and what did it to them. */
+  who?: number;
+  cause?: Cause;
+  head?: boolean;
+  /** Full health, for the feed's bar. */
+  maxHp?: number;
+  /** Was carrying a weapon to drop. */
+  armed?: boolean;
   hp: number;
   damage: number;
   x: number;
@@ -106,6 +144,24 @@ export interface NpcEvent {
   ty?: number;
   tz?: number;
   cop?: boolean;
+}
+
+export type Cause = "car" | "gun" | "melee" | "blast";
+
+export interface Harm {
+  damage: number;
+  /** Direction of travel of whatever hit them. */
+  nx: number;
+  nz: number;
+  cause: Cause;
+  head?: boolean;
+  legs?: boolean;
+  /** Balance lost; at 100 they go over. */
+  stagger: number;
+  /** Shove in m/s if they go over. */
+  push: number;
+  /** False when the player isn't to blame. */
+  mine?: boolean;
 }
 
 /** Any vehicle moving fast enough to hurt somebody. */
@@ -128,6 +184,12 @@ export interface StepContext {
   /** Wanted stars, 0 to 5. */
   wanted: number;
   inCar: boolean;
+  /** Player's speed however they travel, for how hard they are to hit. */
+  speed: number;
+  /** A gun is in the player's hand. */
+  armed: boolean;
+  /** The player is on the ground: hold fire. */
+  down: boolean;
   footSpeed: number;
   camX: number;
   camZ: number;
@@ -153,6 +215,9 @@ const STARTLED = ["Hey! Pavement's for people!", "Whoa, whoa, whoa!", "Eyes up, 
 const HURT = ["Agh, my leg!", "You hit me!", "Somebody get that number plate!", "I need to sit down... I am sitting down."];
 const WITNESS = ["Did you see that?!", "Somebody call an ambulance!", "Get off the street!", "That driver's lost it!"];
 const HORN = ["Alright, I heard you!", "It's a horn, not a magic wand.", "Yes, yes, lovely car."];
+const FIGHT = ["Wrong person, pal!", "Oh, you want some?", "Come on then!", "You picked the wrong street!"];
+const THREAT = ["Whoa, easy! Take whatever you want!", "He's got a gun!", "Don't shoot! Don't shoot!"];
+const GUNFIRE = ["Gun! Run!", "Get down! Shots!", "Somebody call the police!"];
 const ADMIRE = ["Now that is a paint job.", "Slow down, let me get a picture of that!", "Somebody's having a good year."];
 const BUMPED = ["Easy, big guy.", "Excuse you!", "Plenty of pavement, you know."];
 
@@ -161,6 +226,11 @@ const DOWNED: ReadonlySet<State> = new Set(["down", "up", "out"]);
 const FIXED: ReadonlySet<State> = new Set(["chat", "photo", "bench", "sun", "workout", "dance", "watch"]);
 const MAX = 128;
 const NEAR_TARGET = 88;
+/** Officers on the scene, and how many of them shoot at once, per wanted star. */
+const SQUAD = [0, 2, 3, 4, 5, 7];
+const SHOOTERS = [0, 1, 1, 2, 2, 3];
+/** Seconds out of sight before the police start losing the trail. */
+export const LOSE_SIGHT = 5;
 
 function buildGraph(): { nodes: Node[]; parks: Array<{ x: number; z: number }> } {
   const nodes: Node[] = [], parks: Array<{ x: number; z: number }> = [];
@@ -244,6 +314,11 @@ export class NpcSystem {
   private lineTime = 0;
   private quiet = 5;
   private refill = 0.5;
+  private nextId = 1;
+  /** Where the police last saw the player, and how long ago. */
+  private readonly seen: { x: number; z: number; ago: number } = { x: SPAWN.x, z: SPAWN.z, ago: 99 };
+  private dispatch = 0;
+  private shooters = 0;
 
   constructor(
     scene: THREE.Scene,
@@ -256,7 +331,7 @@ export class NpcSystem {
     this.nodes = g.nodes;
     this.parks = g.parks;
     this.danceCrew(-347.4, this.pick([178, 214, 226]), "Boardwalk Dancer");
-    const start: StepContext = { px: SPAWN.x, py: 1.2, pz: SPAWN.z, wanted: 0, inCar: false, footSpeed: 0, camX: 0, camZ: 0, hitters: [], cars: [] };
+    const start: StepContext = { px: SPAWN.x, py: 1.2, pz: SPAWN.z, wanted: 0, inCar: false, speed: 0, armed: false, down: false, footSpeed: 0, camX: 0, camZ: 0, hitters: [], cars: [] };
     for (let k = 0; k < 500 && this.agents.length < 82; k++) this.spawn(start, 14, k % 3 ? 230 : 330);
   }
 
@@ -268,20 +343,25 @@ export class NpcSystem {
     return l[Math.floor(this.rnd() * l.length)];
   }
 
-  private make(role: Role, label: string, state: State, prop: Prop, x: number, z: number, yaw: number, y = groundY(x, z), cop = false): Agent | null {
+  private make(role: Role, label: string, state: State, prop: Prop, x: number, z: number, yaw: number, y = groundY(x, z), cop = false, swat = false): Agent | null {
     if (this.agents.length >= MAX) return null;
     const kind = cop ? "suit" : role === "jogger" || role === "workout" ? "sport" : role === "commuter" ? "suit" : role === "sunbather" ? "swim" : "casual";
     const look = makeLook(this.rnd, kind);
     if (cop) {
       // Vela PD: dark navy jacket, service cap.
       look.top = "#22324f"; look.bottom = "#182338"; look.sleeves = true; look.hair = "cap"; look.hairTone = "#182640"; look.shoe = "#121416";
-      look.bare = false; look.skirt = false; look.slim = false; look.bulk = 1.04; look.height = 0.99; look.skin = this.pick(["#e2b08a", "#c98f66", "#a9714a", "#7f5236"]);
+      if (swat) {
+        look.top = "#14181b"; look.bottom = "#1b2024"; look.hairTone = "#0c0e10"; look.shoe = "#0c0d0e";
+      }
+      look.bare = false; look.skirt = false; look.slim = false; look.bulk = swat ? 1.16 : 1.04; look.height = swat ? 1.02 : 0.99; look.skin = this.pick(["#e2b08a", "#c98f66", "#a9714a", "#7f5236"]);
     } else if (look.hair === "cap") look.hairTone = capTone(this.rnd);
     const a: Agent = {
       role, label, state, home: state, prop, look, x, y, z, yaw, pace: 1.1 + this.rnd() * 0.35, v: 0, node: -1, path: [], tx: x, tz: z,
       lane: (this.rnd() - 0.5) * 1.5, crossing: false, timer: 5 + this.rnd() * 14, phase: this.rnd() * 6.28, seed: Math.floor(this.rnd() * 1000),
       talk: 0, wave: 0, head: 0, hp: 100, hurt: 0, guard: 0, react: 0, noticed: 0, dx: 0, dz: 1, vx: 0, vz: 0, vy: 0, air: 0, lie: state === "sun" ? -Math.PI / 2 : 0, tip: 0,
       anchorYaw: yaw, seat: -1, towel: -1, cop, fire: 0,
+      id: this.nextId++, maxHp: 100, poise: 100, flinch: 0, flinchSide: 1, limp: 0, brave: !cop && role !== "sunbather" && role !== "bench" && this.rnd() < (role === "workout" ? 0.75 : 0.34), rush: false, threat: 0,
+      swat, burst: 0, windup: 0, recoil: 0, strafe: this.rnd() < 0.5 ? -1 : 1, strafeT: 0, side: this.rnd() < 0.5 ? -1 : 1, search: false,
     };
     this.agents.push(a);
     return a;
@@ -549,8 +629,16 @@ export class NpcSystem {
   }
 
   /** Start running after a human-sized delay. */
-  private scare(a: Agent, dx: number, dz: number, delay: number, seconds: number): void {
-    if (DOWNED.has(a.state) || a.state === "flee") return;
+  private scare(a: Agent, dx: number, dz: number, delay: number, seconds: number, rush = false): void {
+    if (DOWNED.has(a.state)) return;
+    if (a.state === "flee") {
+      if (rush) {
+        a.rush = true;
+        a.timer = Math.max(a.timer, seconds);
+      }
+      return;
+    }
+    a.rush = rush;
     const l = Math.hypot(dx, dz) || 1;
     a.dx = dx / l;
     a.dz = dz / l;
@@ -574,10 +662,12 @@ export class NpcSystem {
     a.hp = Math.max(0, a.hp - damage);
     a.hurt = 8;
     a.guard = 0.7;
+    a.poise = 100;
+    a.burst = a.windup = 0;
     this.release(a);
     a.home = "walk";
     a.role = FIXED.has(a.state) ? "stroller" : a.role;
-    if (a.prop !== "none") a.prop = "none";
+    if (!a.cop || a.hp <= 0) a.prop = "none";
     a.node = -1;
     a.crossing = false;
     a.state = a.hp <= 0 ? "out" : "down";
@@ -587,7 +677,7 @@ export class NpcSystem {
     a.vy = Math.min(4.6, 1 + power * 0.19);
     a.air = 0.03;
     a.tip = nx * Math.sin(a.yaw) + nz * Math.cos(a.yaw) > 0 ? Math.PI / 2 : -Math.PI / 2;
-    this.events.push({ type: a.hp <= 0 ? "out" : "hit", label: a.label, hp: a.hp, damage, x: a.x, y: a.y, z: a.z, byPlayer: h.player });
+    this.events.push({ type: a.hp <= 0 ? "out" : "hit", label: a.label, who: a.id, cause: "car", maxHp: a.maxHp, armed: a.cop, cop: a.cop, hp: a.hp, damage, x: a.x, y: a.y, z: a.z, byPlayer: h.player });
     if (a.hp > 0) this.say(a, "Knocked down", this.pick(HURT), "startled");
     let told = a.hp > 0;
     for (const b of this.agents) {
@@ -647,17 +737,13 @@ export class NpcSystem {
       let near = 0;
       for (let i = this.agents.length - 1; i >= 0; i--) {
         const a = this.agents[i], d = Math.hypot(a.x - c.px, a.z - c.pz);
-        if (d > 400 || (d > 270 && !this.visible(c, a.x, a.z) && this.rnd() < 0.5)) this.drop(i);
+        if (a.cop && d > 150 && !this.visible(c, a.x, a.z)) this.drop(i);
+        else if (d > 400 || (d > 270 && !this.visible(c, a.x, a.z) && this.rnd() < 0.5)) this.drop(i);
         else if (d < 280 && a.state !== "out") near++;
       }
       for (let k = 0; k < 14 && near < NEAR_TARGET; k++) if (this.spawn(c, 45, 250)) near++;
     }
-    // Police response scales with the wanted level.
-    if (c.wanted > 0) {
-      let cops = 0;
-      for (const a of this.agents) if (a.cop && a.hp > 0 && !DOWNED.has(a.state) && a.state !== "flee") cops++;
-      if (cops < Math.min(8, c.wanted + 1)) this.dispatchCop(c);
-    }
+    this.police(dt, c);
 
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
@@ -667,9 +753,14 @@ export class NpcSystem {
       a.hurt = Math.max(0, a.hurt - dt);
       a.guard = Math.max(0, a.guard - dt);
       a.noticed = Math.max(0, a.noticed - dt);
+      a.flinch = Math.max(0, a.flinch - dt * 2.8);
+      a.recoil = Math.max(0, a.recoil - dt * 8);
+      a.limp = Math.max(0, a.limp - dt);
+      a.threat = Math.max(0, a.threat - dt * 0.5);
+      if (a.hurt < 7.4) a.poise = Math.min(100, a.poise + 38 * dt);
       for (const h of c.hitters) this.traffic(a, h);
       const px = c.px - a.x, pz = c.pz - a.z, pd = Math.hypot(px, pz);
-      if (a.cop && a.hp > 0 && !DOWNED.has(a.state) && a.state !== "flee") this.copThink(a, dt, c, px, pz, pd);
+      if (a.cop && a.hp > 0 && !DOWNED.has(a.state) && a.state !== "flee") this.copThink(a, i, dt, c, pd);
 
       switch (a.state) {
         case "walk":
@@ -688,7 +779,7 @@ export class NpcSystem {
             a.react -= dt;
             break;
           }
-          a.v = Math.min(2.9, a.v + 3.4 * dt);
+          a.v = Math.min(a.limp > 0 ? 1.5 : a.rush ? 4.5 : 2.9, a.v + (a.rush ? 7 : 3.4) * dt);
           const nx = a.x + a.dx * a.v * dt, nz = a.z + a.dz * a.v * dt;
           const onRoad = isRoadAt(a.x, a.z), y = groundY(nx, nz);
           if (!this.world.grid.blocked(nx, nz, 0.35) && (onRoad || !isRoadAt(nx, nz)) && y > WATER_Y) {
@@ -739,7 +830,21 @@ export class NpcSystem {
           if (a.timer <= 0) {
             a.state = "walk";
             a.lie = 0;
-            this.scare(a, a.x - c.px, a.z - c.pz, 0, 4 + this.rnd() * 2);
+            a.poise = 100;
+            if (a.cop && c.wanted > 0) {
+              a.state = "chase";
+              a.fire = 0.7;
+            } else if (a.brave && !a.cop && !c.armed && !c.inCar && a.hp > 40 && Math.hypot(a.x - c.px, a.z - c.pz) < 6) {
+              // Knocked down, not out: back up and swinging.
+              a.state = "brawl";
+              a.timer = 12;
+              a.windup = 0;
+              a.fire = 0.5;
+            } else {
+              a.cop = false;
+              a.prop = "none";
+              this.scare(a, a.x - c.px, a.z - c.pz, 0, 5 + this.rnd() * 3, true);
+            }
           }
           break;
         case "greet":
@@ -749,7 +854,10 @@ export class NpcSystem {
         case "chase":
         case "aim":
           // Movement and gunfire are handled by copThink.
-          a.phase += dt * (a.state === "aim" ? 2.2 : cadence(Math.max(a.v, 0.8)));
+          a.phase += dt * cadence(Math.max(a.v, 0.4));
+          break;
+        case "brawl":
+          this.brawl(a, dt, c, px, pz, pd);
           break;
         case "phone":
         case "look":
@@ -797,16 +905,51 @@ export class NpcSystem {
   /*  Police                                                           */
   /* ================================================================ */
 
+  /** Keep the right number of officers coming, and keep track of whether anyone can see the player. */
+  private police(dt: number, c: StepContext): void {
+    this.seen.ago += dt;
+    this.dispatch -= dt;
+    this.shooters = 0;
+    if (c.wanted <= 0) return;
+    let cops = 0;
+    for (const a of this.agents) {
+      if (!a.cop || a.hp <= 0) continue;
+      cops++;
+      if (a.burst > 0 || a.windup > 0) this.shooters++;
+    }
+    if (cops >= SQUAD[c.wanted] || this.dispatch > 0) return;
+    this.dispatch = this.dispatchCop(c) ? (this.seen.ago > LOSE_SIGHT ? 6 : 3.4 - c.wanted * 0.45) : 0.4;
+  }
+
+  /** Someone reported the player here: the police know where to look. */
+  report(x: number, z: number): void {
+    this.seen.x = x;
+    this.seen.z = z;
+    this.seen.ago = 0;
+  }
+
+  /** Seconds since an officer last had eyes on the player. */
+  get unseen(): number {
+    return this.seen.ago;
+  }
+
+  /** An officer comes running from around the corner, not out of thin air in front of the player. */
   private dispatchCop(c: StepContext): boolean {
-    for (let k = 0; k < 14; k++) {
-      const ang = this.rnd() * Math.PI * 2, r = 24 + this.rnd() * 24;
-      const x = c.px + Math.cos(ang) * r, z = c.pz + Math.sin(ang) * r;
-      if (!this.open(x, z) || this.free(x, z, 1.5)) continue;
-      const a = this.make("stroller", "Police Officer", "chase", "gun", x, z, Math.atan2(c.px - x, c.pz - z), groundY(x, z), true);
+    for (let k = 0; k < 40; k++) {
+      const ang = this.rnd() * Math.PI * 2, r = 30 + this.rnd() * 32;
+      const x = this.seen.x + Math.cos(ang) * r, z = this.seen.z + Math.sin(ang) * r, d = Math.hypot(x - c.px, z - c.pz);
+      if (d < 26 || !this.open(x, z) || !this.free(x, z, 1.5) || (k < 30 && this.visible(c, x, z))) continue;
+      if (this.agents.length >= MAX) {
+        const far = this.agents.findIndex((a) => !a.cop && Math.hypot(a.x - c.px, a.z - c.pz) > 110 && !this.visible(c, a.x, a.z));
+        if (far < 0) return false;
+        this.drop(far);
+      }
+      const swat = c.wanted >= 4 && this.rnd() < (c.wanted === 5 ? 0.7 : 0.4);
+      const a = this.make("stroller", swat ? "Tactical Officer" : "Police Officer", "chase", swat ? "rifle" : "gun", x, z, Math.atan2(c.px - x, c.pz - z), groundY(x, z), true, swat);
       if (!a) return false;
-      a.hp = 120;
-      a.pace = 2.7;
-      a.fire = 0.8 + this.rnd() * 0.6;
+      a.hp = a.maxHp = swat ? 160 : 100;
+      a.pace = (swat ? 4.4 : 4.7) + this.rnd() * 0.5;
+      a.fire = 0.5 + this.rnd() * 0.5;
       a.timer = 99;
       return true;
     }
@@ -818,131 +961,262 @@ export class NpcSystem {
     return x > -554 && x < 596 && z > -226 && z < 526 && groundY(x, z) > WATER_Y + 0.3 && !this.world.grid.blocked(x, z, 0.4);
   }
 
-  private copThink(a: Agent, dt: number, c: StepContext, px: number, pz: number, pd: number): void {
-    a.fire = Math.max(0, a.fire - dt);
-    const d = pd || 0.01;
-    const eyeY = a.y + 1.5, tx = c.px, ty = c.py, tz = c.pz;
-    const blocked = this.world.grid.ray({ x: a.x, y: eyeY, z: a.z }, (tx - a.x) / d, (ty - eyeY) / d, (tz - a.z) / d, d);
-    const sees = blocked >= d - 0.6;
-    const engage = 15 + c.wanted * 1.6;
-    if (d <= engage && sees) {
-      a.state = "aim";
-      a.v = 0;
-      a.yaw = dampAngle(a.yaw, Math.atan2(px, pz), 9, dt);
-      if (a.fire <= 0) {
-        a.fire = Math.max(0.42, 1.4 - c.wanted * 0.11) + this.rnd() * 0.35;
-        this.copFire(a, c, d, ty);
+  /** Step towards a heading, sliding round whatever is in the way. */
+  private copStep(a: Agent, ux: number, uz: number, speed: number, dt: number, turn: boolean): boolean {
+    for (const off of [0, 0.6, -0.6, 1.15, -1.15, 1.7, -1.7, 2.3]) {
+      const t = off * a.side, cs = Math.cos(t), sn = Math.sin(t), dx = ux * cs - uz * sn, dz = ux * sn + uz * cs;
+      const nx = a.x + dx * speed * dt, nz = a.z + dz * speed * dt;
+      if (!this.copWalk(nx, nz)) {
+        // Commit to one way round, so nobody dithers in front of a wall.
+        if (off === -0.6) a.side = -a.side;
+        continue;
       }
-      return;
-    }
-    a.state = "chase";
-    if (d <= 5.5) {
-      a.v = 0;
-      a.yaw = dampAngle(a.yaw, Math.atan2(px, pz), 8, dt);
-      return;
-    }
-    // Run at the player, sliding around corners when a wall is in the way.
-    const want = a.pace;
-    let moved = false;
-    for (const off of [0, 0.6, -0.6, 1.15, -1.15, 1.7, -1.7]) {
-      const cs = Math.cos(off), sn = Math.sin(off);
-      const ux = (px * cs - pz * sn) / d, uz = (px * sn + pz * cs) / d;
-      const nx = a.x + ux * want * dt, nz = a.z + uz * want * dt;
-      if (!this.copWalk(nx, nz)) continue;
       a.x = nx;
       a.z = nz;
       a.y = groundY(nx, nz);
-      a.yaw = dampAngle(a.yaw, Math.atan2(ux, uz), 9, dt);
-      a.node = -1;
-      a.path.length = 0;
-      a.crossing = false;
-      moved = true;
-      break;
+      if (turn) a.yaw = dampAngle(a.yaw, Math.atan2(dx, dz), 9, dt);
+      return true;
     }
-    a.v += clamp((moved ? want : 0) - a.v, -10 * dt, 8 * dt);
+    return false;
   }
 
-  /** One shot from an officer: a trail and, if it lands, damage for the game to apply. */
-  private copFire(a: Agent, c: StepContext, d: number, ty: number): void {
-    const w = c.wanted;
-    const lands = this.rnd() < clamp(0.7 - d * 0.024, 0.16, 0.72) + w * 0.015;
-    const jitter = lands ? 0 : 1.6;
-    this.events.push({
-      type: "shoot",
-      label: a.label,
-      hp: 0,
-      damage: lands ? Math.round(4 + w * 1.05 + this.rnd() * 2.5) : 0,
-      x: a.x + Math.sin(a.yaw) * 0.5,
-      y: a.y + 1.42,
-      z: a.z + Math.cos(a.yaw) * 0.5,
-      byPlayer: false,
-      cop: true,
-      tx: c.px + (this.rnd() - 0.5) * jitter,
-      ty: ty + (lands ? 0 : (this.rnd() - 0.3) * 1.1),
-      tz: c.pz + (this.rnd() - 0.5) * jitter,
-    });
-    a.talk = 4;
-  }
-
-  /** Called when the player is no longer wanted: the officers stand down and walk off. */
-  standDown(): void {
-    for (const a of this.agents) {
-      if (!a.cop || DOWNED.has(a.state) || a.state === "flee") continue;
-      a.cop = false;
-      const dir = this.rnd() * Math.PI * 2;
-      this.scare(a, Math.cos(dir), Math.sin(dir), this.rnd() * 0.5, 5 + this.rnd() * 3);
-    }
-  }
-
-  /** A bullet from the player. Cops who survive are knocked out of the fight. */
-  shoot(a: Agent, damage: number, nx: number, nz: number): void {
-    if (a.hp <= 0 || a.state === "out") return;
-    const wasCop = a.cop, lying = a.state === "down" || a.state === "up";
-    a.hp = Math.max(0, a.hp - damage);
-    a.hurt = 9;
-    this.release(a);
-    if (wasCop && a.hp > 0) {
-      a.cop = false;
-      a.label = "Wounded Officer";
-    }
-    a.home = "walk";
-    if (FIXED.has(a.state)) a.role = "stroller";
-    if (a.prop !== "none") a.prop = "none";
+  /**
+   * One officer. Close in, stop at a sensible range, sidestep while shooting in
+   * short bursts, and take turns: only a few fire at once. Out of sight, they
+   * head for where they last saw the player and search around it.
+   */
+  private copThink(a: Agent, i: number, dt: number, c: StepContext, pd: number): void {
+    const px = c.px - a.x, pz = c.pz - a.z, d = pd || 0.01, eye = a.y + 1.5;
+    const reach = Math.hypot(d, c.py - eye);
+    const sees = d < 75 && this.world.grid.ray({ x: a.x, y: eye, z: a.z }, px / reach, (c.py - eye) / reach, pz / reach, reach) >= reach - 0.6;
+    if (sees && !c.down) this.report(c.px, c.pz);
+    a.path.length = 0;
     a.node = -1;
     a.crossing = false;
-    if (lying) {
-      // Already on the ground: another hit either finishes it or keeps them there.
-      if (a.hp <= 0) {
-        a.state = "out";
-        a.timer = 18;
-        a.vx += nx * 1.2;
-        a.vz += nz * 1.2;
-      } else {
-        a.state = "down";
-        a.timer = Math.max(a.timer, wasCop ? 14 : 3.2);
+    const reeling = a.flinch > 0.35;
+
+    // Keep apart from the other officers.
+    for (let j = 0; j < this.agents.length; j++) {
+      const b = this.agents[j];
+      if (j === i || !b.cop || DOWNED.has(b.state)) continue;
+      const dx = a.x - b.x, dz = a.z - b.z, q = Math.hypot(dx, dz);
+      if (q > 2.2 || q < 0.01) continue;
+      const nx = a.x + (dx / q) * (2.2 - q) * dt * 1.6, nz = a.z + (dz / q) * (2.2 - q) * dt * 1.6;
+      if (this.copWalk(nx, nz)) {
+        a.x = nx;
+        a.z = nz;
       }
-    } else {
-      a.state = a.hp <= 0 ? "out" : "down";
-      a.timer = a.hp <= 0 ? 18 : wasCop ? 14 : 2.2 + this.rnd() * 1.3;
-      a.vx = nx * 2.4;
-      a.vz = nz * 2.4;
-      a.vy = wasCop ? 0.4 : 1.3;
-      a.air = 0.02;
-      a.tip = nx * Math.sin(a.yaw) + nz * Math.cos(a.yaw) > 0 ? Math.PI / 2 : -Math.PI / 2;
-      a.lie = 0;
     }
-    this.events.push({ type: a.hp <= 0 ? "out" : "hit", label: wasCop ? "Police Officer" : a.label, hp: a.hp, damage, x: a.x, y: a.y, z: a.z, byPlayer: true, cop: wasCop });
-    if (a.hp > 0) this.say(a, wasCop ? "Officer hit" : "Shot", wasCop ? this.pick(["Officer down! Requesting backup!", "Shots fired! Man down!"]) : this.pick(HURT), "startled");
-    let told = false;
+
+    const engage = (a.swat ? 25 : 20) + Math.min(6, a.seed % 7);
+    if (sees && d <= engage) {
+      a.search = false;
+      if (a.state !== "aim") {
+        // Fresh contact: a beat to stop and bring the gun up.
+        a.state = "aim";
+        a.fire = Math.max(a.fire, 0.45);
+        a.v = 0;
+      }
+      a.yaw = dampAngle(a.yaw, Math.atan2(px, pz), 10, dt);
+      a.strafeT -= dt;
+      if (a.strafeT <= 0) {
+        a.strafeT = 0.9 + this.rnd() * 1.6;
+        a.strafe = this.rnd() < 0.3 ? 0 : this.rnd() < 0.5 ? -1 : 1;
+      }
+      const back = d < 5 ? -1 : d > engage * 0.75 ? 0.6 : 0, shooting = a.windup > 0 || a.burst > 0;
+      const mx = (px / d) * back + (pz / d) * a.strafe * 0.8, mz = (pz / d) * back - (px / d) * a.strafe * 0.8, l = Math.hypot(mx, mz);
+      const want = reeling || l < 0.1 ? 0 : (a.limp > 0 ? 0.7 : 1.7) * (shooting ? 0.45 : 1);
+      a.v += clamp(want - a.v, -9 * dt, 6 * dt);
+      if (a.v > 0.05 && l > 0.1 && !this.copStep(a, mx / l, mz / l, a.v, dt, false)) a.strafe = -a.strafe;
+
+      if (reeling || c.down) return;
+      if (a.burst > 0) {
+        a.windup -= dt;
+        if (a.windup > 0) return;
+        this.copFire(a, c, d);
+        a.burst--;
+        a.windup = a.burst > 0 ? (a.swat ? 0.1 : 0.27) : 0;
+        if (a.burst === 0) a.fire = (a.swat ? 1.15 : 1.05) + this.rnd() * 0.7 - c.wanted * 0.05;
+        return;
+      }
+      a.fire -= dt;
+      if (a.fire <= 0 && this.shooters < SHOOTERS[c.wanted]) {
+        this.shooters++;
+        a.burst = a.swat ? 3 + Math.floor(this.rnd() * 2) : this.rnd() < 0.35 ? 2 : 1;
+        a.windup = 0.26;
+      }
+      return;
+    }
+
+    a.state = "chase";
+    a.burst = a.windup = 0;
+    let gx = this.seen.x - a.x, gz = this.seen.z - a.z, g = Math.hypot(gx, gz);
+    if (this.seen.ago <= 1.2) a.search = false;
+    else if (a.search || g < 5) {
+      // Lost them: sweep the area around the last sighting, one leg at a time.
+      a.strafeT -= dt;
+      if (!a.search || a.strafeT <= 0 || Math.hypot(a.tx - a.x, a.tz - a.z) < 1.5) {
+        const t = this.rnd() * Math.PI * 2, r = 6 + this.rnd() * 14;
+        a.tx = this.seen.x + Math.sin(t) * r;
+        a.tz = this.seen.z + Math.cos(t) * r;
+        a.search = true;
+        a.strafeT = 6;
+      }
+      gx = a.tx - a.x;
+      gz = a.tz - a.z;
+      g = Math.hypot(gx, gz);
+    }
+    const want = reeling ? 0 : a.limp > 0 ? 1.7 : a.search ? 2.2 : a.pace;
+    const moved = g > 0.8 && a.v > 0.02 ? this.copStep(a, gx / g, gz / g, a.v, dt, true) : g > 0.8;
+    a.v += clamp((moved ? want : 0) - a.v, -12 * dt, 9 * dt);
+  }
+
+  /** One round from an officer. The game decides what it actually meets on the way. */
+  private copFire(a: Agent, c: StepContext, d: number): void {
+    // Standing still in the open gets you shot; keep moving, keep your distance.
+    const dodge = c.speed > 12 ? 0.45 : c.speed > 4.6 ? 0.6 : c.speed > 2 ? 0.82 : 1;
+    const lands = this.rnd() < clamp((a.swat ? 0.56 : 0.64) - d * 0.016, 0.12, 0.6) * dodge * (0.85 + c.wanted * 0.04);
+    const miss = (): number => (this.rnd() < 0.5 ? -1 : 1) * (0.45 + this.rnd() * 0.9);
+    a.recoil = 1;
+    this.events.push({
+      type: "shoot", label: a.label, hp: 0, who: a.id,
+      damage: lands ? Math.round((a.swat ? 5 : 7) + this.rnd() * 2.5) : 0,
+      x: a.x + Math.sin(a.yaw) * 0.72, y: a.y + 1.44, z: a.z + Math.cos(a.yaw) * 0.72,
+      byPlayer: false, cop: true, armed: a.swat,
+      tx: c.px + (lands ? 0 : miss()), ty: c.py + (lands ? 0 : miss() * 0.5 + 0.3), tz: c.pz + (lands ? 0 : miss()),
+    });
+  }
+
+  /** Called when the player is no longer wanted: holster and walk back to the beat. */
+  standDown(): void {
+    this.seen.ago = 99;
+    for (const a of this.agents) {
+      if (!a.cop || DOWNED.has(a.state)) continue;
+      a.cop = false;
+      a.burst = a.windup = 0;
+      a.prop = "none";
+      a.home = "walk";
+      a.pace = 1.3;
+      a.node = -1;
+      this.resume(a);
+    }
+  }
+
+  /** Someone who would rather fight: close in, wind up, swing. */
+  private brawl(a: Agent, dt: number, c: StepContext, px: number, pz: number, pd: number): void {
+    const d = pd || 0.01;
+    a.phase += cadence(Math.max(a.v, 0.3)) * dt;
+    if (c.inCar || c.down || d > 16 || a.timer <= 0) {
+      a.node = -1;
+      a.windup = 0;
+      return this.resume(a);
+    }
+    if (c.armed && a.threat > 0.2) return this.scare(a, -px, -pz, 0.15, 6, true);
+    a.yaw = dampAngle(a.yaw, Math.atan2(px, pz), 9, dt);
+    const reeling = a.flinch > 0.3;
+    if (reeling) a.windup = 0;
+    const want = reeling || a.windup > 0 || d < 1.15 ? 0 : a.limp > 0 ? 1.4 : 3.9;
+    a.v += clamp(want - a.v, -14 * dt, 9 * dt);
+    if (a.v > 0.05) this.copStep(a, px / d, pz / d, Math.min(a.v, Math.max(0, d - 1) / dt), dt, false);
+    a.fire -= dt;
+    if (a.windup > 0) {
+      const before = a.windup;
+      a.windup -= dt;
+      if (before > 0.16 && a.windup <= 0.16 && d < 1.7) {
+        this.events.push({ type: "melee", label: a.label, who: a.id, hp: a.hp, damage: 7 + Math.floor(this.rnd() * 5), x: a.x, y: a.y, z: a.z, byPlayer: false });
+      }
+      if (a.windup <= 0) a.fire = 0.55 + this.rnd() * 0.8;
+    } else if (a.fire <= 0 && d < 1.45 && !reeling) a.windup = 0.52;
+  }
+
+  /** Anything the player does to somebody on purpose. */
+  harm(a: Agent, h: Harm): void {
+    if (a.hp <= 0 || a.state === "out") return;
+    const wasCop = a.cop, lying = a.state === "down" || a.state === "up", was = a.state;
+    a.hp = Math.max(0, a.hp - h.damage);
+    a.hurt = 9;
+    a.poise -= h.stagger;
+    a.flinch = 1;
+    a.flinchSide = h.nx * Math.sin(a.yaw) + h.nz * Math.cos(a.yaw) > 0 ? 1 : -1;
+    if (h.legs) a.limp = 7;
+    this.release(a);
+    a.home = "walk";
+    if (FIXED.has(was)) a.role = "stroller";
+    if (!wasCop || a.hp <= 0) a.prop = "none";
+    a.node = -1;
+    a.crossing = false;
+    const dead = a.hp <= 0, falls = dead || (!lying && a.poise <= 0);
+    if (falls && !lying) {
+      a.state = dead ? "out" : "down";
+      a.timer = dead ? 18 : (wasCop ? 1.1 : 1.8) + this.rnd() * 0.9;
+      a.vx = h.nx * h.push;
+      a.vz = h.nz * h.push;
+      a.vy = Math.min(3.6, 0.5 + h.push * 0.42);
+      a.air = 0.02;
+      a.tip = a.flinchSide > 0 ? Math.PI / 2 : -Math.PI / 2;
+      a.lie = 0;
+      a.poise = 100;
+      a.burst = a.windup = 0;
+    } else if (lying) {
+      // Already on the ground: another hit either finishes it or keeps them there.
+      a.state = dead ? "out" : "down";
+      a.timer = dead ? 18 : Math.max(a.timer, wasCop ? 1.4 : 2.6);
+      a.vx += h.nx * h.push * 0.4;
+      a.vz += h.nz * h.push * 0.4;
+    } else if (wasCop) {
+      // Officers take it and keep coming, but a hit spoils their aim.
+      a.fire = Math.max(a.fire, 0.4);
+      a.burst = a.windup = 0;
+    } else if (h.cause === "melee" && (a.brave || was === "brawl")) {
+      if (was !== "brawl") this.say(a, "Fighting back", this.pick(FIGHT), "hype");
+      a.state = "brawl";
+      a.lie = 0;
+      a.timer = 14;
+      a.windup = 0;
+      a.fire = Math.max(was === "brawl" ? a.fire : 0, 0.4);
+    } else {
+      if (was === "greet" || was === "flee") a.state = "walk";
+      this.scare(a, h.nx, h.nz, 0.12, 6 + this.rnd() * 3, true);
+    }
+    this.events.push({
+      type: dead ? "out" : "hit", label: a.label, who: a.id, cause: h.cause, head: h.head, maxHp: a.maxHp, armed: wasCop,
+      hp: a.hp, damage: h.damage, x: a.x, y: a.y, z: a.z, byPlayer: h.mine !== false, cop: wasCop,
+    });
+    if (!dead && a.state !== "brawl" && a.talk <= 0) {
+      a.talk = 3;
+      this.say(a, wasCop ? "Officer hit" : h.cause === "melee" ? "Punched" : "Wounded", wasCop ? this.pick(["Officer hit! Requesting backup!", "Taking fire! Send everyone!"]) : (h.legs ? "Agh, my leg!" : this.pick(HURT.filter((l) => !l.includes("leg")))), "startled");
+    }
+    this.alarm(a.x, a.z, h.cause === "melee" ? 9 : 17, WITNESS, a);
+  }
+
+  /** Everyone in earshot runs from (x, z); one of them says something about it. */
+  private alarm(x: number, z: number, r: number, lines: readonly string[], except: Agent | null): void {
+    let told = this.lineTime > 2.5;
     for (const b of this.agents) {
-      if (b === a || b.cop || b.hp <= 0 || DOWNED.has(b.state) || b.state === "flee") continue;
-      if (Math.hypot(b.x - a.x, b.z - a.z) > 16) continue;
-      this.scare(b, b.x - a.x, b.z - a.z, 0.3 + this.rnd() * 0.8, 4 + this.rnd() * 3);
+      if (b === except || b.cop || b.hp <= 0 || DOWNED.has(b.state) || b.state === "brawl") continue;
+      const d = Math.hypot(b.x - x, b.z - z);
+      if (d > r) continue;
+      this.scare(b, b.x - x, b.z - z, 0.15 + (d / r) * 0.6 + this.rnd() * 0.4, 5 + this.rnd() * 4, true);
       if (!told) {
         told = true;
-        this.say(b, "Witness", this.pick(WITNESS), "startled");
+        this.say(b, "Witness", this.pick(lines), "startled");
       }
     }
+  }
+
+  /** A shot rings out: the street empties. */
+  gunshot(x: number, z: number): void {
+    this.alarm(x, z, 38, GUNFIRE, null);
+  }
+
+  /** The player is holding a gun on this person. */
+  threaten(a: Agent, dt: number, x: number, z: number): void {
+    if (a.cop || a.hp <= 0 || DOWNED.has(a.state) || (a.state === "flee" && a.rush)) return;
+    a.threat += dt * 1.5;
+    if (a.threat < 0.45 || a.state === "brawl") return;
+    if (a.state === "flee") a.state = "walk";
+    this.scare(a, a.x - x, a.z - z, 0.55, 6, true);
+    this.say(a, "Held at gunpoint", this.pick(THREAT), "startled");
   }
 
   /* ================================================================ */
@@ -972,13 +1246,13 @@ export class NpcSystem {
   }
 
   /** The driver of a borrowed car climbs out and gets clear. */
-  eject(x: number, z: number, dx: number, dz: number): void {
+  eject(x: number, z: number, dx: number, dz: number, lines: readonly string[] = ["Hey! That's my car!", "I'm still paying for that!", "Bring it back with fuel in it!"]): void {
     if (this.world.grid.blocked(x, z, 0.4)) return;
     const a = this.make("commuter", "Driver", "walk", "none", x, z, Math.atan2(dx, dz));
     if (!a) return;
-    this.scare(a, dx, dz, 0.5, 4);
+    this.scare(a, dx, dz, 0.35, 5, true);
     a.talk = 8;
-    this.say(a, "Lost their car", this.pick(["Hey! That's my car!", "I'm still paying for that!", "Bring it back with fuel in it!"]), "startled");
+    this.say(a, "Lost their car", this.pick(lines), "startled");
   }
 
   horn(x: number, z: number): void {
@@ -1009,7 +1283,20 @@ export class NpcSystem {
   /*  Drawing                                                          */
   /* ================================================================ */
 
+  /** Whatever they are doing, plus the jolt of a hit. */
   private pose(a: Agent, t: number): Pose {
+    const p = this.act(a, t), f = a.flinch * a.flinch;
+    if (f <= 0 || DOWNED.has(a.state)) return p;
+    p.spinePitch += 0.62 * f * a.flinchSide;
+    p.headPitch += 0.4 * f * a.flinchSide;
+    p.spineYaw += (a.seed % 2 ? 0.45 : -0.45) * f;
+    p.spineRoll += (a.seed % 3 ? 0.2 : -0.2) * f;
+    p.armOut[0] += 0.5 * f;
+    p.armOut[1] += 0.3 * f;
+    return p;
+  }
+
+  private act(a: Agent, t: number): Pose {
     const p = _pose.reset(), s = a.seed, sway = Math.sin(t * 1.4 + s);
     const hold = (arm: number, elbow: number, out = 0.05): void => {
       p.arm[1] = arm;
@@ -1044,18 +1331,51 @@ export class NpcSystem {
         p.headYaw += a.head;
         return p;
       case "aim": {
-        const k = clamp(a.fire > 0 ? 0 : Math.sin(t * 6 + s) * 0.5 + 0.5, 0, 1);
-        p.arm[0] = p.arm[1] = 1.36 - 0.04 * k;
-        p.armOut[0] = -0.28;
-        p.armOut[1] = -0.08;
-        p.elbow[0] = p.elbow[1] = 0.22 + 0.06 * k;
-        p.spineYaw = 0.12;
-        p.knee[0] = 0.16;
-        p.knee[1] = 0.22;
-        p.hip[0] = 0.12;
-        p.hip[1] = 0.16;
-        p.hipOut[0] = 0.16;
-        p.hipOut[1] = 0.12;
+        // Planted when still, short steps when sidestepping, gun always on the player.
+        const w = Math.min(1, a.v / 0.8), k = a.recoil;
+        if (w > 0.05) stride(p, a.phase, 0.1, w * 0.7);
+        else {
+          p.knee[0] = 0.24;
+          p.knee[1] = 0.28;
+          p.hip[0] = 0.26;
+          p.hip[1] = -0.04;
+          p.hipOut[0] = p.hipOut[1] = 0.12;
+        }
+        const long = a.swat, low = a.windup > 0 || a.burst > 0 || a.fire < 0.5 ? 0 : 0.35;
+        p.spinePitch = 0.08;
+        p.spineYaw = long ? 0.4 : 0.1;
+        p.headYaw = long ? -0.4 : -0.1;
+        p.elbow[1] = (long ? 0.4 : 0.12) + 0.3 * k;
+        p.arm[1] = 1.56 - p.elbow[1] - low + 0.34 * k;
+        p.armOut[1] = long ? 0.32 : 0.08;
+        p.arm[0] = 1.34 - low;
+        p.elbow[0] = 0.36 + 0.16 * k;
+        p.armOut[0] = long ? -0.34 : -0.66;
+        return p.plant();
+      }
+      case "brawl": {
+        const w = Math.min(1, a.v / 1.4), sw = Math.sin(t * 6 + s) * 0.05;
+        if (w > 0.05) stride(p, a.phase, 0.5, w);
+        else {
+          p.hip[0] = 0.32;
+          p.knee[0] = 0.36;
+          p.hip[1] = -0.18;
+          p.knee[1] = 0.32;
+        }
+        p.arm[0] = 0.95 + sw;
+        p.arm[1] = 0.75 - sw;
+        p.elbow[0] = p.elbow[1] = 1.85;
+        p.armOut[0] = p.armOut[1] = -0.1;
+        p.spinePitch = 0.14;
+        p.spineYaw = -0.25;
+        if (a.windup > 0) {
+          // The wind-up is long enough to see coming; the fist lands at 0.16 s to go.
+          const q = a.windup > 0.16 ? (0.52 - a.windup) / 0.36 : a.windup / 0.16, back = a.windup > 0.16 ? Math.sin(q * Math.PI) : 0, out = a.windup > 0.16 ? q * q * q * q : q;
+          p.arm[1] = 0.75 + 0.75 * out - 1.1 * back;
+          p.elbow[1] = 1.85 - 1.7 * out;
+          p.armOut[1] = 0.6 * back;
+          p.spineYaw = -0.25 - 0.55 * back + 0.85 * out;
+        }
         return p.plant();
       }
       case "flee":
@@ -1182,7 +1502,7 @@ export class NpcSystem {
     for (const a of this.agents) {
       const shown = c.draw(a.look, a.x, a.y, a.z, a.yaw, this.pose(a, time), a.prop, a.lie, a.air, a.seed);
       if (!shown) continue;
-      if (a.hurt > 0 && (a.hp > 0 || a.hurt > 5.5)) c.health(a.hp / 100);
+      if (a.hurt > 0 && (a.hp > 0 || a.hurt > 5.5)) c.health(a.hp / a.maxHp);
       if (a.prop === "boombox" && a.state === "dance") {
         const k = a.anchorYaw + 2.2;
         c.prop("boombox", _v.set(a.x + Math.sin(k) * 1.2, a.y + 0.16, a.z + Math.cos(k) * 1.2), _q.setFromAxisAngle(UP, a.anchorYaw), a.seed);

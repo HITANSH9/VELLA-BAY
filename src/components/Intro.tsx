@@ -13,7 +13,7 @@ const CONTROL_ROWS: Array<{ keys: string[]; label: string }> = [
   { keys: ["G", "H"], label: "Greet locals / honk horn" },
   { keys: ["Mouse"], label: "Click the view, then look freely around" },
   { keys: [",", "."], label: "Orbit the camera · C looks back" },
-  { keys: ["1", "4"], label: "Weapons · LMB fire · R reload" },
+  { keys: ["1", "4"], label: "Weapons · LMB fire · RMB aim" },
   { keys: ["M"], label: "Whole-city map & GPS routes" },
 ];
 

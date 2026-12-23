@@ -32,11 +32,22 @@ export interface RigContext {
   shake: number;
   /** Holding aim on foot: tighter frame over the shoulder. */
   aim?: boolean;
+  /** A gun is in hand: step aside so the hero doesn't stand in the reticle. */
+  armed?: boolean;
+  /** Field of view while aiming. */
+  aimFov?: number;
 }
 
 const MIN_POLAR = 0.32;
 const _aimPoint = new Vector3();
+/** In a car the view stays above the horizon; on foot you can look up at rooftops. */
 const MAX_POLAR = 1.5;
+const MAX_POLAR_FOOT = 2.05;
+/** Aiming: camera distance, and how far it sits over the right shoulder. */
+const AIM_DIST = 2.15;
+const AIM_SIDE = 0.55;
+const ARMED_SIDE = 0.5;
+const ARMED_DIST = 4.3;
 const FOOT = { min: 2.1, max: 14, polar: 1.3 };
 const CAR = { min: 4.4, max: 27, polar: 1.33 };
 
@@ -55,6 +66,13 @@ export class CameraRig {
   private sensitivity = 1;
   private readonly pts = new Map<number, { x: number; y: number }>();
   private pinch = 0;
+  /** 0 = free camera, 1 = fully aimed. */
+  private aimK = 0;
+  private armedK = 0;
+  private side = 0;
+  /** Recoil: where the kick wants the view, and where it is. */
+  private readonly kickTo = { up: 0, side: 0 };
+  private readonly kickAt = { up: 0, side: 0 };
 
   constructor(
     private readonly canvas: HTMLCanvasElement,
@@ -73,6 +91,12 @@ export class CameraRig {
 
   get mouseLooking(): boolean {
     return this.locked;
+  }
+
+  /** Gun recoil: the view climbs, then settles back on its own. */
+  kick(up: number, side: number): void {
+    this.kickTo.up = Math.min(0.16, this.kickTo.up + up);
+    this.kickTo.side = clamp(this.kickTo.side + side, -0.06, 0.06);
   }
 
   getSensitivity(): number {
@@ -115,9 +139,11 @@ export class CameraRig {
     this.pol = clamp(pol, MIN_POLAR, MAX_POLAR);
     this.dist = dist;
     this.behind = 0;
+    this.aimK = this.side = 0;
+    this.kickTo.up = this.kickTo.side = this.kickAt.up = this.kickAt.side = 0;
     this.lastInput = -1e9;
     this.fov = this.dist > 8 ? 58 : 55;
-    this.pose(target, 0, null, false);
+    this.pose(target, 0, null);
   }
 
   /** Snap the camera directly behind whatever is facing `yaw`. */
@@ -154,36 +180,44 @@ export class CameraRig {
       }
     }
     this.dist = clamp(this.dist, limits.min, limits.max);
-    this.pol = clamp(this.pol, MIN_POLAR, MAX_POLAR);
+    this.pol = clamp(this.pol, MIN_POLAR, car ? MAX_POLAR : MAX_POLAR_FOOT);
 
-    const aim = !car && ctx.aim === true;
-    if (aim && dt > 0) {
-      const k = 1 - Math.exp(-13 * dt);
-      this.dist += (3.15 - this.dist) * k;
-      this.pol += (1.44 - this.pol) * k;
+    const aim = !car && ctx.aim === true, armed = !car && ctx.armed === true;
+    this.aimK += ((aim ? 1 : 0) - this.aimK) * (1 - Math.exp(-(aim ? 15 : 9) * dt));
+    this.armedK += ((armed ? 1 : 0) - this.armedK) * (1 - Math.exp(-7 * dt));
+    const snap = 1 - Math.exp(-34 * dt), back = Math.exp(-8.5 * dt);
+    for (const k of ["up", "side"] as const) {
+      this.kickAt[k] += (this.kickTo[k] - this.kickAt[k]) * snap;
+      this.kickTo[k] *= back;
     }
     const speed = car ? Math.hypot(car.vx, car.vz) : 0;
-    const fovWant = aim ? 46 : car ? 58 + Math.min(13, speed * 0.3) : 55 + Math.min(4, ctx.walking * 0.5);
-    this.fov += (fovWant - this.fov) * (1 - Math.exp(-3 * dt));
-    this.pose(target, ctx.shake, dt, aim);
+    const fovWant = aim ? (ctx.aimFov ?? 46) : car ? 58 + Math.min(13, speed * 0.3) : 55 + Math.min(4, ctx.walking * 0.5);
+    this.fov += (fovWant - this.fov) * (1 - Math.exp(-(aim || this.aimK > 0.05 ? 13 : 3) * dt));
+    this.pose(target, ctx.shake, dt);
   }
 
   /** Place the camera, pulled in front of anything solid between it and the subject. */
-  private pose(target: Vector3, shake: number, dt: number | null, aim: boolean): void {
+  private pose(target: Vector3, shake: number, dt: number | null): void {
     const portrait = this.camera.aspect < 0.8 ? 1.35 : 1;
-    const ang = this.az + this.behind * Math.PI, sinP = Math.sin(this.pol);
-    const dx = Math.sin(ang) * sinP, dy = Math.cos(this.pol), dz = Math.cos(ang) * sinP;
-    // Aiming: the frame slides over the right shoulder, so the hero no longer stands in front of the reticle.
-    const ox = aim ? -dz * 0.66 : 0, oy = aim ? 0.1 : 0, oz = aim ? dx * 0.66 : 0;
-    const tx = target.x + ox, ty = target.y + oy, tz = target.z + oz;
-    const want = this.dist * portrait;
+    const ang = this.az + this.behind * Math.PI + this.kickAt.side, pol = Math.min(2.2, this.pol + this.kickAt.up), sinP = Math.sin(pol);
+    const dx = Math.sin(ang) * sinP, dy = Math.cos(pol), dz = Math.cos(ang) * sinP;
+    // With a gun up, the frame slides over the right shoulder so the hero never blocks the reticle.
+    const rx = Math.cos(ang), rz = -Math.sin(ang), lift = 0.12 * this.aimK;
+    let side = this.armedK * ARMED_SIDE + (AIM_SIDE - this.armedK * ARMED_SIDE) * this.aimK;
+    if (side > 0.01) side = clamp(this.ray(target.x, target.y + lift, target.z, rx, 0, rz, side + 0.6) - 0.32, 0, side);
+    this.side = dt === null || side < this.side ? side : this.side + (side - this.side) * Math.min(1, 10 * dt);
+    const tx = target.x + rx * this.side, ty = target.y + lift, tz = target.z + rz * this.side;
+    const loose = this.dist + (Math.min(this.dist, ARMED_DIST) - this.dist) * this.armedK;
+    const want = (loose + (AIM_DIST - loose) * this.aimK) * portrait;
     const free = clamp((this.ray(tx, ty, tz, dx, dy, dz, want + 0.5) - 0.42) / want, 0.08, 1);
     if (dt !== null) this.reach = free < this.reach ? free : this.reach + (Math.min(1, free) - this.reach) * Math.min(1, 5 * dt);
-    const d = Math.max(0.85, want * Math.min(1, dt === null ? free : this.reach));
+    let d = Math.max(0.85, want * Math.min(1, dt === null ? free : this.reach));
+    // Looking up: slide in along the line of sight instead of dipping under the pavement.
+    if (dy < -0.01) d = Math.max(0.7, Math.min(d, (ty - this.ground(tx + dx * d, tz + dz * d) - 0.3) / -dy));
 
     const cam = this.camera;
     cam.position.set(tx + dx * d, ty + dy * d, tz + dz * d);
-    cam.position.y = Math.max(cam.position.y, this.ground(cam.position.x, cam.position.z) + 0.36);
+    cam.position.y = Math.max(cam.position.y, this.ground(cam.position.x, cam.position.z) + 0.28);
     _aimPoint.set(tx, ty, tz);
     if (shake > 0.004) {
       const k = shake * 0.24, t = performance.now() * 0.058;
@@ -201,8 +235,9 @@ export class CameraRig {
   /*  Input                                                            */
   /* ================================================================ */
 
-  private look(dxPx: number, dyPx: number): void {
-    const k = CameraRig.LOOK * this.sensitivity;
+  look(dxPx: number, dyPx: number): void {
+    // Aiming turns slower, in step with the tighter lens.
+    const k = CameraRig.LOOK * this.sensitivity * (1 - 0.42 * this.aimK);
     this.az -= dxPx * k;
     this.pol -= dyPx * k;
     this.testTouched();
@@ -216,6 +251,11 @@ export class CameraRig {
   private spread(): number {
     const p = [...this.pts.values()];
     return p.length < 2 ? 0 : Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
+  }
+
+  /** Direction of the reticle's side axis, for anything thrown out of the gun. */
+  get right(): { x: number; z: number } {
+    return { x: Math.cos(this.az), z: -Math.sin(this.az) };
   }
 
   private zoomBy(f: number): void {
