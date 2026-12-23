@@ -53,7 +53,22 @@ export interface TrafficEdge {
 export interface RoadHazard {
   x: number;
   z: number;
+  /** Radius of a person; cars give their real outline below instead. */
   radius: number;
+  /** Half length, half width and heading, for cars. */
+  hl?: number;
+  hw?: number;
+  yaw?: number;
+  /** Metres per second, so a moving car is followed instead of overtaken. */
+  speed?: number;
+  /** Somebody is at the wheel, so it may just be queueing. */
+  driven?: boolean;
+}
+
+interface Sighting {
+  /** Free road between the front bumper and the obstacle. */
+  gap: number;
+  h: RoadHazard;
 }
 
 interface TurnCurve {
@@ -82,6 +97,16 @@ export class TrafficCar {
   yaw: number;
   /** True while the brake lights should be on. */
   slowing = false;
+  /** Sideways shift out of the lane (metres, positive = right) and where it is heading. */
+  off = 0;
+  offTo = 0;
+  /** Seconds spent standing behind something that is in the way. */
+  stuck = 0;
+  /** Metres still to back up, to make room for pulling out. */
+  back = 0;
+  think = Math.random() * 0.4;
+  /** Seconds without moving, whatever the reason. */
+  idle = 0;
 
   constructor(vehicle: Vehicle, edge: TrafficEdge, s: number, desiredFactor: number) {
     this.vehicle = vehicle;
@@ -103,6 +128,17 @@ export class TrafficCar {
     return this.edge.z0 + this.edge.dz * this.s + this.edge.dx * this.edge.lane;
   }
 }
+
+/** Free road left in front of a car that is stopped behind another vehicle, or a person. */
+const CAR_GAP = 4.4;
+const FOOT_GAP = 1.5;
+/** Patience before driving round something: an empty car, a car with a driver, a person. */
+const PATIENCE = { car: 3, driven: 6.5, person: 4.5 } as const;
+/** Sideways metres per metre forward while pulling out, and while drifting back in. */
+const PULL_OUT = 0.72;
+const PULL_IN = 0.34;
+/** Clearance kept beside an obstacle. */
+const SIDE_ROOM = 0.42;
 
 /** Distance from a junction centre at which a waiting car stands behind the line. */
 const STOP_CITY = 16.9;
@@ -250,6 +286,10 @@ function buildNetwork(): Network {
 
 const MAX_CARS = 74;
 
+const size = (c: TrafficCar): { hl: number; hw: number } => ({ hl: c.vehicle.spec.length / 2, hw: c.vehicle.spec.width / 2 });
+/** Distance between two cars' centres at which their bumpers touch. */
+const halves = (a: TrafficCar, b: TrafficCar): number => (a.vehicle.spec.length + b.vehicle.spec.length) / 2;
+
 export class TrafficSystem {
   readonly nodes: TrafficNode[];
   readonly edges: TrafficEdge[];
@@ -260,6 +300,7 @@ export class TrafficSystem {
   private topUpTimer = 2.5;
   private readonly cityEdgeIds: number[];
   private spawnAvoid: { x: number; z: number; r: number } | null = null;
+  private hazards: readonly RoadHazard[] = [];
 
   constructor(fleet: Fleet, seed = (Date.now() ^ 0x51f3a2) >>> 0) {
     this.fleet = fleet;
@@ -282,6 +323,8 @@ export class TrafficSystem {
       if (other.state === "edge" && other.edge === next && other.s < next.sMin + 8.5) {
         return true;
       }
+      // Someone is on our side of that road, driving round an obstacle.
+      if (other.state === "edge" && other.edge.id === next.rev && (other.off < -1 || other.offTo < -1) && next.len - other.s < next.sMin + 34) return true;
     }
     return false;
   }
@@ -349,9 +392,9 @@ export class TrafficSystem {
       const adz = pz - this.spawnAvoid.z;
       if (adx * adx + adz * adz < this.spawnAvoid.r * this.spawnAvoid.r) return null;
     }
-    for (const c of this.cars) {
-      const dx = c.vehicle.x - px;
-      const dz = c.vehicle.z - pz;
+    for (const c of [...this.cars.map((q) => q.vehicle), ...this.hazards]) {
+      const dx = c.x - px;
+      const dz = c.z - pz;
       if (dx * dx + dz * dz < 49) return null;
     }
 
@@ -444,6 +487,10 @@ export class TrafficSystem {
     car.plannedNext = null;
   }
 
+  private littered(node: TrafficNode): boolean {
+    return this.hazards.some((h) => (h.speed ?? 0) < 0.8 && Math.abs(h.x - node.x) < node.radius + 4 && Math.abs(h.z - node.z) < node.radius + 4);
+  }
+
   /** Green light, and nobody inside whose path we would cut across. */
   private mayEnter(car: TrafficCar, node: TrafficNode, next: TrafficEdge, toLine: number): boolean {
     const e = car.edge, axis: Axis = Math.abs(e.dz) > 0.5 ? "ns" : "ew";
@@ -451,6 +498,8 @@ export class TrafficSystem {
       const light = lightFor(node.ix, node.iz, axis);
       if (light === "red" || (light === "amber" && toLine > car.speed * 0.8 + 1)) return false;
     }
+    // Something is lying in the junction: drivers go through one at a time.
+    if (node.users.length > 0 && this.littered(node)) return false;
     const left = (f: TrafficEdge, t: TrafficEdge): boolean => t.dx * f.dz - t.dz * f.dx > 0.5;
     return node.users.every((u) => {
       const to = u.turn ? u.turn.next : u.plannedNext;
@@ -458,12 +507,9 @@ export class TrafficSystem {
     });
   }
 
-  update(
-    dt: number,
-    playerCar: Vehicle | null,
-    avoid: { x: number; z: number },
-    hazards: readonly RoadHazard[] = [],
-  ): void {
+  /** `hazards` holds everything on the road that this system does not drive itself, the player included. */
+  update(dt: number, avoid: { x: number; z: number }, hazards: readonly RoadHazard[] = []): void {
+    this.hazards = hazards;
     this.topUpTimer -= dt;
     if (this.topUpTimer <= 0) {
       this.topUpTimer = 3.0;
@@ -471,19 +517,221 @@ export class TrafficSystem {
     }
 
     for (const car of this.cars) {
-      if (car.state === "edge") this.updateOnEdge(car, dt, playerCar, hazards);
-      else this.updateTurn(car, dt, playerCar, hazards);
+      const near = hazards.filter((h) => Math.abs(h.x - car.vehicle.x) < 38 && Math.abs(h.z - car.vehicle.z) < 38);
+      if (car.state === "edge") this.updateOnEdge(car, dt, near);
+      else this.updateTurn(car, dt, near);
       const v = car.vehicle;
       v.pitch = v.roll = v.y = 0;
       v.spin += (car.speed / v.spec.wheelR) * dt;
       v.braking = car.slowing;
+      car.idle = car.speed < 0.3 && car.back <= 0 ? car.idle + dt : 0;
     }
+    // A knot of cars that cannot untangle itself is cleared once the player is well away from it.
+    const jam = this.cars.find((c) => c.idle > 45 && Math.hypot(c.vehicle.x - avoid.x, c.vehicle.z - avoid.z) > 150);
+    if (jam) this.fleet.remove(this.detach(jam));
+  }
+
+  /* ---------------------------------------------------------------- */
+  /*  Obstacles: stop short, wait, then drive round                    */
+  /* ---------------------------------------------------------------- */
+
+  /** Point and heading `d` metres further along the car's lane (negative = behind). */
+  private route(car: TrafficCar, d: number): { x: number; z: number; dx: number; dz: number } {
+    const e = car.edge, t = car.turn;
+    if (car.state === "edge" || !t) return { x: car.px() + e.dx * d, z: car.pz() + e.dz * d, dx: e.dx, dz: e.dz };
+    const at = t.dist + d;
+    if (at > t.length) return { x: t.p3.x + t.next.dx * (at - t.length), z: t.p3.z + t.next.dz * (at - t.length), dx: t.next.dx, dz: t.next.dz };
+    if (at < 0) return { x: t.p0.x + e.dx * at, z: t.p0.z + e.dz * at, dx: e.dx, dz: e.dz };
+    const p = bezier(t.p0, t.p1, t.p2, t.p3, at / t.length), g = bezierTangent(t.p0, t.p1, t.p2, t.p3, at / t.length), l = Math.hypot(g.x, g.z) || 1;
+    return { x: p.x, z: p.z, dx: g.x / l, dz: g.z / l };
+  }
+
+  /** First thing the car would touch while moving to the sideways shift `to`, between two distances ahead. */
+  private scan(car: TrafficCar, to: number, from: number, reach: number, hazards: readonly RoadHazard[], room: number, slope: number): Sighting | null {
+    const { hl, hw } = size(car);
+    for (let d = from; d <= reach; d += 0.75) {
+      const p = this.route(car, d), o = slope > 0 && d > 0 ? car.off + clamp(to - car.off, -slope * d, slope * d) : slope > 0 ? car.off : to;
+      const x = p.x - p.dz * o, z = p.z + p.dx * o;
+      for (const h of hazards) {
+        const rx = x - h.x, rz = z - h.z;
+        if (h.hl === undefined || h.hw === undefined || h.yaw === undefined) {
+          if (Math.hypot(rx, rz) < hw + h.radius + room) return { gap: d - hl, h };
+          continue;
+        }
+        const s = Math.sin(h.yaw), c = Math.cos(h.yaw), f = Math.abs(rx * s + rz * c) - h.hl, q = Math.abs(rx * c - rz * s) - h.hw;
+        if (Math.hypot(Math.max(0, f), Math.max(0, q)) < hw + room) return { gap: d - hl, h };
+      }
+    }
+    return null;
+  }
+
+  /** Speed that respects whatever is ahead; also decides when to stop waiting and go round it. */
+  private obstacles(car: TrafficCar, dt: number, hazards: readonly RoadHazard[], lead: number): number {
+    if (!hazards.length && car.off === 0 && car.offTo === 0) {
+      car.stuck = Math.max(0, car.stuck - dt * 2);
+      return Infinity;
+    }
+    const { hl } = size(car), e = car.edge, onEdge = car.state === "edge";
+    // Things inside a junction are left to the turn itself; the straight line is not where the car will go.
+    const end = onEdge ? e.sMax - car.s + hl + 1.5 : Infinity;
+    const slope = car.offTo === 0 ? PULL_IN : PULL_OUT;
+    const hit = this.scan(car, car.offTo, hl * 0.4, Math.min(end, hl + 7 + car.speed * 0.4 + (car.speed * car.speed) / 9), hazards, SIDE_ROOM - 0.12, slope);
+
+    // Back into the lane once it is clear beside, behind and in front.
+    car.think -= dt;
+    const think = car.think <= 0;
+    if (think) car.think = 0.4;
+    if (think && car.offTo !== 0 && !hit && !this.scan(car, 0, -hl - 0.6, Math.min(end, hl + 9), hazards, SIDE_ROOM - 0.12, 0) && this.laneClear(car)) car.offTo = 0;
+
+    if (!hit) {
+      car.stuck = Math.max(0, car.stuck - dt * 2);
+      return car.offTo !== 0 || Math.abs(car.off) > 0.3 ? 6 : Infinity;
+    }
+    const vehicle = hit.h.hl !== undefined, moving = (hit.h.speed ?? 0) > 0.8, passing = Math.abs(car.off) > 0.3 || car.offTo !== 0;
+    const keep = passing ? 0.7 : vehicle ? (moving ? 2.4 : CAR_GAP) : FOOT_GAP;
+    const free = hit.gap - keep, limit = free > 0.15 ? Math.sqrt(2 * 5 * free) : 0;
+
+    // Queueing at a red light is not being stuck, and neither is waiting for the car in front.
+    const red = onEdge && hit.h.driven && this.nodes[e.b].ix >= 0 && e.sMax - car.s < 30 && lightFor(this.nodes[e.b].ix, this.nodes[e.b].iz, Math.abs(e.dz) > 0.5 ? "ns" : "ew") !== "green";
+    if (car.speed < 0.4 && !moving && !red && lead > hit.gap) car.stuck += dt;
+    const patience = !vehicle ? PATIENCE.person : hit.h.driven ? PATIENCE.driven : PATIENCE.car;
+    if (car.stuck > patience && think && car.back <= 0) this.goRound(car, hit, hazards);
+    return Math.min(limit, passing ? 5 : Infinity);
+  }
+
+  /** Pick the smallest swerve that clears the obstacle and leaves everyone else room. */
+  private goRound(car: TrafficCar, hit: Sighting, hazards: readonly RoadHazard[]): void {
+    const { hl, hw } = size(car), e = car.edge, onEdge = car.state === "edge";
+    const half = e.kind === "ring" ? 9.6 : 7.6;
+    const length = Math.max(0, hit.gap) + 2 * (hit.h.hl ?? hit.h.radius) + hl + 5;
+    for (let k = 1.2; k < 8; k += 0.4) for (const side of [-1, 1]) {
+      const to = side * k, lat = e.lane + to;
+      if (onEdge && Math.abs(lat) + hw > half) continue;
+      const block = this.scan(car, to, hl * 0.4, hl + length, hazards, SIDE_ROOM + (onEdge ? -0.08 : 0.05), PULL_OUT);
+      if (block) continue;
+      if (onEdge && lat - hw < 0.4 && !this.oncomingClear(car, lat, length)) continue;
+      if (!onEdge && !this.junctionClear(car, to, length)) continue;
+      car.offTo = to;
+      car.stuck = 0;
+      return;
+    }
+    // No room to swing out from here: back up a little first, if nobody is right behind.
+    if (hit.gap < CAR_GAP + 1.5 && this.roomBehind(car)) {
+      car.back = Math.min(2.6, CAR_GAP + 1.8 - Math.max(0, hit.gap));
+      car.stuck = 2;
+    }
+  }
+
+  /** Nobody alongside in the lane we want to move back into. */
+  private laneClear(car: TrafficCar): boolean {
+    if (car.state !== "edge") return true;
+    return this.cars.every((o) => o === car || o.state !== "edge" || o.edge !== car.edge || Math.abs(o.off - car.off) < 0.5 || Math.abs(o.s - car.s) - halves(o, car) > (o.s < car.s ? 1.5 + o.speed * 0.6 : 1));
+  }
+
+  private oncomingClear(car: TrafficCar, lat: number, length: number): boolean {
+    const e = car.edge, time = length / 5 + 0.8;
+    // After a long wait a driver takes a tighter gap; oncoming cars slow down for them.
+    const nerve = car.stuck > 12 ? 0.45 : 1;
+    return this.cars.every((o) => {
+      let at: number;
+      if (o.state === "edge" && o.edge.id === e.rev) at = e.len - o.s;
+      else if (o.turn && o.turn.next.id === e.rev) at = e.sMax + o.turn.length - o.turn.dist;
+      else return true;
+      if (Math.abs(lat + o.edge.lane + o.off) > 3 && o.state === "edge") return true;
+      const ahead = at - car.s;
+      return ahead < -6 || ahead > length + 8 + o.speed * time * nerve;
+    });
+  }
+
+  private junctionClear(car: TrafficCar, to: number, length: number): boolean {
+    const t = car.turn;
+    // Swinging out as we join a road: anyone about to arrive on its other side?
+    if (t && to < 0 && t.length - t.dist < length) {
+      const n = t.next;
+      if (this.cars.some((o) => o.state === "edge" && o.edge.id === n.rev && n.len - o.s < n.sMin + length + 8 + o.speed * (length / 5 + 0.8))) return false;
+    }
+    return this.cars.every((o) => {
+      if (o === car || Math.hypot(o.vehicle.x - car.vehicle.x, o.vehicle.z - car.vehicle.z) > 26) return true;
+      const v = o.vehicle, box: RoadHazard = { x: v.x, z: v.z, radius: 0, hl: v.spec.length / 2, hw: v.spec.width / 2, yaw: v.yaw };
+      return !this.scan(car, to, 1, length, [box], SIDE_ROOM, PULL_OUT);
+    });
+  }
+
+  /** Stop for another car whose bodywork is in our path. If both are, one goes first. Used in junctions and while out of the lane. */
+  private giveWay(car: TrafficCar, dt: number, hazards: readonly RoadHazard[]): number {
+    const outline = (c: TrafficCar): RoadHazard => ({ x: c.vehicle.x, z: c.vehicle.z, radius: 0, hl: c.vehicle.spec.length / 2, hw: c.vehicle.spec.width / 2, yaw: c.vehicle.yaw });
+    // Whoever is already swinging round something is hardest to stop for, so they go first.
+    const rank = (c: TrafficCar): number => (Math.abs(c.off) > 0.8 || c.offTo !== 0 ? 100 : 0) + c.speed;
+    const see = 5.5 + (car.speed * car.speed) / 11;
+    let top = Infinity;
+    for (const o of this.cars) {
+      if (o === car || Math.abs(o.vehicle.x - car.vehicle.x) > 9 + see || Math.abs(o.vehicle.z - car.vehicle.z) > 9 + see) continue;
+      // Oncoming traffic in its own lane is no threat to a car that keeps to its path.
+      const { hl } = size(car), hit = this.scan(car, car.offTo, hl * 0.6, hl + see, [outline(o)], 0.25, PULL_OUT);
+      if (!hit) continue;
+      const mutual = this.scan(o, o.offTo, size(o).hl * 0.6, size(o).hl + 5.5, [outline(car)], 0.25, PULL_OUT);
+      if (mutual && (rank(car) > rank(o) + 0.01 || (Math.abs(rank(car) - rank(o)) <= 0.01 && this.cars.indexOf(car) < this.cars.indexOf(o)))) {
+        // Our turn to go, but not through them: if they are too close, find a way round or back off.
+        // (A car queueing at its line is not about to move, so it counts as an obstacle from further off.)
+        if (hit.gap > (o.state === "edge" && o.speed < 0.3 ? 2 : 1)) continue;
+        car.stuck += dt;
+        if (car.stuck > 1.5 && car.back <= 0) {
+          this.goRound(car, hit, [...hazards, outline(o)]);
+          car.stuck = Math.min(car.stuck, 1);
+        }
+      }
+      top = Math.min(top, hit.gap > 1 ? Math.sqrt(2 * 6 * (hit.gap - 1)) : 0);
+    }
+    return top;
+  }
+
+  private roomBehind(car: TrafficCar): boolean {
+    if (car.state === "edge" && car.s < car.edge.sMin + 9) return false;
+    if (car.turn && car.turn.dist < 3) return false;
+    const { hl } = size(car);
+    const near = (x: number, z: number, r: number): boolean => {
+      const dx = x - car.vehicle.x, dz = z - car.vehicle.z, s = Math.sin(car.yaw), c = Math.cos(car.yaw), f = dx * s + dz * c;
+      return f < 0 && f > -(hl + r + 3.6) && Math.abs(dx * c - dz * s) < 1.4 + Math.min(r, 1);
+    };
+    return this.cars.every((o) => o === car || !near(o.vehicle.x, o.vehicle.z, o.vehicle.spec.length / 2)) && this.hazards.every((h) => !near(h.x, h.z, h.hl ?? h.radius));
+  }
+
+  /** Back up along the lane. True while doing so. */
+  private reverse(car: TrafficCar, dt: number): boolean {
+    if (car.back <= 0) return false;
+    const step = Math.min(car.back, 1.5 * dt), v = car.vehicle;
+    if (!this.roomBehind(car)) {
+      car.back = 0;
+      return false;
+    }
+    car.back -= step;
+    if (car.turn) car.turn.dist -= step;
+    else car.s -= step;
+    const p = this.route(car, 0);
+    v.x = p.x - p.dz * car.off;
+    v.z = p.z + p.dx * car.off;
+    v.spin -= (step / v.spec.wheelR) * 1;
+    v.speed = car.speed = 0;
+    car.slowing = true;
+    return true;
+  }
+
+  /** Move the sideways shift along with the car and return how far the nose points off the lane. */
+  private shift(car: TrafficCar, dt: number): number {
+    const slope = car.offTo === 0 ? PULL_IN : PULL_OUT, d = car.offTo - car.off;
+    if (Math.abs(d) < 0.01) {
+      car.off = car.offTo;
+      return 0;
+    }
+    // Straighten up over the last metre so the car does not snap parallel.
+    const rate = Math.sign(d) * Math.min(slope, Math.abs(d) * 0.9 + 0.04);
+    car.off += clamp(rate * car.speed * dt, -Math.abs(d), Math.abs(d));
+    return car.speed > 0.05 ? Math.atan(rate) : 0;
   }
 
   private updateOnEdge(
     car: TrafficCar,
     dt: number,
-    playerCar: Vehicle | null,
     hazards: readonly RoadHazard[],
   ): void {
     const e = car.edge;
@@ -498,11 +746,11 @@ export class TrafficSystem {
       if (other === car || other.edge !== e) continue;
       if (other.state === "edge" && other.s > car.s) {
         isLeadOnEdge = false;
-        const g = other.s - car.s - 5.1;
+        const g = other.s - car.s - halves(car, other);
         if (g < gap) gap = g;
       } else if (other.state === "turn" && other.turn) {
         const virtualS = e.sMax + other.turn.dist;
-        const g = virtualS - car.s - 5.1;
+        const g = virtualS - car.s - halves(car, other);
         if (g < gap) gap = g;
       }
     }
@@ -539,53 +787,44 @@ export class TrafficSystem {
       if (angle > 0.48 && distToNode < node.radius + 32) target = Math.min(target, 7.6);
     }
 
-    if (gap < 17) {
-      const vAllowed = Math.sqrt(2 * 3.8 * Math.max(0, gap - 1.5));
+    // A wreck in the junction: arrive slowly enough to deal with it.
+    if (distToStop < 40 && this.littered(node)) target = Math.min(target, Math.sqrt(20 + 2 * 4 * distToStop));
+
+    if (gap < 60) {
+      const vAllowed = Math.sqrt(2 * 4.4 * Math.max(0, gap - 2));
       target = Math.min(target, vAllowed);
-      if (gap < 1.6) target = 0;
+      if (gap < 2.1) target = 0;
     }
 
-    const cx = car.px();
-    const cz = car.pz();
-
-    // Yield behind the player's car when it sits in our path.
-    if (playerCar) {
-      const rx = playerCar.x - cx;
-      const rz = playerCar.z - cz;
-      const ahead = rx * e.dx + rz * e.dz;
-      const lateral = rx * -e.dz + rz * e.dx;
-      if (ahead > 0 && ahead < 18 && Math.abs(lateral) < 2.7) {
-        const g = ahead - 5.0;
-        target = Math.min(target, g > 0.5 ? Math.sqrt(2 * 4.8 * g) : 0);
-      }
+    // Someone coming the other way is driving round an obstacle on our side: let them finish.
+    for (const other of this.cars) {
+      if (other.edge.id !== e.rev || other.state !== "edge" || (other.off > -1 && other.offTo > -1)) continue;
+      const g = e.len - other.s - car.s - halves(car, other);
+      if (g < -1 || g > 45 || Math.abs(e.lane + car.off + other.edge.lane + Math.min(other.off, other.offTo)) > 2.3) continue;
+      target = Math.min(target, g > 11 ? Math.sqrt(2 * 4 * (g - 11)) : 0);
     }
 
-    // Yield for people on foot and pedestrians crossing in front of the bumper.
-    for (let i = 0; i < hazards.length; i++) {
-      const h = hazards[i];
-      const rx = h.x - cx;
-      const rz = h.z - cz;
-      const ahead = rx * e.dx + rz * e.dz;
-      if (ahead <= 0.4 || ahead >= 24) continue;
-      const lateral = Math.abs(rx * -e.dz + rz * e.dx);
-      if (lateral < 1.55 + h.radius) {
-        const g = ahead - (2.9 + h.radius);
-        target = Math.min(target, g > 0.4 ? Math.sqrt(2 * 5.2 * g) : 0);
-      }
-    }
+    // Out of the lane ourselves: watch for bodywork ahead, not just the lane.
+    if (Math.abs(car.off) > 0.5 || car.offTo !== 0) target = Math.min(target, this.giveWay(car, dt, hazards));
+
+    // Anything else in the way: people, empty cars, wrecks, the player.
+    target = Math.min(target, this.obstacles(car, dt, hazards, gap));
 
     car.slowing = target < car.speed - 0.5 || (car.speed < 0.3 && target < 0.3);
     car.speed += clamp(target - car.speed, -9 * dt, 3.4 * dt);
     if (car.speed < 0.02) car.speed = 0;
 
     const maxS = e.sMax;
+    if (this.reverse(car, dt)) return;
     car.s = Math.min(maxS, car.s + car.speed * dt);
-    car.yaw = Math.atan2(e.dx, e.dz);
+    const before = car.yaw;
+    car.yaw = dampAngle(car.yaw, Math.atan2(e.dx, e.dz) - this.shift(car, dt), 8, dt);
 
     const v = car.vehicle;
-    v.steerAngle *= Math.max(0, 1 - 6 * dt);
-    v.x = car.px();
-    v.z = car.pz();
+    const bend = car.speed > 0.5 ? Math.atan2(Math.sin(car.yaw - before), Math.cos(car.yaw - before)) / (car.speed * dt) : 0;
+    v.steerAngle += (clamp(Math.atan(v.spec.wheelBase * bend), -0.55, 0.55) - v.steerAngle) * Math.min(1, 7 * dt);
+    v.x = car.px() - e.dz * car.off;
+    v.z = car.pz() + e.dx * car.off;
     v.yaw = car.yaw;
     v.speed = car.speed;
 
@@ -655,8 +894,8 @@ export class TrafficSystem {
     car.state = "turn";
     car.plannedNext = null;
     car.reserveTimer = 0;
-    car.vehicle.x = p0.x;
-    car.vehicle.z = p0.z;
+    car.vehicle.x = p0.x - from.dz * car.off;
+    car.vehicle.z = p0.z + from.dx * car.off;
     car.vehicle.yaw = car.yaw;
     car.vehicle.speed = car.speed;
   }
@@ -664,7 +903,6 @@ export class TrafficSystem {
   private updateTurn(
     car: TrafficCar,
     dt: number,
-    playerCar: Vehicle | null,
     hazards: readonly RoadHazard[],
   ): void {
     const turn = car.turn;
@@ -674,33 +912,22 @@ export class TrafficSystem {
     }
     let targetSpeed = turn.speedCap;
 
-    // Yield mid-turn if anyone steps right in front of the car.
-    const fx = Math.sin(car.yaw);
-    const fz = Math.cos(car.yaw);
-    if (playerCar) {
-      const rx = playerCar.x - car.vehicle.x;
-      const rz = playerCar.z - car.vehicle.z;
-      const ahead = rx * fx + rz * fz;
-      const lat = Math.abs(rx * -fz + rz * fx);
-      if (ahead > 0 && ahead < 10 && lat < 2.4) targetSpeed = Math.min(targetSpeed, ahead > 4.4 ? 3.5 : 0);
-    }
-    for (let i = 0; i < hazards.length; i++) {
-      const h = hazards[i];
-      const rx = h.x - car.vehicle.x;
-      const rz = h.z - car.vehicle.z;
-      const ahead = rx * fx + rz * fz;
-      if (ahead <= 0.3 || ahead >= 9) continue;
-      const lat = Math.abs(rx * -fz + rz * fx);
-      if (lat < 1.5 + h.radius) targetSpeed = Math.min(targetSpeed, ahead > 2.8 + h.radius ? 2.5 : 0);
-    }
+    // Don't run into a queue on the road being joined.
+    let lead = Infinity;
+    for (const o of this.cars) if (o !== car && o.state === "edge" && o.edge === turn.next) lead = Math.min(lead, turn.length - turn.dist + o.s - turn.next.sMin - halves(car, o));
+    if (lead < 12) targetSpeed = Math.min(targetSpeed, lead > 2 ? Math.sqrt(2 * 4 * (lead - 2)) : 0);
+    targetSpeed = Math.min(targetSpeed, this.giveWay(car, dt, hazards));
+    // Yield mid-turn to anyone in the way, and go round what will not move.
+    targetSpeed = Math.min(targetSpeed, this.obstacles(car, dt, hazards, lead));
 
     car.speed += clamp(targetSpeed - car.speed, -10.5 * dt, 4.8 * dt);
     if (car.speed < 0.02) car.speed = 0;
+    if (this.reverse(car, dt)) return;
     turn.dist += car.speed * dt;
     const t = clamp(turn.dist / turn.length, 0, 1);
     const p = bezier(turn.p0, turn.p1, turn.p2, turn.p3, t);
     const tan = bezierTangent(turn.p0, turn.p1, turn.p2, turn.p3, t);
-    const targetYaw = Math.atan2(tan.x, tan.z);
+    const targetYaw = Math.atan2(tan.x, tan.z) - this.shift(car, dt);
     const v = car.vehicle, before = car.yaw;
     car.yaw = dampAngle(car.yaw, targetYaw, 11, dt);
     // Point the front wheels where the curve goes.
@@ -709,8 +936,9 @@ export class TrafficSystem {
       v.steerAngle += (clamp(Math.atan(v.spec.wheelBase * bend), -0.55, 0.55) - v.steerAngle) * Math.min(1, 9 * dt);
     }
     car.slowing = targetSpeed < car.speed - 0.5;
-    v.x = p.x;
-    v.z = p.z;
+    const tl = Math.hypot(tan.x, tan.z) || 1;
+    v.x = p.x - (tan.z / tl) * car.off;
+    v.z = p.z + (tan.x / tl) * car.off;
     v.yaw = car.yaw;
     v.speed = car.speed;
 
@@ -726,9 +954,8 @@ export class TrafficSystem {
       car.turn = null;
       car.plannedNext = null;
       car.speed = Math.min(car.speed, turn.next.speed * car.desiredFactor + 1);
-      car.yaw = Math.atan2(turn.next.dx, turn.next.dz);
-      v.x = car.px();
-      v.z = car.pz();
+      v.x = car.px() - car.edge.dz * car.off;
+      v.z = car.pz() + car.edge.dx * car.off;
       v.yaw = car.yaw;
       v.speed = car.speed;
     }

@@ -3,7 +3,7 @@ import { rayAgent, type V3, type Zone } from "./ballistics";
 import { CameraRig } from "./camera";
 import { animateCharacter, createCharacterRig, type CharacterRig } from "./character";
 import { stepCar } from "./driving";
-import { EffectsSystem } from "./effects";
+import { EffectsSystem, type SkidEnd } from "./effects";
 import { HAZE } from "./environment";
 import { PIER, RING, SPAWN, WORLD_BOUNDS, isFirmAt, isRoadAt } from "./layout";
 import { setMapFootprints, streetAt } from "./mapcanvas";
@@ -14,7 +14,7 @@ import { findRoute, type RouteResult } from "./routing";
 import { CombatSfx } from "./sfx";
 import { WATER_Y, clamp, groundY, pierSurfaceY, terrainGradient, terrainHeight } from "./terrain";
 import { TrafficSystem, dampAngle, type RoadHazard, type TrafficCar } from "./traffic";
-import { Fleet, Vehicle, randomCar } from "./vehicles";
+import { Fleet, INSET, TYRE, Vehicle, randomCar } from "./vehicles";
 import { COMBO, SLOTS, WEAPONS, falloffAt, type GunId, type WeaponDef, type WeaponId } from "./weapons";
 import { buildWorld, type WorldBuild } from "./world";
 
@@ -123,6 +123,9 @@ const FUSE = 4.5;
 /** Sidestep, m/s. */
 const DODGE_SPEED = 8.5;
 const BLAST = 8;
+/** Seconds a burnt-out car stays, and the limit when the player is looking at it. */
+const WRECK_LIFE = 75;
+const WRECK_SEEN = 120;
 
 interface ShotHit {
   t: number;
@@ -183,7 +186,8 @@ export class OpenWorldGame {
   private drifting = false;
   private driftTime = 0;
   private driftHold = 0;
-  private readonly skid: Array<[number, number] | null> = [null, null];
+  /** Last point of the mark each tyre is laying: rear left, rear right, front left, front right. */
+  private readonly skid: Array<{ x: number; z: number; w: number; end: SkidEnd } | null> = [null, null, null, null];
   private puff = 0;
   private crashes = 0;
   private shake = 0;
@@ -209,6 +213,7 @@ export class OpenWorldGame {
   /* camera */
   private readonly target = new THREE.Vector3();
   private readonly focus = new THREE.Vector3();
+  private readonly sightDir = new THREE.Vector3();
   private readonly from = new THREE.Vector3();
   private readonly fromLook = new THREE.Vector3();
   private readonly to = new THREE.Vector3();
@@ -338,6 +343,8 @@ export class OpenWorldGame {
     this.traffic = new TrafficSystem(this.fleet);
     this.traffic.spawnInitial(62, { x: SPAWN.carX, z: SPAWN.carZ });
     this.npcs = new NpcSystem(this.scene, this.world);
+    this.world.props.occupied = (x, z, r) => this.occupied(x, z, r);
+    this.world.props.watched = (x, z) => this.watching(x, z);
 
     window.addEventListener("keydown", this.onKey, { passive: false });
     window.addEventListener("keyup", this.onKeyUp);
@@ -778,7 +785,7 @@ export class OpenWorldGame {
     this.aiming = false;
     this.rig.root.visible = false;
     this.near = null;
-    this.skid[0] = this.skid[1] = null;
+    this.skid.fill(null);
     this.setView(v.yaw + Math.PI, 1.33, DRIVE_DIST);
   }
 
@@ -950,9 +957,13 @@ export class OpenWorldGame {
       this.drifting = false;
       this.driftTime = 0;
     }
-    const mark = screech && this.world.grid !== null && isFirmAt(v.x, v.z);
-    this.tyres(v, mark, slide, dt);
-    this.driveSound(v, input.throttle, mark ? clamp(0.3 + slide * 0.12, 0, 1) : 0);
+    // Wheelspin off the line and a hard stop leave rubber too, not just a slide.
+    const pace = Math.abs(v.speed), firm = isFirmAt(v.x, v.z);
+    const spin = Math.abs(input.throttle) > 0.8 && pace > 0.4 && pace < 7 && input.throttle * v.speed > 0 && v.spec.accel > 6 && v.health > 0;
+    const lock = pace > 7 && (input.handbrake || (Math.abs(input.throttle) > 0.8 && input.throttle * v.speed < 0));
+    const mark = firm && (screech || spin || lock);
+    this.tyres(v, mark, slide, lock || slide > 5, dt);
+    this.driveSound(v, input.throttle, mark && !spin ? clamp(0.3 + slide * 0.12, 0, 1) : 0);
     if (v.health < 45 && (this.puff -= dt) <= 0) {
       this.puff = v.health < 15 ? 0.06 : 0.14;
       const f = v.spec.length * 0.4;
@@ -1113,7 +1124,7 @@ export class OpenWorldGame {
 
   /** Follow kerbs and hills with all four wheels; lean with the forces. */
   private settle(v: Vehicle, dt: number, pitch = 0, lean = 0): void {
-    const s = Math.sin(v.yaw), c = Math.cos(v.yaw), l = v.spec.wheelBase / 2, w = v.spec.width / 2 - 0.13;
+    const s = Math.sin(v.yaw), c = Math.cos(v.yaw), l = v.spec.wheelBase / 2, w = v.spec.width / 2 - INSET;
     const at = (f: number, q: number): number => groundY(v.x + s * f + c * q, v.z + c * f - s * q);
     const fl = at(l, w), fr = at(l, -w), rl = at(-l, w), rr = at(-l, -w);
     const k = 1 - Math.exp(-15 * dt);
@@ -1122,11 +1133,42 @@ export class OpenWorldGame {
     v.roll += (Math.atan2((fl + rl - fr - rr) / 2, w * 2) + lean - v.roll) * k;
   }
 
+  /** Close by and on screen. */
+  private watching(x: number, z: number): boolean {
+    const dx = x - this.camera.position.x, dz = z - this.camera.position.z, d = Math.hypot(dx, dz) || 1;
+    const f = this.camera.getWorldDirection(this.sightDir), l = Math.hypot(f.x, f.z) || 1;
+    return d < 90 && (d < 4 || (dx * f.x + dz * f.z) / (d * l) > 0.5);
+  }
+
+  /** People, the player and every car count as being in the way of something being put back. */
+  private occupied(x: number, z: number, r: number): boolean {
+    const over = (v: Vehicle): boolean => {
+      const dx = x - v.x, dz = z - v.z, f = Math.abs(dx * Math.sin(v.yaw) + dz * Math.cos(v.yaw)), q = Math.abs(dx * Math.cos(v.yaw) - dz * Math.sin(v.yaw));
+      return Math.hypot(Math.max(0, f - v.spec.length / 2), Math.max(0, q - v.spec.width / 2)) < r + 0.3;
+    };
+    return (
+      (this.car ? over(this.car) : Math.hypot(x - this.pos.x, z - this.pos.z) < r + 0.6) ||
+      this.parked.some(over) ||
+      this.traffic.cars.some((t) => over(t.vehicle)) ||
+      this.npcs.agents.some((a) => Math.hypot(a.x - x, a.z - z) < r + (a.lie ? 1 : 0.5))
+    );
+  }
+
   /** Parked and knocked-loose cars slide to a stop. */
   private coast(dt: number): void {
     const x = this.car ? this.car.x : this.pos.x, z = this.car ? this.car.z : this.pos.z;
     for (let i = this.parked.length - 1; i >= 0; i--) {
       const v = this.parked[i], s = Math.hypot(v.vx, v.vz);
+      if (v.wrecked) {
+        // Burnt-out shells are cleared away, out of the player's sight if that comes soon enough.
+        v.wreckAge += dt;
+        if (v.wreckAge > WRECK_LIFE && s < 0.5 && (v.wreckAge > WRECK_SEEN || !this.watching(v.x, v.z))) {
+          if (this.watching(v.x, v.z)) this.effects.emitSmoke(v.x, v.y + 0.7, v.z, 14, true, 1.6);
+          this.fleet.remove(v);
+          this.parked.splice(i, 1);
+          continue;
+        }
+      }
       if (s < 0.02 && Math.abs(v.yawRate) < 0.02) {
         if (v.transient && Math.hypot(v.x - x, v.z - z) > 320) {
           this.fleet.remove(v);
@@ -1148,20 +1190,40 @@ export class OpenWorldGame {
     }
   }
 
-  private tyres(v: Vehicle, on: boolean, slide: number, dt: number): void {
-    const s = Math.sin(v.yaw), c = Math.cos(v.yaw), l = v.spec.wheelBase / 2, w = v.spec.width / 2 - 0.13;
+  /**
+   * Rubber on the road. The rear tyres mark whenever they slide, lock or spin; the
+   * fronts join in under a locked brake or a big slide. Width follows how far
+   * sideways the tyre is being dragged.
+   */
+  private tyres(v: Vehicle, on: boolean, slide: number, front: boolean, dt: number): void {
+    const s = Math.sin(v.yaw), c = Math.cos(v.yaw), l = v.spec.wheelBase / 2, w = v.spec.width / 2 - INSET;
+    const speed = Math.hypot(v.vx, v.vz), dark = clamp(0.42 + slide * 0.07, 0.42, 0.86);
     this.puff -= dt;
-    [w, -w].forEach((q, i) => {
-      const x = v.x - s * l + c * q, z = v.z - c * l - s * q, was = this.skid[i];
-      if (!on) {
+    [[-l, w], [-l, -w], [l, w], [l, -w]].forEach(([f, q], i) => {
+      const x = v.x + s * f + c * q, z = v.z + c * f - s * q, was = this.skid[i];
+      if (!on || (i > 1 && !front) || !isFirmAt(x, z)) {
+        // Let the mark fade out instead of ending in a hard edge.
+        if (was?.end) this.effects.addSkid(was.end, this.skidEnd(x, z, was.x, was.z, was.w, 0));
         this.skid[i] = null;
         return;
       }
-      if (was && Math.hypot(x - was[0], z - was[1]) < 0.28) return;
-      if (was) this.effects.addSkid(was[0], was[1], x, z, v.y + 0.018, 0.2, clamp(0.25 + slide * 0.07, 0.25, 0.75));
-      this.skid[i] = [x, z];
-      if (slide > 1.5 && i === Math.floor(this.time * 30) % 2) this.effects.emitSmoke(x, v.y + 0.15, z, 1, false, 0.3);
+      const dx = was ? x - was.x : v.vx * dt, dz = was ? z - was.z : v.vz * dt, d = Math.hypot(dx, dz);
+      if (was && (d < 0.3 || d > 6)) {
+        if (d > 6) this.skid[i] = null;
+        return;
+      }
+      const across = speed > 0.5 ? Math.abs((v.vx * c - v.vz * s) / speed) : 0, wide = TYRE * (0.92 + across * 0.55);
+      const end = this.skidEnd(x, z, x - dx, z - dz, wide, was ? dark * (i > 1 ? 0.7 : 1) : 0);
+      if (was?.end) this.effects.addSkid(was.end, end);
+      this.skid[i] = { x, z, w: wide, end };
+      if (slide > 1.5 && i < 2 && i === Math.floor(this.time * 30) % 2) this.effects.emitSmoke(x, v.y + 0.15, z, 1, false, 0.3);
     });
+  }
+
+  /** The two edges of a tyre mark at (x, z), square to where the tyre came from. */
+  private skidEnd(x: number, z: number, fx: number, fz: number, wide: number, dark: number): SkidEnd {
+    const dx = x - fx, dz = z - fz, d = Math.hypot(dx, dz) || 1, nx = (-dz / d) * wide * 0.5, nz = (dx / d) * wide * 0.5;
+    return [x + nx, z + nz, x - nx, z - nz, groundY(x, z) + 0.022, dark];
   }
 
   /* ================================================================ */
@@ -1212,9 +1274,11 @@ export class OpenWorldGame {
 
     this.hazards.length = 0;
     this.npcs.hazards(this.hazards);
-    if (!v && isRoadAt(x, z)) this.hazards.push({ x, z, radius: 0.7 });
-    for (const p of this.parked) if (isRoadAt(p.x, p.z)) this.hazards.push({ x: p.x, z: p.z, radius: 1.25 });
-    this.traffic.update(dt, v, { x, z }, this.hazards);
+    if (!v && isRoadAt(x, z)) this.hazards.push({ x, z, radius: 0.55 });
+    const box = (q: Vehicle, driven: boolean): void => void this.hazards.push({ x: q.x, z: q.z, radius: 0, hl: q.spec.length / 2, hw: q.spec.width / 2, yaw: q.yaw, speed: Math.hypot(q.vx, q.vz), driven });
+    for (const p of this.parked) if (isRoadAt(p.x, p.z)) box(p, false);
+    if (v) box(v, true);
+    this.traffic.update(dt, { x, z }, this.hazards);
   }
 
   /* ================================================================ */

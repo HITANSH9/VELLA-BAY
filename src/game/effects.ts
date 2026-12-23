@@ -47,18 +47,36 @@ const PARTICLE_FRAG = /* glsl */ `
 
 const SKID_VERT = /* glsl */ `
   attribute float aAlpha;
+  attribute float aSide;
   varying float vAlpha;
+  varying float vSide;
+  varying vec2 vAt;
+  varying float vFar;
   void main() {
     vAlpha = aAlpha;
-    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+    vSide = aSide;
+    vAt = position.xz;
+    vec4 mv = modelViewMatrix * vec4(position, 1.0);
+    vFar = -mv.z;
+    gl_Position = projectionMatrix * mv;
   }
 `;
 
+/** Rubber: soft edges, faint tread ribs and a grain where the asphalt shows through. */
 const SKID_FRAG = /* glsl */ `
   varying float vAlpha;
+  varying float vSide;
+  varying vec2 vAt;
+  varying float vFar;
   void main() {
-    if (vAlpha < 0.01) discard;
-    gl_FragColor = vec4(0.05, 0.05, 0.06, vAlpha);
+    float edge = 1.0 - smoothstep(0.62, 1.0, abs(vSide));
+    float near = 1.0 - smoothstep(14.0, 45.0, vFar);
+    float ribs = 1.0 - 0.22 * near * smoothstep(0.55, 0.95, sin(vSide * 11.0) * 0.5 + 0.5);
+    vec2 cell = floor(vAt * 26.0);
+    float grain = 1.0 - 0.3 * near * fract(sin(dot(cell, vec2(12.9898, 78.233))) * 43758.5453);
+    float a = vAlpha * edge * ribs * grain;
+    if (a < 0.01) discard;
+    gl_FragColor = vec4(0.012, 0.012, 0.014, a);
   }
 `;
 
@@ -194,9 +212,12 @@ class ParticleBatch {
   }
 }
 
-const SKID_CAP = 1400; // quads
+const SKID_CAP = 9000; // quads, roughly three kilometres of rubber
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _e = new THREE.Euler();
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _n = new THREE.Vector3(), _z = new THREE.Vector3(0, 0, 1);
+
+/** One end of a tyre mark: [left x, left z, right x, right z, height, darkness]. */
+export type SkidEnd = readonly [number, number, number, number, number, number];
 
 export class EffectsSystem {
   readonly group = new THREE.Group();
@@ -205,6 +226,7 @@ export class EffectsSystem {
   private readonly skidGeo: THREE.BufferGeometry;
   private readonly skidPos: Float32Array;
   private readonly skidAlpha: Float32Array;
+  private readonly skidSide: Float32Array;
   private readonly skidMesh: THREE.Mesh;
   private skidHead = 0;
   private readonly tracerPos: Float32Array;
@@ -258,14 +280,17 @@ export class EffectsSystem {
 
     this.skidPos = new Float32Array(SKID_CAP * 6 * 3);
     this.skidAlpha = new Float32Array(SKID_CAP * 6);
+    this.skidSide = new Float32Array(SKID_CAP * 6);
     this.skidGeo = new THREE.BufferGeometry();
     this.skidGeo.setAttribute("position", new THREE.BufferAttribute(this.skidPos, 3).setUsage(THREE.DynamicDrawUsage));
     this.skidGeo.setAttribute("aAlpha", new THREE.BufferAttribute(this.skidAlpha, 1).setUsage(THREE.DynamicDrawUsage));
+    this.skidGeo.setAttribute("aSide", new THREE.BufferAttribute(this.skidSide, 1).setUsage(THREE.DynamicDrawUsage));
     const skidMat = new THREE.ShaderMaterial({
       vertexShader: SKID_VERT,
       fragmentShader: SKID_FRAG,
       transparent: true,
       depthWrite: false,
+      side: THREE.DoubleSide,
       polygonOffset: true,
       polygonOffsetFactor: -3,
       polygonOffsetUnits: -3,
@@ -435,33 +460,32 @@ export class EffectsSystem {
     }
   }
 
-  /** Lay a quad of rubber from (x0,z0) to (x1,z1). */
-  addSkid(x0: number, z0: number, x1: number, z1: number, y: number, width: number, alpha: number): void {
-    const dx = x1 - x0;
-    const dz = z1 - z0;
-    const len = Math.hypot(dx, dz);
-    if (len < 1e-4) return;
-    const nx = (-dz / len) * width * 0.5;
-    const nz = (dx / len) * width * 0.5;
-    const q = this.skidHead;
+  /**
+   * Lay one stretch of rubber. Each end is [left x, left z, right x, right z, height, darkness],
+   * so stretches that share an end join without gaps.
+   */
+  addSkid(a: SkidEnd, b: SkidEnd): void {
+    const base = this.skidHead * 6;
     this.skidHead = (this.skidHead + 1) % SKID_CAP;
-    const base = q * 6;
-    const verts = [
-      [x0 + nx, z0 + nz],
-      [x0 - nx, z0 - nz],
-      [x1 - nx, z1 - nz],
-      [x0 + nx, z0 + nz],
-      [x1 - nx, z1 - nz],
-      [x1 + nx, z1 + nz],
-    ];
-    for (let i = 0; i < 6; i++) {
-      this.skidPos[(base + i) * 3] = verts[i][0];
-      this.skidPos[(base + i) * 3 + 1] = y;
-      this.skidPos[(base + i) * 3 + 2] = verts[i][1];
-      this.skidAlpha[base + i] = alpha;
+    const put = (k: number, e: SkidEnd, right: boolean): void => {
+      const i = base + k;
+      this.skidPos[i * 3] = e[right ? 2 : 0];
+      this.skidPos[i * 3 + 1] = e[4];
+      this.skidPos[i * 3 + 2] = e[right ? 3 : 1];
+      this.skidAlpha[i] = e[5];
+      this.skidSide[i] = right ? 1 : -1;
+    };
+    put(0, a, false);
+    put(1, a, true);
+    put(2, b, true);
+    put(3, a, false);
+    put(4, b, true);
+    put(5, b, false);
+    for (const [name, size] of [["position", 3], ["aAlpha", 1], ["aSide", 1]] as const) {
+      const attr = this.skidGeo.attributes[name] as THREE.BufferAttribute;
+      attr.addUpdateRange(base * size, 6 * size);
+      attr.needsUpdate = true;
     }
-    (this.skidGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
-    (this.skidGeo.attributes.aAlpha as THREE.BufferAttribute).needsUpdate = true;
   }
 
   /** Pixels covered by one metre at one metre distance. */

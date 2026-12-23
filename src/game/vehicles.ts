@@ -120,50 +120,133 @@ const LAMP: RGB = [2.3, 2.25, 2.1];
 
 function buildCar(type: CarType): CarGeo {
   const s = CAR_SPECS[type], b = SHELLS[type];
-  const L = s.length, W = s.width, f = L / 2, r = -f, hw = W / 2, ar = s.wheelR * 1.17;
+  const L = s.length, W = s.width, f = L / 2, r = -f, hw = W / 2, ar = s.wheelR + 0.042;
   const paint: THREE.BufferGeometry[] = [], glass: THREE.BufferGeometry[] = [], detail: THREE.BufferGeometry[] = [], tail: THREE.BufferGeometry[] = [];
 
-  /* ---------- how the flat extrusion becomes a curved flank ---------- */
-  const flank = (x: number, y: number, z: number): number => {
-    const e = smooth(0.52, 1, Math.abs(z) / f);
+  /* ---------- the flank: one smooth surface everything on the side sits on ---------- */
+  const axle = s.wheelBase / 2, archEnd = axle + ar;
+  const plan = (z: number): number => 1 - 0.1 * smooth(archEnd - 0.05, f, Math.abs(z)) ** 1.5;
+  /** Half width of the body at a height and station; never narrower than the tyres beside the wheels. */
+  const half = (y: number, z: number): number => {
     const v = y < 0.58 ? (0.58 - y) / 0.4 : (y - 0.58) / Math.max(0.2, b.belt - 0.58);
-    return x * (1 - 0.13 * e * e) * (1 - (y < 0.58 ? 0.05 : 0.075) * Math.min(1.4, v * v));
+    return hw * plan(z) * (1 - (y < 0.58 ? 0.022 : 0.05) * Math.min(1.4, v * v));
   };
+  const flank = (x: number, y: number, z: number): number => (x * half(y, z)) / hw;
+  /** Nose and tail bow outwards in plan instead of ending flat. */
+  const bow = (x: number, z: number): number => z - Math.sign(z) * 0.1 * (x / hw) ** 2 * smooth(f - 0.8, f, Math.abs(z));
   const taper = (y: number): number => 1 + (b.roofW / b.beltW - 1) * Math.max(0, Math.min(1.05, (y - b.belt) / (b.roof - b.belt)));
   const cabin = (x: number, y: number, z: number): number => x * taper(y) * (1 - 0.05 * smooth(b.cowl - 0.5, b.cowl, z));
 
-  /* ---------- lower body with wheel arches ---------- */
-  const a = Math.asin(Math.min(0.95, (s.wheelR - b.gc) / ar));
-  const o = new THREE.Shape();
-  o.moveTo(f - 0.18, b.gc + 0.03);
-  for (const z of [s.wheelBase / 2, -s.wheelBase / 2]) {
-    o.lineTo(z + Math.cos(a) * ar, b.gc);
-    o.absarc(z, s.wheelR, ar, -a, Math.PI + a, false);
+  /* ---------- lower body, lofted along z with real wheel openings ---------- */
+  const archTop = s.wheelR + ar;
+  const crown = (z: number): number => {
+    if (z >= b.cowl) return b.hood - (b.hood - b.nose) * ((z - b.cowl) / (f - b.cowl)) ** 2.2;
+    return z <= b.cabR ? b.deck : b.deck + ((b.hood - b.deck) * (z - b.cabR)) / (b.cowl - b.cabR);
+  };
+  /** Bottom edge of the panel: the arch over a wheel, the sill elsewhere. */
+  const sill = (z: number): number => {
+    const d = Math.abs(Math.abs(z) - axle);
+    return d < ar ? s.wheelR + Math.sqrt(ar * ar - d * d) : b.gc + (z < 0 ? 0.1 : 0.03) * smooth(archEnd, f, Math.abs(z));
+  };
+  const SIDE = 6, CURVE = 4, TOP = 4, row = SIDE + CURVE + TOP + 1;
+  const loft: number[] = [], liner: number[] = [];
+  type P3 = [number, number, number];
+  const tri = (out: number[], p: P3, q: P3, t: P3): void => void out.push(...p, ...q, ...t);
+  /** One cross-section from the sill over the shoulder to the centreline. */
+  const section = (z: number, low: number): P3[] => {
+    const gap = f - Math.abs(z), q = gap < 0.14 ? 1 - Math.sqrt(Math.max(0, 1 - ((0.14 - gap) / 0.14) ** 2)) : 0;
+    const mid = crown(z) - q * 0.1, over = archTop + 0.085 - 0.42 * (Math.abs(z) - axle) ** 2;
+    const edge = Math.max(mid - 0.018, Math.min(over, mid + 0.09));
+    const rs = 0.075, y0 = Math.min(low + q * 0.05, edge - rs - 0.005), pts: P3[] = [];
+    const w = (y: number): number => half(y, z) - q * 0.12;
+    for (let i = 0; i <= SIDE; i++) {
+      const y = y0 + ((edge - rs - y0) * i) / SIDE;
+      pts.push([w(y), y, z]);
+    }
+    const ws = w(edge - rs);
+    for (let i = 1; i <= CURVE; i++) {
+      const t = (i / CURVE) * Math.PI * 0.5;
+      pts.push([ws - rs * (1 - Math.cos(t)), edge - rs + rs * Math.sin(t), z]);
+    }
+    const wt = ws - rs;
+    for (let i = 1; i <= TOP; i++) {
+      const u = 1 - i / TOP;
+      pts.push([wt * u, mid + (edge - mid) * u ** 3, z]);
+    }
+    return pts.map(([x, y, k]) => [x, y, bow(x, k)]);
+  };
+  const stations: Array<[number, number]> = [];
+  const run = (z0: number, z1: number, n: number): void => {
+    for (let i = 0; i <= n; i++) {
+      const z = z0 + ((z1 - z0) * i) / n;
+      stations.push([z, sill(z)]);
+    }
+  };
+  const arch = (c: number): void => {
+    const e = b.gc + 0.001;
+    stations.push([c - ar, e]);
+    for (let i = 0; i <= 14; i++) {
+      const t = Math.PI * (1 - i / 14);
+      stations.push([c + Math.cos(t) * ar, s.wheelR + Math.sin(t) * ar]);
+    }
+    stations.push([c + ar, e]);
+  };
+  const cap = [0, 0.012, 0.045, 0.09, 0.14];
+  for (const d of cap) stations.push([r + d, sill(r + d)]);
+  run(r + 0.2, -archEnd - 0.01, 3);
+  arch(-axle);
+  run(-axle + ar + 0.02, axle - ar - 0.02, 12);
+  arch(axle);
+  run(archEnd + 0.01, f - 0.2, 3);
+  for (const d of [...cap].reverse()) stations.push([f - d, sill(f - d)]);
+  const rows = stations.map(([z, low]) => section(z, low)), inner = W * 0.26;
+  const flip = (p: P3): P3 => [-p[0], p[1], p[2]];
+  for (let i = 0; i + 1 < rows.length; i++) {
+    const A = rows[i], C = rows[i + 1];
+    for (let k = 0; k + 1 < row; k++) {
+      tri(loft, A[k], A[k + 1], C[k]);
+      tri(loft, A[k + 1], C[k + 1], C[k]);
+      tri(loft, flip(A[k]), flip(C[k]), flip(A[k + 1]));
+      tri(loft, flip(A[k + 1]), flip(C[k]), flip(C[k + 1]));
+    }
+    // Dark wheel-well and underside, running in from the panel's edge.
+    const a0 = A[0], c0 = C[0], a1: P3 = [inner, a0[1], a0[2]], c1: P3 = [inner, c0[1], c0[2]];
+    tri(liner, a0, c0, a1);
+    tri(liner, c0, c1, a1);
+    tri(liner, flip(a0), flip(a1), flip(c0));
+    tri(liner, flip(c0), flip(a1), flip(c1));
+    const a2: P3 = [inner, b.gc, a0[2]], c2: P3 = [inner, b.gc, c0[2]];
+    tri(liner, a1, c1, a2);
+    tri(liner, c1, c2, a2);
+    tri(liner, flip(a1), flip(a2), flip(c1));
+    tri(liner, flip(c1), flip(a2), flip(c2));
   }
-  o.lineTo(r + 0.22, b.gc + 0.05);
-  o.quadraticCurveTo(r + 0.02, b.gc + 0.09, r, b.gc + 0.26);
-  o.lineTo(r + 0.02, b.deck - 0.13);
-  o.quadraticCurveTo(r + 0.05, b.deck, r + 0.22, b.deck);
-  o.lineTo(b.cabR + 0.02, b.deck + 0.01);
-  o.lineTo(b.cowl, b.hood);
-  o.bezierCurveTo(b.cowl + (f - b.cowl) * 0.5, b.hood, f - 0.34, b.nose + 0.09, f - 0.12, b.nose);
-  o.quadraticCurveTo(f, b.nose - 0.05, f, b.nose - 0.2);
-  o.lineTo(f - 0.01, b.gc + 0.2);
-  o.quadraticCurveTo(f - 0.04, b.gc + 0.06, f - 0.18, b.gc + 0.03);
-  paint.push(deform(across(o, W, 0.1, 0.5), flank));
+  for (const [end, sign] of [[rows[0], -1], [rows[rows.length - 1], 1]] as const) {
+    for (let k = 0; k + 1 < row; k++) {
+      const p = end[k], q = end[k + 1], p0: P3 = [0, p[1], bow(0, p[2])], q0: P3 = [0, q[1], bow(0, q[2])];
+      const m0 = flip(p), m1 = flip(q);
+      if (sign > 0) {
+        tri(loft, p, q, p0); tri(loft, q, q0, p0); tri(loft, m0, p0, m1); tri(loft, m1, p0, q0);
+      } else {
+        tri(loft, p, p0, q); tri(loft, q, p0, q0); tri(loft, m0, m1, p0); tri(loft, m1, q0, p0);
+      }
+    }
+  }
+  const mesh = (v: number[]): THREE.BufferGeometry => new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(v, 3));
+  paint.push(mesh(loft));
 
   /* ---------- greenhouse ---------- */
   const cw = hw * b.beltW;
-  const cab = (grow: number): THREE.Shape => {
-    const c = new THREE.Shape(), y0 = b.belt - 0.05, top = b.roof - 0.03 + grow;
+  const cab = (grow: number, under = 0): THREE.Shape => {
+    const c = new THREE.Shape(), y0 = b.belt - 0.05, top = b.roof - 0.03 + grow - under;
     c.moveTo(b.cowl + grow, y0);
     c.quadraticCurveTo((b.cowl + b.roofF) / 2 + 0.05 + grow, (b.belt + b.roof) / 2 + 0.05, b.roofF + grow * 0.5, top);
-    c.quadraticCurveTo((b.roofF + b.roofR) / 2, top + 0.06, b.roofR - grow * 0.5, top);
+    c.quadraticCurveTo((b.roofF + b.roofR) / 2, top + 0.06 - under, b.roofR - grow * 0.5, top);
     c.quadraticCurveTo((b.cabR + b.roofR) / 2 - 0.04 - grow, (b.belt + b.roof) / 2 + 0.05, b.cabR - grow, y0);
     c.closePath();
     return c;
   };
-  glass.push(deform(across(cab(0), cw * 2 - 0.02, 0.03, 0.6), cabin));
+  glass.push(deform(across(cab(0, 0.055), cw * 2 - 0.02, 0.03, 0.6), cabin));
 
   // Painted side frame with real window openings; the glass shows through.
   const frame = cab(0.012);
@@ -200,6 +283,8 @@ function buildCar(type: CarType): CarGeo {
     g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ryaw, rz)), new THREE.Vector3(1, 1, 1)));
     g.deleteAttribute("uv");
     if (skin) deform(g, flank);
+    const pos = g.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < pos.count; i++) pos.setZ(i, bow(pos.getX(i), pos.getZ(i)));
     if (col) {
       const n = g.attributes.position.count, c = new Float32Array(n * 3);
       for (let i = 0; i < n; i++) c.set(col, i * 3);
@@ -210,7 +295,10 @@ function buildCar(type: CarType): CarGeo {
   const box = (w: number, h: number, d: number): THREE.BufferGeometry => new THREE.BoxGeometry(w, h, d);
   const soft = (w: number, h: number, d: number, q = 0.03): THREE.BufferGeometry => new RoundedBoxGeometry(w, h, d, 2, Math.min(q, w * 0.45, h * 0.45, d * 0.45));
 
-  add(detail, box(W * 0.7, b.nose - 0.1 - b.gc, L * 0.84), DARK, 0, (b.nose - 0.06 + b.gc) / 2, 0);
+  const wells = mesh(liner);
+  wells.computeVertexNormals();
+  add(detail, wells, rgb("#0c0d0e"), 0, 0, 0);
+  add(detail, box(W * 0.53, b.nose - 0.1 - b.gc, L * 0.84), DARK, 0, (b.nose - 0.06 + b.gc) / 2, 0);
   const ny = b.nose - 0.14;
   add(detail, soft(W * 0.46, 0.15, 0.06), DARK, 0, ny, f - 0.005);
   for (let k = 0; k < 3; k++) add(detail, box(W * 0.44, 0.014, 0.02), CHROME, 0, ny - 0.05 + k * 0.05, f + 0.028);
@@ -219,15 +307,18 @@ function buildCar(type: CarType): CarGeo {
   add(detail, box(0.5, 0.115, 0.02), PLATE, 0, b.gc + 0.21, f + 0.02);
   add(detail, box(0.5, 0.115, 0.02), PLATE, 0, type === "pickup" || type === "van" ? 0.56 : b.deck - 0.3, r - 0.008);
   for (const x of [-1, 1]) {
-    add(detail, soft(W * 0.19, 0.125, 0.14), DARK, x * W * 0.325, ny + 0.02, f - 0.075, 0, 0, x * -0.24);
-    add(detail, soft(W * 0.155, 0.085, 0.14), LAMP, x * W * 0.325, ny + 0.022, f - 0.062, 0, 0, x * -0.24);
+    add(detail, soft(W * 0.19, 0.125, 0.14), DARK, x * W * 0.325, ny - 0.005, f - 0.076, 0, 0, x * 0.12);
+    add(detail, soft(W * 0.155, 0.085, 0.14), LAMP, x * W * 0.325, ny - 0.003, f - 0.064, 0, 0, x * 0.12);
     add(detail, soft(0.13, 0.05, 0.05), LAMP, x * W * 0.33, b.gc + 0.17, f - 0.012);
-    add(tail, soft(W * 0.2, type === "suv" || type === "van" ? 0.26 : 0.12, 0.09), null, x * W * 0.335, b.deck - (type === "suv" || type === "van" ? 0.22 : 0.17), r + 0.035, 0, 0, x * 0.2);
+    add(tail, soft(W * 0.2, type === "suv" || type === "van" ? 0.26 : 0.12, 0.09), null, x * W * 0.335, b.deck - (type === "suv" || type === "van" ? 0.22 : 0.17), r + 0.03, 0, 0, x * -0.12);
     // Mirrors, handles, door gaps, sills.
     add(paint, soft(0.2, 0.13, 0.1, 0.04), null, x * (cw + 0.11), b.belt + 0.08, b.cowl - 0.34);
     add(detail, box(0.015, 0.09, 0.14), rgb("#6e7a80"), x * (cw + 0.11), b.belt + 0.08, b.cowl - 0.395, 0, 0, Math.PI / 2);
-    const doors = type === "van" ? [b.cowl - 0.42, B - 0.02] : type === "pickup" ? [b.cowl - 0.12, b.cabR + 0.12] : [b.cowl - 0.12, B, Math.max(b.cabR + 0.42, B - 0.98)];
-    for (const z of doors) for (let k = 0; k < 4; k++) add(detail, box(0.012, (b.belt - b.gc - 0.16) / 4 + 0.004, 0.012), DARK, x * (hw + 0.001), b.gc + 0.13 + ((k + 0.5) * (b.belt - b.gc - 0.16)) / 4, z, 0, 0, 0, true);
+    const doors = type === "van" ? [b.cowl - 0.42, B - 0.02] : type === "pickup" ? [b.cowl - 0.12, b.cabR + 0.12] : type === "sports" ? [b.cowl - 0.12, B] : [b.cowl - 0.12, B, Math.max(b.cabR + 0.42, B - 0.98)];
+    for (const z of doors) for (let k = 0; k < 8; k++) {
+      const h = (b.belt - b.gc - 0.16) / 8, y = b.gc + 0.13 + (k + 0.5) * h;
+      if (y - h / 2 > sill(z) + 0.03) add(detail, box(0.012, h + 0.004, 0.012), DARK, x * (hw + 0.001), y, z, 0, 0, 0, true);
+    }
     for (const z of [B + 0.14, type === "sports" || type === "van" || type === "pickup" ? 99 : B - 0.8]) if (z < 50) add(detail, soft(0.03, 0.028, 0.17, 0.012), CHROME, x * (hw + 0.004), b.belt - 0.13, z, 0, 0, 0, true);
     add(detail, box(0.03, 0.07, s.wheelBase - ar * 2 - 0.06), DARK, x * (hw - 0.004), b.gc + 0.055, 0, 0, 0, 0, true);
   }
@@ -333,6 +424,8 @@ export class Vehicle {
   burning = 0;
   /** Burnt out: nobody is driving this again. */
   wrecked = false;
+  /** Seconds since it burnt out. */
+  wreckAge = 0;
   /** The player is to blame for the fire. */
   blamed = false;
   /** Knocked-loose traffic, cleaned up once far away. */
@@ -397,6 +490,8 @@ export class Vehicle {
 /*  Drawing                                                            */
 /* ------------------------------------------------------------------ */
 
+/** Tyre width, and how far its centre sits in from the car's side: tucked just under the wheel arch. */
+export const TYRE = 0.23, INSET = 0.17;
 const CAP = 110;
 const _m = new THREE.Matrix4(), _w = new THREE.Matrix4(), _q = new THREE.Quaternion(), _qw = new THREE.Quaternion(), _e = new THREE.Euler();
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1), _c = new THREE.Color();
@@ -534,12 +629,12 @@ export class Fleet {
         b.tail.setColorAt(n, _c);
         b.body.setColorAt(n, _c.set(v.color));
       }
-      const R = v.spec.wheelR, wx = v.spec.width / 2 - 0.13, wz = v.spec.wheelBase / 2;
+      const R = v.spec.wheelR, wx = v.spec.width / 2 - INSET, wz = v.spec.wheelBase / 2;
       const mesh = d < 75 ? this.near : this.far;
       for (let k = 0; k < 4; k++) {
         const front = k < 2;
         _qw.setFromEuler(_e.set(v.spin, front ? v.steerAngle : 0, 0, "YXZ"));
-        _w.compose(_p.set(k % 2 ? wx : -wx, R, front ? wz : -wz), _qw, _s.set(0.24, R, R)).premultiply(_m);
+        _w.compose(_p.set(k % 2 ? wx : -wx, R, front ? wz : -wz), _qw, _s.set(TYRE, R, R)).premultiply(_m);
         mesh.setMatrixAt(mesh === this.near ? near++ : far++, _w);
       }
       if (d < 160) {

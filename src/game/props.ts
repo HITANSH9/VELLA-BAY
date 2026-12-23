@@ -16,7 +16,15 @@ interface Prop {
   pool: InstancePool | null;
   i: number;
   down: boolean;
+  /** Where it stood, how long it is, and how long it has been lying there. */
+  y: number;
+  tall: number;
+  age: number;
 }
+
+/** Seconds before the city puts something back up, and the limit when the player is watching. */
+const REPAIR = 45;
+const REPAIR_SEEN = 90;
 
 interface Falling {
   p: Prop;
@@ -34,14 +42,25 @@ const _q = new THREE.Quaternion();
 export class PropField {
   private readonly cells = new Map<number, Prop[]>();
   private readonly falling: Falling[] = [];
+  private readonly broken: Prop[] = [];
+  private check = 0;
+  /** Set by the game: is anybody or any car standing in this circle? */
+  occupied: (x: number, z: number, r: number) => boolean = () => false;
+  /** Set by the game: can the player see this spot right now? */
+  watched: (x: number, z: number) => boolean = () => false;
+
+  /** True while something is still toppling. */
+  get moving(): boolean {
+    return this.falling.length > 0;
+  }
 
   private key(x: number, z: number): number {
     return Math.floor((x + 2000) / 12) * 4096 + Math.floor((z + 2000) / 12);
   }
 
-  add(x: number, z: number, r: number, solid: boolean, pool: InstancePool | null = null, i = 0): void {
+  add(x: number, z: number, r: number, solid: boolean, pool: InstancePool | null = null, i = 0, tall = 1): void {
     const k = this.key(x, z);
-    const p: Prop = { x, z, r, solid, pool, i, down: false };
+    const p: Prop = { x, z, r, solid, pool, i, down: false, y: pool ? pool.items[i].y : 0, tall, age: 0 };
     const list = this.cells.get(k);
     if (list) list.push(p);
     else this.cells.set(k, [p]);
@@ -61,7 +80,9 @@ export class PropField {
   knock(p: Prop, vx: number, vz: number): void {
     const s = Math.hypot(vx, vz) || 1;
     p.down = true;
+    p.age = 0;
     if (!p.pool) return;
+    this.broken.push(p);
     const it = p.pool.items[p.i];
     this.falling.push({ p, dx: vx / s, dz: vz / s, ang: 0.12, w: 0.8 + s * 0.09, v: Math.min(9, s * 0.4), base: new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), it.rot) });
   }
@@ -83,6 +104,35 @@ export class PropField {
       (f.p.pool as InstancePool).touch(f.p.i);
       if (f.w === 0 && f.v === 0) this.falling.splice(k, 1);
     }
+    for (const p of this.broken) p.age += dt;
+    this.check -= dt;
+    if (this.check > 0) return;
+    this.check = 0.5;
+    for (let k = this.broken.length - 1; k >= 0; k--) if (this.repair(this.broken[k])) this.broken.splice(k, 1);
+  }
+
+  /** Stand a broken prop back up, once the spot it belongs in is empty. */
+  private repair(p: Prop): boolean {
+    if (p.age < REPAIR || (p.age < REPAIR_SEEN && this.watched(p.x, p.z))) return false;
+    if (this.occupied(p.x, p.z, p.r + 0.25) || this.broken.some((o) => o !== p && this.covers(o, p.x, p.z, p.r + 0.2))) return false;
+    const pool = p.pool as InstancePool, it = pool.items[p.i], f = this.falling.findIndex((q) => q.p === p);
+    if (f >= 0) this.falling.splice(f, 1);
+    it.x = p.x;
+    it.y = p.y;
+    it.z = p.z;
+    it.q = undefined;
+    p.down = false;
+    pool.touch(p.i);
+    return true;
+  }
+
+  /** Does the fallen prop `o` lie across this spot? */
+  private covers(o: Prop, x: number, z: number, r: number): boolean {
+    const it = (o.pool as InstancePool).items[o.i];
+    if (!it.q) return false;
+    const d = _axis.set(0, o.tall * it.s, 0).applyQuaternion(it.q), l = d.x * d.x + d.z * d.z || 1;
+    const t = Math.max(0, Math.min(1, ((x - it.x) * d.x + (z - it.z) * d.z) / l));
+    return Math.hypot(it.x + d.x * t - x, it.z + d.z * t - z) < r + 0.1;
   }
 }
 
@@ -229,6 +279,7 @@ class SignalLamps {
   readonly mesh: THREE.InstancedMesh;
   private t = 0;
   private readonly d = new THREE.Object3D();
+  private readonly c = new THREE.Color();
 
   constructor(private readonly spots: readonly SignalSpot[]) {
     this.mesh = new THREE.InstancedMesh(new THREE.CircleGeometry(0.125, 14), new THREE.MeshBasicMaterial({ toneMapped: false }), spots.length * 2);
@@ -236,22 +287,33 @@ class SignalLamps {
     this.mesh.count = 0;
   }
 
-  update(dt: number, x: number, z: number): void {
+  update(dt: number, x: number, z: number, moving: boolean): void {
     this.t -= dt;
-    if (this.t > 0) return;
+    if (this.t > 0 && !moving) return;
     this.t = 0.2;
     let n = 0;
     for (const s of this.spots) {
       if (Math.abs(s.x - x) > 260 || Math.abs(s.z - z) > 260) continue;
       const [slot, color] = LIGHTS[lightFor(s.ix, s.iz, s.axis)];
       const c = Math.cos(s.rot), w = Math.sin(s.rot);
+      // Knocked over: the lamps go down with the pole, flicker as the cable tears, then stay dark.
+      const live = !s.q || (_axis.set(0, 1, 0).applyQuaternion(s.q).y > 0.35 && Math.random() < 0.55);
+      this.c.copy(color).multiplyScalar(live ? 1 : 0.035);
       for (const [lx, ly] of [[-6, 4.62], [-0.32, 2.9]] as const) {
         const lz = 0.235;
-        this.d.position.set(s.x + lx * c + lz * w, s.y + ly + 0.24 + slot * 0.35, s.z - lx * w + lz * c);
-        this.d.rotation.y = s.rot;
+        if (s.q) {
+          this.d.quaternion.copy(s.q);
+          this.d.position.set(lx, ly + 0.24 + slot * 0.35, lz).applyQuaternion(s.q);
+          this.d.position.x += s.x;
+          this.d.position.y += s.y;
+          this.d.position.z += s.z;
+        } else {
+          this.d.position.set(s.x + lx * c + lz * w, s.y + ly + 0.24 + slot * 0.35, s.z - lx * w + lz * c);
+          this.d.rotation.set(0, s.rot, 0);
+        }
         this.d.updateMatrix();
         this.mesh.setMatrixAt(n, this.d.matrix);
-        this.mesh.setColorAt(n, color);
+        this.mesh.setColorAt(n, this.c);
         n++;
       }
     }
@@ -351,22 +413,22 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
 
   const metal = art.city.metal, trim = art.city.trim;
   const pools: InstancePool[] = [];
-  const pool = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, items: PoolItem[], radius: number, hit: number, cast = true, tinted = false): InstancePool => {
+  const pool = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, items: PoolItem[], radius: number, hit: number, cast = true, tinted = false, tall = 1): InstancePool => {
     const p = new InstancePool(name, [{ geo, mat, cast, tinted }], items, radius);
-    if (hit > 0) items.forEach((q, i) => field.add(q.x, q.z, hit, false, p, i));
+    if (hit > 0) items.forEach((q, i) => field.add(q.x, q.z, hit, false, p, i, tall));
     parent.add(p.group);
     pools.push(p);
     return p;
   };
-  pool("lamps", lampGeo(), metal, lamps, 380, 0.14);
-  pool("signals", signalGeo(), metal, signals, 330, 0.16);
+  pool("lamps", lampGeo(), metal, lamps, 380, 0.14, true, false, 7.5);
+  pool("signals", signalGeo(), metal, signals, 330, 0.16, true, false, 5.9);
   pool("hydrants", hydrantGeo(), trim, hydrants, 130, 0.2);
   pool("bins", binGeo(), trim, bins, 130, 0.32);
   pool("mail", mailGeo(), trim, mail, 140, 0.34);
   pool("meters", meterGeo(), metal, meters, 110, 0.08);
   pool("news", newsGeo(), trim, news, 130, 0.42);
   pool("benches", benchGeo(), trim, benches, 170, 0.5);
-  pool("shelters", shelterGeo(), metal, shelters, 230, 0.9);
+  pool("shelters", shelterGeo(), metal, shelters, 230, 0.9, true, false, 2.6);
   pool("escapes", escapeGeo(), metal, input.escapes, 210, 0);
   pool("tanks", tankGeo(), trim, input.tanks, 900, 0);
   pool("units", unitGeo(), metal, input.units, 420, 0, false);
@@ -385,5 +447,5 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
       seats.push({ x: b.x + o * c + 0.06 * s, y: b.y, z: b.z - o * s + 0.06 * c, yaw: b.rot });
     }
   }
-  return { pools, trees, benches: seats, update: (dt, x, z) => lights.update(dt, x, z) };
+  return { pools, trees, benches: seats, update: (dt, x, z) => lights.update(dt, x, z, field.moving) };
 }
