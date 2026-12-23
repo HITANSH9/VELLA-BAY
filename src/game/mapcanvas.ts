@@ -226,3 +226,98 @@ export function drawArrow(g: CanvasRenderingContext2D, x: number, y: number, hea
   g.stroke();
   g.restore();
 }
+
+/** The pistol mark, drawn in a 100 × 70 box from the top left. Also used on both maps. */
+export function pistolPath(g: CanvasRenderingContext2D): void {
+  g.beginPath();
+  g.moveTo(4, 8);
+  g.lineTo(9, 8);
+  g.lineTo(10, 3);
+  g.lineTo(15, 3);
+  g.lineTo(16, 8);
+  g.lineTo(84, 8);
+  g.lineTo(86, 3);
+  g.lineTo(92, 3);
+  g.lineTo(93, 8);
+  g.lineTo(97, 10);
+  g.lineTo(97, 20);
+  g.lineTo(92, 24);
+  g.lineTo(92, 28);
+  g.lineTo(98, 34);
+  g.lineTo(94, 37);
+  g.lineTo(89, 36);
+  g.lineTo(96, 64);
+  g.lineTo(92, 69);
+  g.lineTo(73, 69);
+  g.lineTo(70, 66);
+  g.lineTo(65, 45);
+  g.lineTo(50, 45);
+  g.lineTo(44, 40);
+  g.lineTo(42, 31);
+  g.lineTo(6, 31);
+  g.lineTo(4, 28);
+  g.closePath();
+  // Trigger guard opening.
+  g.moveTo(48, 32);
+  g.lineTo(50, 39);
+  g.lineTo(53, 40);
+  g.lineTo(63, 40);
+  g.lineTo(61, 32);
+  g.closePath();
+}
+
+/** Gun shop symbol: gold pistol on a dark badge. `s` is the badge radius. */
+export function drawPistol(g: CanvasRenderingContext2D, x: number, y: number, s: number, alpha = 1, label = "", dpr = 1): void {
+  g.save();
+  g.globalAlpha = alpha;
+  g.translate(x, y);
+  g.beginPath();
+  g.arc(0, 0, s, 0, 7);
+  g.fillStyle = "#14110c";
+  g.fill();
+  g.lineWidth = Math.max(1.2, s * 0.14);
+  g.strokeStyle = "#f3a23c";
+  g.stroke();
+  const k = (s * 1.36) / 100;
+  g.scale(k, k);
+  g.translate(-50, -34);
+  pistolPath(g);
+  g.fillStyle = "#ffc873";
+  g.fill("evenodd");
+  g.restore();
+  if (label) caption(g, label, x, y + s + 9 * dpr, dpr, "#ffd894");
+}
+
+/** Helipad symbol: a ringed H. */
+export function drawPad(g: CanvasRenderingContext2D, x: number, y: number, s: number, label = "", dpr = 1): void {
+  g.save();
+  g.beginPath();
+  g.arc(x, y, s, 0, 7);
+  g.fillStyle = "#33454d";
+  g.fill();
+  g.lineWidth = Math.max(1, s * 0.16);
+  g.strokeStyle = "#f4ead8";
+  g.stroke();
+  g.lineWidth = Math.max(1, s * 0.24);
+  g.beginPath();
+  for (const k of [-1, 1]) {
+    g.moveTo(x + k * s * 0.34, y - s * 0.46);
+    g.lineTo(x + k * s * 0.34, y + s * 0.46);
+  }
+  g.moveTo(x - s * 0.34, y);
+  g.lineTo(x + s * 0.34, y);
+  g.stroke();
+  g.restore();
+  if (label) caption(g, label, x, y + s + 8 * dpr, dpr, "#e6eef0");
+}
+
+function caption(g: CanvasRenderingContext2D, text: string, x: number, y: number, dpr: number, ink: string): void {
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.font = `800 ${10.5 * dpr}px Manrope, Arial, sans-serif`;
+  g.lineWidth = 3 * dpr;
+  g.strokeStyle = "rgba(18,24,24,0.78)";
+  g.strokeText(text, x, y);
+  g.fillStyle = ink;
+  g.fillText(text, x, y);
+}

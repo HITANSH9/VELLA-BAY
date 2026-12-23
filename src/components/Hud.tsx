@@ -1,3 +1,4 @@
+import PistolIcon from "@/components/PistolIcon";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import type { OpenWorldGame, Telemetry } from "@/game/engine";
@@ -117,6 +118,12 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
           <div className="mt-1 h-[5px] overflow-hidden rounded-full bg-ink/60 ring-1 ring-cream/15">
             <div className="h-full rounded-full transition-[width] duration-200" style={{ width: `${telemetry.playerHp}%`, background: telemetry.playerHp > 55 ? "#6fd6a0" : telemetry.playerHp > 25 ? "#f3a23c" : "#ef5a3c" }} />
           </div>
+          {telemetry.armour > 0 && (
+            <div className="mt-1 h-[5px] overflow-hidden rounded-full bg-ink/60 ring-1 ring-cream/15" role="img" aria-label={`Armour ${telemetry.armour}`}>
+              <div className="h-full rounded-full bg-[#7fb8e6] transition-[width] duration-200" style={{ width: `${telemetry.armour}%` }} />
+            </div>
+          )}
+          <div className="mt-1.5 font-display text-[21px] leading-none tracking-[0.03em] tabular-nums text-[#9be08f] text-shadow-soft">${telemetry.cash.toLocaleString("en-US")}</div>
         </div>
       )}
 
@@ -149,7 +156,7 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
             )}
             <div className="mt-2 flex items-center gap-1">
               {SLOTS.map((id, i) => (
-                <span key={id} className={`flex-1 rounded-md px-0.5 py-1 text-center text-[8px] font-extrabold uppercase tracking-[0.06em] ${telemetry.weapon === id ? "bg-gold text-ink" : "bg-cream/10 text-cream/55"}`}>
+                <span key={id} className={`flex-1 rounded-md px-0.5 py-1 text-center text-[8px] font-extrabold uppercase tracking-[0.06em] ${telemetry.weapon === id ? "bg-gold text-ink" : telemetry.owned.includes(id) ? "bg-cream/10 text-cream/55" : "bg-cream/5 text-cream/20 line-through"}`}>
                   {i + 1} {WEAPONS[id].name.split(" ")[0]}
                 </span>
               ))}
@@ -163,7 +170,7 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
         <div className="pointer-events-auto absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[#2a0704]/72 px-6 text-center backdrop-blur-[2px]">
           <div className="eyebrow text-coral">{{ police: "Vela PD wins this round", fight: "Beaten by a local", blast: "Caught in the blast" }[telemetry.downBy]}</div>
           <div className="font-display text-[46px] uppercase leading-none text-cream sm:text-[64px]">You went down</div>
-          <p className="max-w-md text-[12.5px] leading-relaxed text-cream/75">Patched up at Santa Vela Hospital. You&apos;ll wake up on Ocean Avenue with your ammunition restocked.</p>
+          <p className="max-w-md text-[12.5px] leading-relaxed text-cream/75">Patched up at Santa Vela Hospital. You&apos;ll wake up on Ocean Avenue with the guns, rounds and cash you had on you.</p>
         </div>
       )}
 
@@ -372,6 +379,10 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
             <span className="inline-flex items-center gap-1.5">
               <span className="h-1.5 w-1.5 rounded-full bg-[#0f8f84]" />
               Locals
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              <PistolIcon className="h-2.5 w-3.5 text-gold" />
+              Guns
             </span>
           </div>
         </div>

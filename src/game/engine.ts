@@ -5,7 +5,7 @@ import { animateCharacter, createCharacterRig, type CharacterRig } from "./chara
 import { stepCar } from "./driving";
 import { EffectsSystem, type SkidEnd } from "./effects";
 import { HAZE } from "./environment";
-import { PIER, RING, SPAWN, WORLD_BOUNDS, isFirmAt, isRoadAt } from "./layout";
+import { PIER, RING, SPAWN, WORLD_BOUNDS, isFirmAt, isRoadAt, SHOP, SHOPS, shopAt } from "./layout";
 import { setMapFootprints, streetAt } from "./mapcanvas";
 import { LOSE_SIGHT, POLICE, NpcSystem, type Agent, type Hitter, type NpcDialogue, type NpcEvent } from "./npcs";
 import { PickupSystem } from "./pickups";
@@ -15,7 +15,7 @@ import { CombatSfx } from "./sfx";
 import { WATER_Y, clamp, groundY, pierSurfaceY, terrainGradient, terrainHeight } from "./terrain";
 import { TrafficSystem, dampAngle, type RoadHazard, type TrafficCar } from "./traffic";
 import { Fleet, INSET, TYRE, Vehicle, randomCar } from "./vehicles";
-import { COMBO, SLOTS, WEAPONS, falloffAt, type GunId, type WeaponDef, type WeaponId } from "./weapons";
+import { COMBO, SLOTS, WEAPONS, falloffAt, type GunId, type WeaponDef, type WeaponId, AID_PRICE, ARMOUR_PRICE, ARMOUR_SOAK, GUNS, START_CASH } from "./weapons";
 import { buildWorld, type WorldBuild } from "./world";
 
 export type GameMode = "foot" | "car";
@@ -85,6 +85,12 @@ export interface Telemetry {
   burning: boolean;
   downBy: DownBy;
   notice: string | null;
+  cash: number;
+  /** Body armour left, 0..100. */
+  armour: number;
+  owned: WeaponId[];
+  /** The shop screen is open. */
+  shopping: boolean;
   /** Fades from 1 after the player is hurt. */
   healthFlash: number;
   crashCount: number;
@@ -106,6 +112,17 @@ export interface MapSnapshot {
   parked: Array<[number, number]>;
   people: Array<[number, number]>;
 }
+
+export interface ShopView {
+  name: string;
+  area: string;
+  cash: number;
+  hp: number;
+  armour: number;
+  guns: Array<{ id: GunId; owned: boolean; mag: number; reserve: number; room: number }>;
+}
+
+export type ShopItem = `gun:${GunId}` | `box:${GunId}` | `fill:${GunId}` | "armour" | "aid";
 
 export type DownBy = "police" | "fight" | "blast";
 
@@ -225,15 +242,21 @@ export class OpenWorldGame {
   /* combat */
   private readonly mags: Record<WeaponId, { mag: number; reserve: number }> = {
     fists: { mag: 0, reserve: 0 },
-    pistol: { mag: WEAPONS.pistol.mag, reserve: WEAPONS.pistol.reserve },
-    smg: { mag: WEAPONS.smg.mag, reserve: WEAPONS.smg.reserve },
-    shotgun: { mag: WEAPONS.shotgun.mag, reserve: WEAPONS.shotgun.reserve },
+    pistol: { mag: WEAPONS.pistol.mag, reserve: WEAPONS.pistol.mag * 2 },
+    smg: { mag: 0, reserve: 0 },
+    shotgun: { mag: 0, reserve: 0 },
   };
   private weapon: WeaponId = "fists";
   private fireCool = 0;
   private reloadT = 0;
   private reloadTotal = 1;
   private lastGun: WeaponId = "pistol";
+  private readonly owned = new Set<WeaponId>(["fists", "pistol"]);
+  private cash = START_CASH;
+  private armour = 0;
+  /** The shop whose counter the player is at, and the one whose screen is open. */
+  private counter = -1;
+  private shop = -1;
   /** Raising the weapon after a switch. */
   private drawT = 0;
   /** Time left on a remembered trigger pull. */
@@ -587,7 +610,8 @@ export class OpenWorldGame {
 
   cycleWeapon(): void {
     if (this.phase !== "playing" || this.paused) return;
-    this.selectWeapon(SLOTS[(SLOTS.indexOf(this.weapon) + 1) % SLOTS.length]);
+    const have = SLOTS.filter((id) => this.owned.has(id));
+    this.selectWeapon(have[(have.indexOf(this.weapon) + 1) % have.length]);
   }
 
   triggerReload(): void {
@@ -631,8 +655,97 @@ export class OpenWorldGame {
   triggerInteract(): void {
     if (this.phase !== "playing" || this.paused) return;
     if (this.car) return this.leaveCar();
+    this.findCounter();
+    if (this.counter >= 0) return this.openShop();
     this.findCar();
     if (this.near) this.enterCar(this.near.v, this.near.t);
+  }
+
+  /* ================================================================ */
+  /*  Gun shops                                                        */
+  /* ================================================================ */
+
+  private findCounter(): void {
+    this.counter = -1;
+    if (this.car || this.down) return;
+    const i = shopAt(this.pos.x, this.pos.z);
+    if (i < 0) return;
+    const front = this.pos.z - SHOPS[i].z - SHOP.counterZ;
+    if (front > 0 && front < 2.4) this.counter = i;
+  }
+
+  private openShop(): void {
+    const state = this.npcs.clerkAt(this.counter);
+    if (state !== "ready") return this.say(state === "gone" ? "Nobody at the counter · come back shortly" : "The clerk is hiding · put the gun away");
+    this.shop = this.counter;
+    this.release();
+    this.cam.releaseLock();
+    this.wakeAudio();
+    this.sfx.till();
+  }
+
+  closeShop(): void {
+    if (this.shop < 0) return;
+    this.npcs.serve(this.shop, ["Mind how you go.", "Come back when you run dry.", "Safety on until you're outside."][Math.floor(Math.random() * 3)]);
+    this.shop = -1;
+    this.noFire = performance.now() + 250;
+  }
+
+  getShop(): ShopView | null {
+    const s = SHOPS[this.shop];
+    if (!s) return null;
+    return {
+      name: s.name, area: s.area, cash: this.cash, hp: Math.round(this.playerHp), armour: Math.round(this.armour),
+      guns: GUNS.map((id) => ({ id, owned: this.owned.has(id), mag: this.mags[id].mag, reserve: this.mags[id].reserve, room: WEAPONS[id].maxReserve - this.mags[id].reserve })),
+    };
+  }
+
+  /** What one purchase costs right now, and how many rounds come with it. Null when there is no use for it. */
+  quote(item: ShopItem): { price: number; rounds: number } | null {
+    if (item === "armour") return this.armour >= 99.5 ? null : { price: Math.max(20, Math.ceil(((100 - this.armour) / 100) * ARMOUR_PRICE)), rounds: 0 };
+    if (item === "aid") return this.playerHp >= 99.5 ? null : { price: AID_PRICE, rounds: 0 };
+    const [kind, id] = item.split(":") as ["gun" | "box" | "fill", GunId], w = WEAPONS[id], have = this.owned.has(id);
+    if (kind === "gun") return have ? null : { price: w.price, rounds: w.mag * 2 };
+    const room = w.maxReserve - this.mags[id].reserve;
+    if (!have || room <= 0) return null;
+    const rounds = kind === "box" ? Math.min(w.pickup, room) : room;
+    // Part boxes are sold by the round.
+    return { price: Math.ceil((rounds / w.pickup) * w.ammoPrice), rounds };
+  }
+
+  buy(item: ShopItem): { ok: boolean; text: string } {
+    const q = this.shop >= 0 ? this.quote(item) : null;
+    if (!q) return { ok: false, text: "Nothing more to buy there" };
+    if (q.price > this.cash) {
+      this.sfx.dry();
+      return { ok: false, text: `$${q.price - this.cash} short` };
+    }
+    this.cash -= q.price;
+    this.sfx.till();
+    if (item === "armour") {
+      this.armour = 100;
+      return { ok: true, text: "Armour on" };
+    }
+    if (item === "aid") {
+      this.playerHp = 100;
+      return { ok: true, text: "Patched up" };
+    }
+    const [kind, id] = item.split(":") as ["gun" | "box" | "fill", GunId], w = WEAPONS[id], m = this.mags[id];
+    if (kind === "gun") {
+      this.owned.add(id);
+      m.mag = w.mag;
+      m.reserve = w.mag;
+      this.selectWeapon(id);
+      return { ok: true, text: `${w.name} is yours` };
+    }
+    m.reserve += q.rounds;
+    return { ok: true, text: `+${q.rounds} ${w.shells ? "shells" : "rounds"}` };
+  }
+
+  private earn(amount: number, why: string): void {
+    this.cash += amount;
+    this.say(`${why} · +$${amount}`);
+    this.sfx.pickup();
   }
 
   setWaypoint(x: number, z: number): void {
@@ -954,6 +1067,8 @@ export class OpenWorldGame {
       this.driftTime += dt;
       this.drifting = true;
     } else if ((this.driftHold -= dt) <= 0) {
+      // A long, fast slide pays.
+      if (this.driftTime > 1) this.earn(Math.round(this.driftTime * 18), `${this.driftTime.toFixed(1)}s drift`);
       this.drifting = false;
       this.driftTime = 0;
     }
@@ -1257,7 +1372,8 @@ export class OpenWorldGame {
         continue;
       }
       // Officers always drop something; anyone else the player takes out, about half the time.
-      if (e.type === "out" && (e.armed || (e.byPlayer && Math.random() < 0.5))) this.pickups.drop(e.x, e.z, Math.random() < 0.3 ? "health" : "ammo");
+      // Pockets hold cash. Guns and rounds come from the shops.
+      if (e.type === "out" && e.byPlayer && Math.random() < 0.7) this.pickups.drop(e.x, e.z, 15 + Math.floor(Math.random() * 76));
       if (!e.byPlayer) continue;
       this.report(e);
       // Bullets and fists give their own feedback the moment they land.
@@ -1302,6 +1418,7 @@ export class OpenWorldGame {
 
   private selectWeapon(id: WeaponId): void {
     if (id === this.weapon || this.down) return;
+    if (!this.owned.has(id)) return this.say(`No ${WEAPONS[id].name} yet · sold at Vela Arms`);
     this.lastGun = this.weapon;
     this.weapon = id;
     this.reloadT = this.pressT = this.faceT = this.touchAimT = 0;
@@ -1404,6 +1521,11 @@ export class OpenWorldGame {
 
   private hurtPlayer(amount: number, x: number, z: number, by: DownBy, soft = false): void {
     if (this.down || amount <= 0) return;
+    if (this.armour > 0) {
+      const soaked = Math.min(this.armour, amount * ARMOUR_SOAK);
+      this.armour -= soaked;
+      amount -= soaked;
+    }
     this.playerHp = Math.max(0, this.playerHp - amount);
     this.hurtAt = performance.now();
     if (!soft) {
@@ -1451,10 +1573,6 @@ export class OpenWorldGame {
     this.reloadT = 0;
     this.wounds.length = 0;
     this.npcs.standDown();
-    for (const id of SLOTS) {
-      this.mags[id].mag = WEAPONS[id].mag;
-      this.mags[id].reserve = Math.max(this.mags[id].reserve, WEAPONS[id].reserve);
-    }
     this.pos.set(SPAWN.x, groundY(SPAWN.x, SPAWN.z), SPAWN.z);
     this.yaw = SPAWN.yaw;
     this.walkX = this.walkZ = 0;
@@ -1486,23 +1604,6 @@ export class OpenWorldGame {
     this.notice = { text, at: performance.now() };
   }
 
-  private takePickup(kind: "ammo" | "health"): boolean {
-    if (kind === "health") {
-      if (this.playerHp >= 100) return false;
-      this.playerHp = Math.min(100, this.playerHp + 40);
-      this.say("First aid · +40 condition");
-    } else {
-      // Feed the gun in hand first, then whichever has room.
-      const id = [this.weapon, this.lastGun, ...SLOTS].find((g) => WEAPONS[g].kind === "gun" && this.mags[g].reserve < WEAPONS[g].maxReserve);
-      if (!id) return false;
-      const w = WEAPONS[id], n = Math.min(w.pickup, w.maxReserve - this.mags[id].reserve);
-      this.mags[id].reserve += n;
-      this.say(`${w.name} · +${n} rounds`);
-    }
-    this.sfx.pickup();
-    return true;
-  }
-
   /** Per-frame combat housekeeping, aiming and the trigger. */
   private combat(dt: number): void {
     const w = WEAPONS[this.weapon], gun = w.kind === "gun" && !this.car, held = this.fireHeld || this.keyFire;
@@ -1523,7 +1624,7 @@ export class OpenWorldGame {
       this.heat = Math.max(0, this.heat - 5 * dt);
       this.syncWanted();
     }
-    this.pickups.update(dt, this.pos.x, this.pos.z, this.car || this.down ? null : (k) => this.takePickup(k));
+    this.pickups.update(dt, this.pos.x, this.pos.z, this.car || this.down ? null : (n) => this.earn(n, "Cash"));
     this.view.over = "none";
     if (this.down) {
       this.aiming = false;
@@ -2203,6 +2304,7 @@ export class OpenWorldGame {
       this.live(h);
     }
     if (!this.car) this.findCar();
+    this.findCounter();
     this.combat(Math.min(raw, 0.25));
     this.burn(dt);
     this.effects.update(dt);
@@ -2228,7 +2330,7 @@ export class OpenWorldGame {
       vehicleName: v ? v.name : null,
       location: this.locationAt(x, z),
       street: streetAt(x, z),
-      prompt: !v && this.near ? `Drive the ${this.near.v.name}` : null,
+      prompt: v ? null : this.counter >= 0 ? `Shop at ${SHOPS[this.counter].name}` : this.near ? `Drive the ${this.near.v.name}` : null,
       npcPrompt: who ? `Talk to ${who.label}` : null,
       dialogue: this.npcs.dialogue(),
       drifting: this.drifting,
@@ -2248,6 +2350,10 @@ export class OpenWorldGame {
       evading: this.wanted > 0 && this.npcs.unseen > 2.5,
       burning: !!v && v.burning > 0,
       downBy: this.downBy,
+      cash: this.cash,
+      armour: Math.round(this.armour),
+      owned: SLOTS.filter((id) => this.owned.has(id)),
+      shopping: this.shop >= 0,
       notice: now - this.notice.at < 1800 ? this.notice.text : null,
       healthFlash: this.healthFlash,
       crashCount: this.crashes,

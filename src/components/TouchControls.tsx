@@ -116,7 +116,7 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
 
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 z-20 flex items-end justify-between gap-4 px-4 sm:px-6"
+      className="pointer-events-none absolute inset-x-0 z-20 flex items-end justify-between gap-2 px-4 sm:gap-4 sm:px-6"
       style={{ bottom: "max(1.25rem, env(safe-area-inset-bottom))" }}
     >
       {/* ---------- stick ---------- */}
@@ -161,7 +161,7 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
       </div>
 
       {/* ---------- action cluster ---------- */}
-      <div className="pointer-events-auto flex items-end gap-3">
+      <div className="pointer-events-auto flex min-w-0 flex-wrap-reverse items-end justify-end gap-2 sm:gap-3">
         <div className="flex flex-col items-center gap-2.5">
           {!inCar && (
             <>
@@ -255,19 +255,19 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
 
         <button
           type="button"
-          aria-label={inCar ? "Exit vehicle" : telemetry.prompt ? "Take the nearby vehicle" : "Move closer to a car to drive"}
+          aria-label={inCar ? "Exit vehicle" : telemetry.prompt ?? "Move closer to a car to drive"}
           disabled={!inCar && !telemetry.prompt}
           onClick={() => game.triggerInteract()}
           onPointerDown={(e) => {
             if (!inCar && !telemetry.prompt) e.preventDefault();
           }}
-          className={`pointer-events-auto grid h-[88px] w-[88px] select-none place-items-center rounded-full border text-center text-[11px] font-extrabold uppercase leading-tight tracking-[0.14em] shadow-[0_18px_40px_-16px_rgba(0,0,0,0.9)] transition-transform duration-100 active:scale-95 ${
+          className={`pointer-events-auto grid h-[72px] w-[72px] sm:h-[88px] sm:w-[88px] select-none place-items-center rounded-full border text-center text-[11px] font-extrabold uppercase leading-tight tracking-[0.14em] shadow-[0_18px_40px_-16px_rgba(0,0,0,0.9)] transition-transform duration-100 active:scale-95 ${
             inCar || telemetry.prompt
               ? "border-[#ffd27a] bg-gold text-ink"
               : "border-cream/15 bg-cream/10 text-cream/40"
           }`}
         >
-          {inCar ? "EXIT" : "DRIVE"}
+          {inCar ? "EXIT" : telemetry.prompt?.startsWith("Shop") ? "SHOP" : "DRIVE"}
         </button>
       </div>
     </div>

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import Armory from "@/components/Armory";
 import GameCanvas from "@/components/GameCanvas";
 import Hud from "@/components/Hud";
 import HelpModal from "@/components/HelpModal";
@@ -37,6 +38,10 @@ const INITIAL_TELEMETRY: Telemetry = {
   burning: false,
   downBy: "fight",
   notice: null,
+  cash: 0,
+  armour: 0,
+  owned: ["fists", "pistol"],
+  shopping: false,
   healthFlash: 0,
   crashCount: 0,
   feed: [],
@@ -99,8 +104,8 @@ export default function App() {
 
   /* The simulation pauses while any overlay is open. */
   useEffect(() => {
-    gameRef.current?.setPaused(helpOpen || mapOpen);
-  }, [helpOpen, mapOpen]);
+    gameRef.current?.setPaused(helpOpen || mapOpen || telemetry.shopping);
+  }, [helpOpen, mapOpen, telemetry.shopping]);
 
   const handleStart = useCallback(async (): Promise<void> => {
     const instance = gameRef.current;
@@ -131,12 +136,22 @@ export default function App() {
     setMapOpen(true);
   }, [phase]);
   const closeMap = useCallback((): void => setMapOpen(false), []);
+  const closeShop = useCallback((): void => {
+    const instance = gameRef.current;
+    if (!instance) return;
+    instance.closeShop();
+    setTelemetry(instance.getTelemetry());
+  }, []);
 
   /* Keyboard: M toggles the map, Esc closes overlays. */
   useEffect(() => {
     if (phase !== "playing") return;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.code === "KeyM" && !event.repeat) {
+      if (telemetry.shopping) {
+        if (event.key !== "Escape") return;
+        event.preventDefault();
+        closeShop();
+      } else if (event.code === "KeyM" && !event.repeat) {
         event.preventDefault();
         setHelpOpen(false);
         setMapOpen((open) => !open);
@@ -148,7 +163,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phase, mapOpen, helpOpen]);
+  }, [phase, mapOpen, helpOpen, telemetry.shopping, closeShop]);
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-ink font-body text-cream">
@@ -164,8 +179,9 @@ export default function App() {
       {phase === "playing" && game && (
         <>
           <Hud game={game} telemetry={telemetry} isTouch={isTouch} onOpenHelp={openHelp} onOpenMap={openMap} />
-          {isTouch && !mapOpen && <TouchControls game={game} telemetry={telemetry} />}
+          {isTouch && !mapOpen && !telemetry.shopping && <TouchControls game={game} telemetry={telemetry} />}
           {mapOpen && <WorldMap game={game} onClose={closeMap} />}
+          {telemetry.shopping && <Armory game={game} onClose={closeShop} />}
           {helpOpen && <HelpModal
             onClose={closeHelp}
             quality={game.getQuality()}

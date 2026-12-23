@@ -3,6 +3,7 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Builder } from "./buildings";
 import { GeoBucket, rgb, type RGB } from "./geo";
 import { buildGun } from "./guns";
+import { pistolPath } from "./mapcanvas";
 import { KERB, SHOP, SHOPS } from "./layout";
 import type { GunId } from "./weapons";
 
@@ -71,45 +72,6 @@ function canvas(w: number, h: number): CanvasRenderingContext2D {
   c.width = w;
   c.height = h;
   return c.getContext("2d") as CanvasRenderingContext2D;
-}
-
-/** The pistol mark, drawn in a 100 × 70 box from the top left. Also used on both maps. */
-export function pistolPath(g: CanvasRenderingContext2D): void {
-  g.beginPath();
-  g.moveTo(4, 8);
-  g.lineTo(9, 8);
-  g.lineTo(10, 3);
-  g.lineTo(15, 3);
-  g.lineTo(16, 8);
-  g.lineTo(84, 8);
-  g.lineTo(86, 3);
-  g.lineTo(92, 3);
-  g.lineTo(93, 8);
-  g.lineTo(97, 10);
-  g.lineTo(97, 20);
-  g.lineTo(92, 24);
-  g.lineTo(92, 28);
-  g.lineTo(98, 34);
-  g.lineTo(94, 37);
-  g.lineTo(89, 36);
-  g.lineTo(96, 64);
-  g.lineTo(92, 69);
-  g.lineTo(73, 69);
-  g.lineTo(70, 66);
-  g.lineTo(65, 45);
-  g.lineTo(50, 45);
-  g.lineTo(44, 40);
-  g.lineTo(42, 31);
-  g.lineTo(6, 31);
-  g.lineTo(4, 28);
-  g.closePath();
-  // Trigger guard opening.
-  g.moveTo(48, 32);
-  g.lineTo(50, 39);
-  g.lineTo(53, 40);
-  g.lineTo(63, 40);
-  g.lineTo(61, 32);
-  g.closePath();
 }
 
 function signMaterial(g: CanvasRenderingContext2D, power: number, transparent = false): THREE.MeshBasicMaterial {

@@ -171,6 +171,13 @@ export class CombatSfx {
     this.burst(out, { type: "lowpass", from: 900, to: 130, len: 0.14, level: 0.3 });
   }
 
+  /** Till drawer and a bell. */
+  till(): void {
+    this.click(900, 0.1);
+    this.click(2600, 0.16, 0.05);
+    this.click(3900, 0.12, 0.12);
+  }
+
   pickup(): void {
     const out = this.out(1, 0);
     this.osc(out, "triangle", 620, 640, 0.07, 0.09);

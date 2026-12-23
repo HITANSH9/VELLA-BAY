@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { OpenWorldGame } from "@/game/engine";
-import { MAP_EXTENT } from "@/game/layout";
-import { drawArrow, drawPin, drawRoute, getBaseMap } from "@/game/mapcanvas";
+import { HELIPADS, MAP_EXTENT, SHOPS } from "@/game/layout";
+import { drawArrow, drawPad, drawPin, drawPistol, drawRoute, getBaseMap } from "@/game/mapcanvas";
 
 /** Metres from the centre to the edge of the dial. */
 const REACH = 118;
@@ -41,6 +41,15 @@ export default function Minimap({ game }: { game: OpenWorldGame }) {
       dots(s.parked, "rgba(30,36,38,0.5)", 0.011);
       dots(s.people, "#0f8f84", 0.0105);
       dots(s.traffic, "#e8602c", 0.017);
+      for (const p of Object.values(HELIPADS)) if (Math.abs(p.x - s.x) < REACH && Math.abs(p.z - s.z) < REACH) drawPad(g, ...to(p.x, p.z), size * 0.036);
+      // Gun shops: in place when they are on the dial, and the nearest one always held at its edge.
+      const far = SHOPS.map((p) => Math.hypot(p.x - s.x, p.z - s.z)), next = far.indexOf(Math.min(...far));
+      SHOPS.forEach((p, i) => {
+        const [sx, sy] = to(p.x, p.z), dx = sx - size / 2, dy = sy - size / 2, m = Math.max(Math.abs(dx), Math.abs(dy)), lim = size * 0.43;
+        if (m > lim && i !== next) return;
+        const f = m > lim ? lim / m : 1;
+        drawPistol(g, size / 2 + dx * f, size / 2 + dy * f, size * 0.052, m > lim ? 0.8 : 1);
+      });
       if (s.waypoint) {
         const [wx, wy] = to(s.waypoint.x, s.waypoint.z), dx = wx - size / 2, dy = wy - size / 2, m = Math.max(Math.abs(dx), Math.abs(dy)), lim = size * 0.44;
         const f = m > lim ? lim / m : 1;

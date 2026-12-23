@@ -23,13 +23,13 @@ const SECTIONS: Array<{ title: string; rows: Array<{ keys: string[]; label: stri
       { keys: ["Shift"], label: "Sprint" },
       { keys: ["Space"], label: "Jump" },
       { keys: ["G"], label: "Greet & talk to nearby locals" },
-      { keys: ["E"], label: "Take the nearest car" },
+      { keys: ["E"], label: "Take the nearest car, or shop at a gun counter" },
     ],
   },
   {
     title: "Combat",
     rows: [
-      { keys: ["1", "2", "3", "4"], label: "Fists, Vela 9 pistol, Harbor SMG, Bay Broom shotgun" },
+      { keys: ["1", "2", "3", "4"], label: "Fists, Vela 9 pistol, Harbor SMG, Bay Broom shotgun (buy the last two at Vela Arms)" },
       { keys: ["Q"], label: "Back to the last weapon you held" },
       { keys: ["LMB"], label: "Fire. Click fast with the pistol, hold for the SMG. Bare hands: jab, cross, haymaker" },
       { keys: ["RMB"], label: "Hold to aim over the shoulder; with bare hands, hold to block" },
@@ -184,7 +184,7 @@ export default function HelpModal({ onClose, quality, onQuality, sensitivity, on
                   Head shots hurt most, leg shots slow people down, and the shotgun knocks them flat up close. The
                   circle around the reticle is where the next round can land, so stop and aim to tighten it. Some locals
                   hit back. Shoot a car enough and it burns, then blows up — with anyone near it. People you
-                  take out may drop ammunition or first aid.
+                  take out may drop cash. Long drifts pay too. Spend it at Vela Arms, marked with a pistol on the map.
                 </span>
               </li>
               <li className="flex gap-2.5">

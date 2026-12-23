@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { ColliderGrid } from "./collision";
 import { Crowd, capTone, makeLook, type Look, type Prop } from "./crowd";
 import { Pose, cadence, stride } from "./gait";
-import { BLOCK_KINDS, CITY, PIER, RING, RING_JUNCTIONS, SPAWN, WALK_OFF, isPark, isRoadAt } from "./layout";
+import { BLOCK_KINDS, CITY, PIER, RING, RING_JUNCTIONS, SPAWN, WALK_OFF, isPark, isRoadAt, SHOP, SHOPS, shopAt } from "./layout";
 import { redTimeLeft, type Axis } from "./signals";
 import { WATER_Y, clamp, coastX, groundY, mulberry32 } from "./terrain";
 import { dampAngle, type RoadHazard } from "./traffic";
@@ -14,8 +14,8 @@ import type { BenchSpot, TowelSpot } from "./world";
  * have health: hit hard enough and they are out for good.
  */
 
-type State = "walk" | "jog" | "wait" | "phone" | "look" | "chat" | "photo" | "bench" | "sun" | "workout" | "dance" | "watch" | "greet" | "flee" | "down" | "up" | "out" | "chase" | "aim" | "brawl" | "dive";
-type Role = "stroller" | "shopper" | "commuter" | "jogger" | "photographer" | "chatter" | "bench" | "sunbather" | "workout" | "dancer" | "spectator";
+type State = "walk" | "jog" | "wait" | "phone" | "look" | "chat" | "photo" | "bench" | "sun" | "workout" | "dance" | "watch" | "greet" | "flee" | "down" | "up" | "out" | "chase" | "aim" | "brawl" | "dive" | "clerk";
+type Role = "stroller" | "shopper" | "commuter" | "jogger" | "photographer" | "chatter" | "bench" | "sunbather" | "workout" | "dancer" | "spectator" | "clerk";
 type Kind = "walk" | "park" | "board" | "pier";
 
 interface Link {
@@ -77,6 +77,8 @@ export interface Agent {
   lie: number;
   tip: number;
   anchorYaw: number;
+  /** Which shop counter they work behind, or -1. */
+  post: number;
   seat: number;
   towel: number;
   /** Tells people apart in the hit feed. */
@@ -199,6 +201,7 @@ export interface StepContext {
 }
 
 const LINES: Record<Role, readonly string[]> = {
+  clerk: ["Everything on the wall is for sale. Except the wall.", "Boxes by the counter, long guns behind me.", "The shotgun kicks. Lean into it.", "Vests are on the left. You look like you need one."],
   stroller: ["This light never gets old.", "Taking the long way to the water tonight.", "Mind the crossing by the ring road, drivers fly through there.", "You from around here? Nice jacket."],
   shopper: ["Vela Records had a whole crate of new vinyl.", "I came out for bread. I have four bags.", "Casa Luna is doing half price till seven."],
   commuter: ["Thirty-second floor, no lift today. Don't ask.", "If my boss calls, you never saw me.", "I walk because the traffic is worse than my job."],
@@ -223,7 +226,7 @@ const BUMPED = ["Easy, big guy.", "Excuse you!", "Plenty of pavement, you know."
 
 const BOARD_X = -342.2;
 const DOWNED: ReadonlySet<State> = new Set(["down", "up", "out"]);
-const FIXED: ReadonlySet<State> = new Set(["chat", "photo", "bench", "sun", "workout", "dance", "watch"]);
+const FIXED: ReadonlySet<State> = new Set(["chat", "photo", "bench", "sun", "workout", "dance", "watch", "clerk"]);
 const MAX = 128;
 const NEAR_TARGET = 88;
 /** Master switch. Off: crimes are never reported, so there are no stars and no officers. */
@@ -319,6 +322,8 @@ export class NpcSystem {
   private lineTime = 0;
   private quiet = 5;
   private refill = 0.5;
+  /** Seconds until each shop has somebody behind the counter again. */
+  private readonly hiring = SHOPS.map(() => 0);
   private nextId = 1;
   /** Where the police last saw the player, and how long ago. */
   private readonly seen: { x: number; z: number; ago: number } = { x: SPAWN.x, z: SPAWN.z, ago: 99 };
@@ -364,7 +369,7 @@ export class NpcSystem {
       role, label, state, home: state, prop, look, x, y, z, yaw, pace: 1.1 + this.rnd() * 0.35, v: 0, node: -1, path: [], tx: x, tz: z,
       lane: (this.rnd() - 0.5) * 1.5, crossing: false, timer: 5 + this.rnd() * 14, phase: this.rnd() * 6.28, seed: Math.floor(this.rnd() * 1000),
       talk: 0, wave: 0, head: 0, hp: 100, hurt: 0, guard: 0, react: 0, noticed: 0, dx: 0, dz: 1, vx: 0, vz: 0, vy: 0, air: 0, lie: state === "sun" ? -Math.PI / 2 : 0, tip: 0,
-      anchorYaw: yaw, seat: -1, towel: -1, cop, fire: 0,
+      anchorYaw: yaw, post: -1, seat: -1, towel: -1, cop, fire: 0,
       id: this.nextId++, maxHp: 100, poise: 100, flinch: 0, flinchSide: 1, limp: 0, brave: !cop && role !== "sunbather" && role !== "bench" && this.rnd() < (role === "workout" ? 0.75 : 0.34), rush: false, threat: 0,
       swat, burst: 0, windup: 0, recoil: 0, strafe: this.rnd() < 0.5 ? -1 : 1, strafeT: 0, side: this.rnd() < 0.5 ? -1 : 1, search: false,
     };
@@ -378,7 +383,7 @@ export class NpcSystem {
 
   /** Dry, off the road and clear of walls. */
   private open(x: number, z: number): boolean {
-    return x > -554 && x < 596 && z > -226 && z < 526 && !isRoadAt(x, z) && groundY(x, z) > WATER_Y + 0.4 && !this.world.grid.blocked(x, z, 0.45);
+    return x > -554 && x < 596 && z > -226 && z < 526 && !isRoadAt(x, z) && groundY(x, z) > WATER_Y + 0.4 && shopAt(x, z, 1) < 0 && !this.world.grid.blocked(x, z, 0.45);
   }
 
   private visible(c: StepContext, x: number, z: number): boolean {
@@ -408,6 +413,46 @@ export class NpcSystem {
       made = true;
     }
     return made;
+  }
+
+  /** Keep one person behind the counter of any shop the player is near. */
+  private staff(dt: number, c: StepContext): void {
+    SHOPS.forEach((s, i) => {
+      if (Math.abs(s.x - c.px) > 130 || Math.abs(s.z - c.pz) > 130) return;
+      const a = this.agents.find((q) => q.post === i);
+      if (!a) {
+        this.hiring[i] -= dt;
+        if (this.hiring[i] > 0) return;
+        const n = this.make("clerk", "Vela Arms Clerk", "clerk", "none", s.x, s.z + SHOP.clerkZ, 0);
+        if (!n) return;
+        n.post = i;
+        n.timer = 0;
+        n.brave = false;
+        n.look.top = "#23292b";
+        n.look.bottom = "#4a3524";
+        this.hiring[i] = 45;
+        return;
+      }
+      if (a.hp <= 0 || DOWNED.has(a.state) || a.state === "clerk") return;
+      // Up again after a knock: back to work, head down for a while.
+      a.role = "clerk";
+      a.state = a.home = "clerk";
+      a.timer = 6;
+      a.lie = a.air = 0;
+      a.node = -1;
+    });
+  }
+
+  /** Is anybody there to serve? */
+  clerkAt(shop: number): "ready" | "hiding" | "gone" {
+    const a = this.agents.find((q) => q.post === shop && q.hp > 0);
+    return !a || DOWNED.has(a.state) ? "gone" : a.timer > 0 ? "hiding" : "ready";
+  }
+
+  /** What the clerk says when somebody walks up, or buys. */
+  serve(shop: number, text: string): void {
+    const a = this.agents.find((q) => q.post === shop);
+    if (a) this.say(a, "Vela Arms", text, "chill");
   }
 
   private spawn(c: StepContext, lo: number, hi: number): boolean {
@@ -689,6 +734,12 @@ export class NpcSystem {
   /** Start running after a human-sized delay. */
   private scare(a: Agent, dx: number, dz: number, delay: number, seconds: number, rush = false): void {
     if (DOWNED.has(a.state) || a.state === "dive") return;
+    if (a.post >= 0) {
+      // Nowhere to run behind a counter: get under it.
+      if (a.timer <= 0) this.say(a, "Under the counter", "Whoa, whoa! Not in here!", "startled");
+      a.timer = Math.max(a.timer, 4 + this.rnd() * 3);
+      return;
+    }
     if (a.state === "flee") {
       if (rush) {
         a.rush = true;
@@ -868,6 +919,7 @@ export class NpcSystem {
     this.lineTime = Math.max(0, this.lineTime - dt);
     this.quiet = Math.max(0, this.quiet - dt);
     this.refill -= dt;
+    this.staff(dt, c);
     if (this.refill <= 0) {
       this.refill = 0.7;
       let near = 0;
@@ -998,6 +1050,16 @@ export class NpcSystem {
         case "brawl":
           this.brawl(a, dt, c, px, pz, pd);
           break;
+        case "clerk": {
+          const s = SHOPS[a.post], dx = s.x - a.x, dz = s.z + SHOP.clerkZ - a.z, d = Math.hypot(dx, dz);
+          a.v = 0;
+          a.x += dx * Math.min(1, (1.3 * dt) / Math.max(d, 0.01));
+          a.z += dz * Math.min(1, (1.3 * dt) / Math.max(d, 0.01));
+          a.y = groundY(a.x, a.z);
+          a.phase += dt * 1.4;
+          a.yaw = dampAngle(a.yaw, pd < 7 && a.timer <= 0 ? clamp(Math.atan2(px, pz), -0.9, 0.9) : 0, 5, dt);
+          break;
+        }
         case "phone":
         case "look":
         case "photo":
@@ -1036,7 +1098,7 @@ export class NpcSystem {
   }
 
   private doing(a: Agent): string {
-    const m: Partial<Record<State, string>> = { jog: "Out for a run", wait: "Waiting to cross", phone: "On the phone", look: "Taking it in", chat: "Chatting", photo: "Taking photos", bench: "Relaxing", sun: "Sunbathing", workout: "Working out", dance: "Dancing", watch: "Watching the show" };
+    const m: Partial<Record<State, string>> = { jog: "Out for a run", wait: "Waiting to cross", phone: "On the phone", look: "Taking it in", chat: "Chatting", photo: "Taking photos", bench: "Relaxing", sun: "Sunbathing", workout: "Working out", dance: "Dancing", watch: "Watching the show", clerk: "Behind the counter" };
     return m[a.state] ?? (a.prop === "bag" ? "Shopping" : a.prop === "case" ? "Heading home" : "Strolling");
   }
 
@@ -1621,6 +1683,22 @@ export class NpcSystem {
         p.elbow[0] = p.elbow[1] = 1.3;
         return p.plant();
       }
+      case "clerk":
+        if (a.timer > 0) {
+          p.hip[0] = p.hip[1] = 1.75;
+          p.knee[0] = p.knee[1] = 2.2;
+          p.spinePitch = 0.7;
+          p.headPitch = 0.4;
+          p.arm[0] = p.arm[1] = 2.3;
+          p.elbow[0] = p.elbow[1] = 2;
+          return p.plant();
+        }
+        // Hands resting on the counter.
+        p.arm[0] = p.arm[1] = 0.62;
+        p.armOut[0] = p.armOut[1] = 0.2;
+        p.elbow[0] = p.elbow[1] = 0.55 + Math.sin(t * 0.9 + s) * 0.05;
+        p.spinePitch = 0.1;
+        break;
       case "watch":
         if (a.prop === "phone") hold(1.15, 0.9);
         else {
