@@ -49,7 +49,7 @@ const AIM_SIDE = 0.55;
 const ARMED_SIDE = 0.5;
 const ARMED_DIST = 4.3;
 const FOOT = { min: 2.1, max: 14, polar: 1.3 };
-const CAR = { min: 4.4, max: 27, polar: 1.33 };
+const CAR = { min: 4.4, max: 27, polar: 1.4 };
 
 export class CameraRig {
   /** Radians of turn per pixel of mouse motion at sensitivity 1. */

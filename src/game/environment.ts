@@ -88,8 +88,13 @@ const seaFrag = /* glsl */ `
     vec3 body = mix(vec3(0.17, 0.42, 0.40), vec3(0.012, 0.085, 0.13), smoothstep(-4.0, 70.0, d));
     body = mix(vec3(0.03, 0.13, 0.13), body, smoothstep(-60.0, -14.0, d));
     body += vec3(0.02, 0.07, 0.06) * max(dot(N, uSun), 0.0);
-    vec3 c = mix(body, skyBase(normalize(R), uSun, uHaze), fr);
-    c += vec3(1.0, 0.86, 0.62) * pow(max(dot(R, uSun), 0.0), 420.0) * 9.0;
+    // Between walls the water mirrors stone, trees and house fronts more than open sky.
+    float canal = 1.0 - smoothstep(-60.0, -14.0, d);
+    vec3 sky = skyBase(normalize(R), uSun, uHaze);
+    sky = mix(sky, mix(vec3(0.13, 0.15, 0.13), sky * 0.55, smoothstep(0.18, 0.5, R.y + (N.x + N.z) * 0.5)), canal);
+    body = mix(body, vec3(0.028, 0.075, 0.07), canal);
+    vec3 c = mix(body, sky, fr);
+    c += vec3(1.0, 0.86, 0.62) * pow(max(dot(R, uSun), 0.0), 420.0) * 9.0 * (1.0 - canal * 0.8);
     // Surf: two soft sets of breakers rolling towards the sand.
     float n = fbm(vW.xz * vec2(0.22, 0.12) + uTime * 0.05);
     float roll = fract(d * 0.045 + uTime * 0.045 + n * 0.35);
@@ -163,15 +168,15 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
     }
     const pmrem = new THREE.PMREMGenerator(renderer);
     scene.environment = pmrem.fromScene(env, 0.01, 0.5, 1200).texture;
-    scene.environmentIntensity = 0.78;
+    scene.environmentIntensity = 0.7;
     pmrem.dispose();
   }
 
   /* ---------------- lights ---------------- */
-  scene.add(new THREE.HemisphereLight(0xd3dce6, 0xa08c70, 0.4));
-  const sun = new THREE.DirectionalLight(0xffe3bd, 3.5);
+  scene.add(new THREE.HemisphereLight(0xd3dce6, 0xa08c70, 0.32));
+  const sun = new THREE.DirectionalLight(0xffdfb4, 4);
   sun.castShadow = true;
-  const res = low ? 1024 : 4096;
+  const res = low ? 1024 : 4096, reach = low ? 70 : 96;
   sun.shadow.mapSize.set(res, res);
   sun.shadow.bias = -0.0003;
   sun.shadow.normalBias = 0.35;
@@ -204,7 +209,7 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
       sky.position.copy(camera.position);
       skyMat.uniforms.uTime.value = time;
       seaMat.uniforms.uTime.value = time;
-      aim(focus, wide ? 430 : 96);
+      aim(focus, wide ? 430 : reach);
     },
   };
 }

@@ -159,8 +159,8 @@ export type ShopItem = `gun:${GunId}` | `box:${GunId}` | `fill:${GunId}` | "armo
 export type DownBy = "police" | "fight" | "blast";
 
 const FOOT_FOV = 55;
-const FOOT_DIST = 5.4;
-const DRIVE_DIST = 7.6;
+const FOOT_DIST = 4.8;
+const DRIVE_DIST = 7;
 const PARKED = 76;
 const LOOK_KEY = "vela-look";
 const SETTINGS = "vela-quality";
@@ -225,6 +225,15 @@ export class OpenWorldGame {
   private manual = false;
   private frames = 0;
   private frameTime = 0;
+  /** Seconds measured since the start or the last change of quality. */
+  private settled = 0;
+  private slow = 0;
+  private quick = 0;
+  /** Highest step this machine can hold. */
+  private best = 0;
+  /** No graphics card: everything is drawn by the processor. */
+  private readonly soft: boolean;
+  private odd = false;
 
   /* on foot */
   private readonly pos = new THREE.Vector3(SPAWN.x, 0, SPAWN.z);
@@ -387,6 +396,7 @@ export class OpenWorldGame {
     this.effects = new EffectsSystem(this.scene);
     this.pickups = new PickupSystem(this.scene);
     this.post = new PostFX(this.renderer, this.scene, this.camera);
+    this.post.plain = this.soft = soft;
     this.buildBeacon();
 
     this.cam = new CameraRig(
@@ -495,7 +505,10 @@ export class OpenWorldGame {
   }
 
   private applyQuality(): void {
-    const shadows = this.quality !== "low";
+    const shadows = !this.soft;
+    // On the lowest step shadows are redrawn every other frame.
+    this.renderer.shadowMap.autoUpdate = this.quality !== "low";
+    this.renderer.shadowMap.needsUpdate = true;
     if (this.renderer.shadowMap.enabled !== shadows) {
       this.renderer.shadowMap.enabled = shadows;
       this.scene.traverse((o) => {
@@ -519,17 +532,26 @@ export class OpenWorldGame {
   }
 
   private watchFrameRate(dt: number): void {
-    if (this.manual || dt > 1) return;
+    // One-off hitches (loading, compiling, another tab) say nothing about how fast this machine draws.
+    if (this.manual || dt > 0.25) return;
+    this.settled += dt;
+    if (this.settled < 6) return;
     this.frames++;
     this.frameTime += dt;
     if (this.frameTime < 3) return;
     const fps = this.frames / this.frameTime;
     this.frames = this.frameTime = 0;
-    if (fps < 36 && this.ladder < LADDER.length - 1) {
-      this.ladder++;
-      this.quality = LADDER[this.ladder][0];
-      this.applyQuality();
-    }
+    this.slow = fps < 33 ? this.slow + 1 : 0;
+    this.quick = fps > 56 ? this.quick + 1 : 0;
+    const step = this.slow >= 2 && this.ladder < LADDER.length - 1 ? 1 : this.quick >= 5 && this.ladder > this.best ? -1 : 0;
+    if (!step) return;
+    // A step that proved too heavy is not tried again.
+    if (step > 0) this.best = this.ladder + 1;
+    this.ladder += step;
+    this.quality = LADDER[this.ladder][0];
+    this.slow = this.quick = 0;
+    this.settled = 3;
+    this.applyQuality();
   }
 
   /* ================================================================ */
@@ -1108,7 +1130,7 @@ export class OpenWorldGame {
     this.rig.root.visible = false;
     this.near = null;
     this.skid.fill(null);
-    this.setView(v.yaw + Math.PI, 1.33, DRIVE_DIST);
+    this.setView(v.yaw + Math.PI, 1.4, DRIVE_DIST);
   }
 
   private leaveCar(): void {
@@ -2519,6 +2541,7 @@ export class OpenWorldGame {
 
   /** Draw the frame from the camera the rig just positioned. */
   private present(): void {
+    if (!this.renderer.shadowMap.autoUpdate) this.renderer.shadowMap.needsUpdate = this.odd = !this.odd;
     const cam = this.camera;
     this.fleet.sync(cam);
     this.npcs.draw(cam, this.time);

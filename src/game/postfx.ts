@@ -27,7 +27,9 @@ const FINISH = {
         col /= 7.0;
       }
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col = mix(vec3(l), col, 1.1);
+      col = mix(vec3(l), col, 1.16);
+      // A touch more contrast around middle grey, as film has.
+      col = 0.2 * pow(max(col, 0.0) / 0.2, vec3(1.1));
       col *= mix(vec3(0.95, 1.0, 1.06), vec3(1.05, 1.0, 0.93), smoothstep(0.02, 0.9, l));
       col *= 1.0 - dot(c, c) * 0.62;
       gl_FragColor = vec4(max(col, 0.0), 1.0);
@@ -130,6 +132,8 @@ class ContactPass extends Pass {
 /** Contact shadows, bloom, colour grade, speed blur and film grain. Low quality draws straight to screen. */
 export class PostFX {
   rush = 0;
+  /** No graphics card at all: draw straight to the screen. */
+  plain = false;
   private composer: EffectComposer | null = null;
   private finish: ShaderPass | null = null;
 
@@ -138,7 +142,7 @@ export class PostFX {
   configure(q: Quality, w: number, h: number, ratio: number): void {
     this.composer?.dispose();
     this.composer = null;
-    if (q === "low") return;
+    if (this.plain) return;
     const target = new THREE.WebGLRenderTarget(w * ratio, h * ratio, { type: THREE.HalfFloatType, samples: q === "high" ? 4 : 2, depthTexture: new THREE.DepthTexture(w * ratio, h * ratio, THREE.UnsignedIntType) });
     const c = new EffectComposer(this.renderer, target);
     c.setPixelRatio(ratio);
@@ -151,7 +155,7 @@ export class PostFX {
     const pick = glow.materialHighPassFilter, read = "vec4 texel = texture2D( tDiffuse, vUv );";
     if (!pick.fragmentShader.includes(read)) throw new Error("glow filter not found");
     pick.fragmentShader = pick.fragmentShader.replace(read, `${read}\n if (!(texel.r + texel.g + texel.b < 60000.0) || !(texel.r + texel.g + texel.b >= 0.0)) texel = vec4(0.0, 0.0, 0.0, 1.0);\n texel.rgb *= min(1.0, 3.2 / max(max(texel.r, texel.g), max(texel.b, 1e-4)));`);
-    c.addPass(glow);
+    if (q !== "low") c.addPass(glow);
     this.finish = new ShaderPass(FINISH);
     c.addPass(this.finish);
     this.composer = c;
