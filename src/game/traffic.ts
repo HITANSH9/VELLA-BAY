@@ -402,6 +402,8 @@ export class TrafficSystem {
       const dx = c.x - px;
       const dz = c.z - pz;
       if (dx * dx + dz * dz < 49) return null;
+      // Room to stop for whatever lies in the lane ahead, and to pull round it.
+      if (dx * dx + dz * dz < 700 && Math.abs(dx * mid.dz - dz * mid.dx) < 3) return null;
     }
 
     const { model, color } = randomCar(this.rng);
@@ -470,6 +472,31 @@ export class TrafficSystem {
     }
   }
 
+  /** Set by the game: can the player see this place? */
+  watched: ((x: number, z: number) => boolean) | null = null;
+  private moveTimer = 0;
+
+  /** Traffic lives where the player is: a car far away and out of sight turns up a few streets off instead. */
+  private follow(at: { x: number; z: number }): void {
+    const far = (v: { x: number; z: number }): number => Math.hypot(v.x - at.x, v.z - at.z), unseen = (x: number, z: number, d: number): boolean => d > 520 || !this.watched?.(x, z);
+    let close = 0, pick: TrafficCar | null = null, best = 340;
+    for (const c of this.cars) {
+      const d = far(c.vehicle);
+      if (d < 300) close++;
+      else if (d > best && c.state === "edge" && !c.reserved && unseen(c.vehicle.x, c.vehicle.z, d)) { best = d; pick = c; }
+    }
+    if (!pick || close >= 44) return;
+    for (let k = 0; k < 12; k++) {
+      const e = this.edges[this.cityEdgeIds[Math.floor(this.rng() * this.cityEdgeIds.length)]], d = far({ x: e.mx, z: e.mz });
+      if (d < 130 || d > 290 || !unseen(e.mx, e.mz, d) || !unseen(e.mx - e.ex * 30, e.mz - e.ez * 30, d) || !unseen(e.mx + e.ex * 30, e.mz + e.ez * 30, d)) continue;
+      // Not more than a queue's worth in one street.
+      if (this.cars.filter((c) => c.edge === e).length >= 2) continue;
+      if (!this.spawnOnEdge(e)) continue;
+      this.fleet.remove(this.detach(pick));
+      return;
+    }
+  }
+
   /** Remove a car from simulation control but keep its visual group alive. */
   detach(car: TrafficCar): Vehicle {
     this.releaseReservation(car);
@@ -516,6 +543,11 @@ export class TrafficSystem {
     if (this.topUpTimer <= 0) {
       this.topUpTimer = 3.0;
       this.topUp(avoid);
+    }
+    this.moveTimer -= dt;
+    if (this.moveTimer <= 0) {
+      this.moveTimer = 0.6;
+      this.follow(avoid);
     }
 
     this.hush -= dt;

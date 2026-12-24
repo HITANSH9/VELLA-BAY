@@ -161,7 +161,7 @@ export type DownBy = "police" | "fight" | "blast";
 const FOOT_FOV = 55;
 const FOOT_DIST = 4.8;
 const DRIVE_DIST = 7;
-const PARKED = 76;
+const PARKED = 130;
 const LOOK_KEY = "vela-look";
 const SETTINGS = "vela-quality";
 
@@ -431,6 +431,7 @@ export class OpenWorldGame {
       this.park(v);
     }
     this.traffic = new TrafficSystem(this.fleet);
+    this.traffic.watched = (x, z) => this.inSight(x, z);
     this.traffic.spawnInitial(62, { x: SPAWN.carX, z: SPAWN.carZ });
     this.npcs = new NpcSystem(this.scene, this.world);
     this.npcs.onSmoke = (at, way, breath) => this.effects.emitWisp(at.x, at.y, at.z, way.x, way.y, way.z, breath);
@@ -1514,6 +1515,12 @@ export class OpenWorldGame {
     const dx = x - this.camera.position.x, dz = z - this.camera.position.z, d = Math.hypot(dx, dz) || 1;
     const f = this.camera.getWorldDirection(this.sightDir), l = Math.hypot(f.x, f.z) || 1;
     return d < 90 && (d < 4 || (dx * f.x + dz * f.z) / (d * l) > 0.5);
+  }
+
+  /** In the picture with no building in front, however far off. */
+  private inSight(x: number, z: number): boolean {
+    const c = this.camera.position, dx = x - c.x, dy = 1 - c.y, dz = z - c.z, d = Math.hypot(dx, dy, dz) || 1, f = this.camera.getWorldDirection(this.sightDir);
+    return (dx * f.x + dz * f.z) / (d * (Math.hypot(f.x, f.z) || 1)) > 0.45 && this.world.grid.ray({ x: c.x, y: c.y, z: c.z }, dx / d, dy / d, dz / d, d) >= d - 1;
   }
 
   /** People, the player and every car count as being in the way of something being put back. */
