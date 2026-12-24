@@ -3,7 +3,7 @@ import { buildGun, type Gun } from "./guns";
 import { texture } from "./assets";
 import { BONES, body, bodyGeometry, fleshMaterial, restJoint, type BoneName } from "./people";
 import type { GunId } from "./weapons";
-import { FOREARM, Pose, UPPER_ARM, cadence, stride } from "./gait";
+import { FOREARM, POSE_SIZE, Pose, UPPER_ARM, cadence, lean, runAt, stride } from "./gait";
 
 /** Dario Sol: the lead. One baked, skinned body moved by the joint angles in `gait.ts`. */
 
@@ -29,6 +29,19 @@ export interface CharacterRig {
   /** Boxing guard, 0..1. */
   fists: number;
   strafe: number;
+  /** In the air, 0..1, for how long, and the knees giving way after coming down. */
+  air: number;
+  airTime: number;
+  land: number;
+  fall: number;
+  /** Which leg leads a running jump. */
+  lead: 0 | 1;
+  /** Smoothed acceleration and rate of turn, for leaning. */
+  speed: number;
+  accel: number;
+  turn: number;
+  yaw: number;
+  readonly saved: Float32Array;
 }
 
 
@@ -71,12 +84,13 @@ export function createCharacterRig(): CharacterRig {
     return gun;
   };
 
-  return { root, bones, guns: { pistol: holster("pistol"), smg: holster("smg"), shotgun: holster("shotgun") }, pose: new Pose(), phase: 0, time: 0, move: 0, run: 0, ready: 0, fists: 0, strafe: 0 };
+  return { root, bones, guns: { pistol: holster("pistol"), smg: holster("smg"), shotgun: holster("shotgun") }, pose: new Pose(), phase: 0, time: 0, move: 0, run: 0, ready: 0, fists: 0, strafe: 0, air: 0, airTime: 0, land: 0, fall: 0, lead: 0, speed: 0, accel: 0, turn: 0, yaw: 0, saved: new Float32Array(POSE_SIZE) };
 }
 
 export function applyPose(rig: CharacterRig): void {
   const { bones: b, pose: p } = rig;
   b.hips.position.y = p.hipY + 0.03;
+  b.hips.position.x = p.hipX;
   b.hips.rotation.set(p.hipPitch, p.hipYaw, p.hipRoll);
   b.spine.rotation.set(p.spinePitch * 0.5, p.spineYaw * 0.5, p.spineRoll * 0.5);
   b.chest.rotation.set(p.spinePitch * 0.5, p.spineYaw * 0.5, p.spineRoll * 0.5);
@@ -84,6 +98,7 @@ export function applyPose(rig: CharacterRig): void {
   b.head.rotation.set(p.headPitch * 0.6, p.headYaw * 0.6, 0);
   ([["armL", "foreL", "thighL", "shinL", "footL", 1], ["armR", "foreR", "thighR", "shinR", "footR", -1]] as const).forEach(([arm, fore, thigh, shin, foot, s], k) => {
     b[arm].rotation.set(-p.arm[k], 0, s * p.armOut[k]);
+    if (p.twist[k] !== 0) b[arm].rotateY(-s * p.twist[k]);
     b[fore].rotation.set(-p.elbow[k], 0, 0);
     b[thigh].rotation.set(-p.hip[k], 0, s * p.hipOut[k]);
     b[shin].rotation.set(p.knee[k], 0, 0);
@@ -96,6 +111,10 @@ export interface HeroMotion {
   /** Ground speed in m/s. */
   speed: number;
   airborne: boolean;
+  /** Climbing or falling speed, m/s. */
+  vy?: number;
+  /** Where the body faces, to notice turns. */
+  yaw?: number;
   wave: boolean;
   gun?: GunId | null;
   /** Gun up and on target, rather than carried low. */
@@ -123,36 +142,64 @@ export interface HeroMotion {
 }
 
 export function animateCharacter(rig: CharacterRig, dt: number, m: HeroMotion): void {
-  const k = 1 - Math.exp(-10 * dt), p = rig.pose.reset();
+  const k = 1 - Math.exp(-10 * dt), p = rig.pose.reset(), v = m.speed;
   rig.time += dt;
-  rig.move += (Math.min(1, m.speed / 1.2) - rig.move) * k;
-  rig.run += (Math.max(0, Math.min(1, (m.speed - 2.2) / 3.6)) - rig.run) * k;
+  rig.move += (Math.min(1, v / 1.2) - rig.move) * k;
+  rig.run += (runAt(v) - rig.run) * k;
   // Facing the target while moving: hips turn towards the travel, and walking backwards runs the gait in reverse.
   const heading = m.heading ?? 0, backwards = Math.abs(heading) > 1.75;
   const twist = backwards ? heading - Math.sign(heading) * Math.PI : heading;
   rig.strafe += (clamp(twist, -1.15, 1.15) * rig.move - rig.strafe) * k;
-  rig.phase += cadence(Math.max(m.speed, rig.move * 0.6)) * dt * (backwards ? -1 : 1);
+  if (dt > 0) {
+    const turned = m.yaw === undefined ? 0 : Math.atan2(Math.sin(m.yaw - rig.yaw), Math.cos(m.yaw - rig.yaw)) / dt, soft = 1 - Math.exp(-9 * dt);
+    rig.accel += (clamp((v - rig.speed) / dt, -22, 22) - rig.accel) * soft;
+    rig.turn += (clamp(turned, -9, 9) - rig.turn) * soft;
+    rig.speed = v;
+    rig.yaw = m.yaw ?? rig.yaw;
+  }
   const t = rig.time, idle = 1 - rig.move;
+  // Turning on the spot takes small steps.
+  const shuffle = v < 0.4 && !m.airborne ? clamp(Math.abs(rig.turn) / 2.5 - 0.15, 0, 1) : 0;
+  const pace = shuffle > 0 && v < 0.1 ? 0.12 : Math.max(v, rig.move * 0.6);
+  rig.phase += Math.max(cadence(pace), shuffle * 9) * dt * (backwards ? -1 : 1);
+  stride(p, rig.phase, rig.run, Math.max(rig.move, shuffle * 0.45), Math.max(pace, 0.12));
+  // Standing: weight on one leg, slow breathing, the odd glance around.
+  const shift = 0.5 + 0.5 * Math.sin(t * 0.35);
+  p.spinePitch += idle * 0.012 * Math.sin(t * 1.5);
+  p.headYaw += idle * 0.4 * Math.sin(t * 0.31) * Math.max(0, Math.sin(t * 0.17));
+  p.hipX += idle * 0.03 * (shift * 2 - 1);
+  p.hipRoll += idle * 0.03 * (shift * 2 - 1);
+  p.spineRoll -= idle * 0.035 * (shift * 2 - 1);
+  p.hipOut[0] += idle * (0.06 - 0.05 * (shift * 2 - 1));
+  p.hipOut[1] += idle * (0.05 + 0.05 * (shift * 2 - 1));
+  p.elbow[0] += idle * 0.1;
+  p.armOut[0] += idle * 0.02 * Math.sin(t * 1.5);
+  p.armOut[1] += idle * 0.02 * Math.sin(t * 1.5);
+  p.plant();
+
   if (m.airborne) {
-    p.hip[0] = 0.95;
-    p.knee[0] = 1.25;
-    p.hip[1] = 0.1;
-    p.knee[1] = 0.65;
-    p.arm[0] = -0.5;
-    p.arm[1] = 0.8;
-    p.armOut[0] = p.armOut[1] = 0.5;
-    p.elbow[0] = p.elbow[1] = 0.8;
-    p.spinePitch = 0.12;
+    if (rig.airTime === 0) rig.lead = Math.cos(rig.phase) > 0 ? 0 : 1;
+    rig.airTime += dt;
+    rig.fall = Math.min(rig.fall, m.vy ?? 0);
   } else {
-    stride(p, rig.phase, rig.run, rig.move);
-    // Standing: weight on one leg, slow breathing, the odd glance around.
-    p.spinePitch += idle * 0.012 * Math.sin(t * 1.5);
-    p.hipRoll += idle * 0.03 * Math.sin(t * 0.35);
-    p.headYaw += idle * 0.4 * Math.sin(t * 0.31) * Math.max(0, Math.sin(t * 0.17));
-    p.hipOut[0] += idle * 0.06;
-    p.hipOut[1] += idle * 0.05;
-    p.elbow[0] += idle * 0.1;
-    p.plant();
+    if (rig.airTime > 0.12) rig.land = clamp(-rig.fall / 7, 0.25, 1);
+    rig.airTime = rig.fall = 0;
+  }
+  rig.air += ((m.airborne ? 1 : 0) - rig.air) * (1 - Math.exp(-(m.airborne ? 16 : 20) * dt));
+  rig.land *= Math.exp(-6.5 * dt);
+  if (rig.air > 0.01) {
+    p.save(rig.saved);
+    poseJump(rig, clamp((m.vy ?? 0) / 5, -1.2, 1));
+    p.blend(rig.saved, 1 - rig.air);
+  } else if (!m.gun || !m.ready) lean(p, rig.accel * 0.013, clamp(rig.turn * v * 0.012, -0.2, 0.2));
+  if (rig.land > 0.02) {
+    // Knees and back take up the fall, then push up again.
+    const q = rig.land * (1 - rig.air);
+    p.crouch(0.2 * q);
+    p.spinePitch += 0.32 * q;
+    p.headPitch -= 0.2 * q;
+    p.armOut[0] += 0.3 * q;
+    p.armOut[1] += 0.3 * q;
   }
   if (m.wave) {
     p.arm[1] = 0.45;
@@ -180,7 +227,38 @@ export function animateCharacter(rig: CharacterRig, dt: number, m: HeroMotion): 
   if (gun) holdGun(rig, gun, pitch, kick, m.reload);
 }
 
+const smooth = (a: number, b: number, x: number): number => {
+  const q = clamp((x - a) / (b - a), 0, 1);
+  return q * q * (3 - 2 * q);
+};
 const mix = (a: number, b: number, k: number): number => a + (b - a) * k;
+
+/** In the air: `rise` runs from 1 at take-off through 0 at the top to −1 coming down. */
+function poseJump(rig: CharacterRig, rise: number): void {
+  const p = rig.pose, up = smooth(0, 1, rise), top = 1 - smooth(0, 0.75, Math.abs(rise)), down = smooth(0, 1, -rise), going = clamp(rig.move, 0, 1), a = rig.lead, b = a ? 0 : 1;
+  p.hipY = 0.93;
+  p.fly = 0;
+  p.hipPitch = 0.05 + 0.05 * going;
+  p.hipYaw = 0;
+  // The leading knee drives up, the other leg trails and then swings through to meet the ground.
+  p.hip[a] = mix(0.12 * up + 0.75 * top + 0.42 * down, 1.15 * up + 1.0 * top + 0.55 * down, going);
+  p.knee[a] = mix(0.12 * up + 1.15 * top + 0.5 * down, 1.35 * up + 1.1 * top + 0.35 * down, going);
+  p.hip[b] = mix(0.05 * up + 0.6 * top + 0.36 * down, -0.42 * up - 0.12 * top + 0.12 * down, going);
+  p.knee[b] = mix(0.12 * up + 1.05 * top + 0.46 * down, 0.35 * up + 1.0 * top + 0.5 * down, going);
+  p.foot[a] = 0.45 * up + 0.25 * top - 0.12 * down;
+  p.foot[b] = 0.7 * up + 0.4 * top + 0.05 * down;
+  p.hipOut[0] = p.hipOut[1] = 0.05 + 0.05 * down;
+  // Arms throw upwards, then spread for balance.
+  p.arm[a] = mix(1.5 * up + 0.7 * top + 0.35 * down, -0.7 * up - 0.3 * top + 0.2 * down, going);
+  p.arm[b] = mix(1.5 * up + 0.7 * top + 0.35 * down, 1.25 * up + 0.8 * top + 0.45 * down, going);
+  p.armOut[0] = p.armOut[1] = 0.2 + 0.3 * top + 0.55 * down;
+  p.elbow[0] = p.elbow[1] = 0.9 - 0.25 * down;
+  p.twist[0] = p.twist[1] = 0;
+  p.spinePitch = 0.04 * up + 0.16 * top + 0.12 * down;
+  p.spineYaw = p.spineRoll = p.hipRoll = p.hipX = 0;
+  p.headPitch = -0.12 * up + 0.12 * down;
+}
+
 /** Smooth 0 → 1 → 0 bump over `t` in [a, b]. */
 const bump = (t: number, a: number, b: number): number => (t <= a || t >= b ? 0 : Math.sin(((t - a) / (b - a)) * Math.PI));
 
@@ -198,6 +276,7 @@ function poseGun(rig: CharacterRig, id: GunId, pitch: number, m: HeroMotion): vo
     // Low, one-handed; `holdGun` brings both hands up from here.
     p.elbow[1] = 0.5;
     p.arm[1] = 0.28 + bob;
+    p.twist[1] = 0;
   }
   g.slide.position.y = g.rest + g.travel * clamp(m.cycle ?? 0, 0, 1);
   if (g.mag) g.mag.visible = true;

@@ -1,7 +1,7 @@
 import * as THREE from "three";
 import type { ColliderGrid } from "./collision";
 import { Crowd, makeLook, type Look, type Prop } from "./crowd";
-import { Pose, cadence, stride } from "./gait";
+import { POSE_SIZE, Pose, cadence, lean, runAt, stride, type Manner } from "./gait";
 import { BLOCKS, JUNCTIONS, KERB, LAKE, PARK_PATHS, PIER, SPAWN, TOWN, WALK_IN, blockNear, isPark, isRoadAt, kerbAt, SEATS, SHOP, VENUES, shopAt, venueWorld } from "./layout";
 import { EATERIES } from "./food";
 import { SAY, Voices, type Role } from "./talk";
@@ -36,7 +36,21 @@ interface Node {
   links: Link[];
 }
 
+/** What is needed to draw smooth changes: the pose last shown, the one being left, and speed and heading a moment ago. */
+interface Motion {
+  state: State;
+  mix: number;
+  readonly last: Float32Array;
+  readonly from: Float32Array;
+  v: number;
+  yaw: number;
+  accel: number;
+  turn: number;
+  readonly manner: Manner;
+}
+
 export interface Agent {
+  motion: Motion;
   role: Role;
   label: string;
   state: State;
@@ -445,7 +459,10 @@ export class NpcSystem {
       look.bulk = swat ? 1.16 : 1.04;
       look.height = swat ? 1.02 : 0.99;
     }
+    const woman = look.body.startsWith("f");
     const a: Agent = {
+      // Everybody walks their own way. No draw from `rnd` here: that would change who comes next.
+      motion: { state, mix: 0, last: new Float32Array(POSE_SIZE), from: new Float32Array(POSE_SIZE), v: 0, yaw, accel: 0, turn: 0, manner: { arms: Math.random() * 0.8 - 0.4, hips: (woman ? 0.45 : -0.25) + Math.random() * 0.4, slouch: Math.random() * 1.5 - 0.4 } },
       role, label, state, home: state, prop, look, x, y, z, yaw, pace: 1.1 + this.rnd() * 0.35, v: 0, node: -1, path: [], tx: x, tz: z,
       lane: (this.rnd() - 0.5) * 1.5, crossing: false, timer: 5 + this.rnd() * 14, phase: this.rnd() * 6.28, seed: Math.floor(this.rnd() * 1000),
       talk: 0, wave: 0, head: 0, hp: 100, hurt: 0, guard: 0, react: 0, noticed: 0, dx: 0, dz: 1, vx: 0, vz: 0, vy: 0, air: 0, lie: state === "sun" ? -Math.PI / 2 : 0, tip: 0,
@@ -909,7 +926,7 @@ export class NpcSystem {
     }
     a.y = groundY(a.x, a.z);
     a.yaw = dampAngle(a.yaw, Math.atan2(dx * a.v + dz * sx * 0.6, dz * a.v - dx * sx * 0.6), 7, dt);
-    a.phase += cadence(a.v) * dt;
+    a.phase += cadence(a.v / a.look.height) * dt;
     // Getting nowhere: whatever is in the way, go back and take another route.
     a.mark += dt;
     if (a.mark > 3) {
@@ -999,7 +1016,7 @@ export class NpcSystem {
     a.y = groundY(a.x, a.z);
     const face = a.v < 0.15 ? Math.atan2(b.x - a.x, b.z - a.z) : d > 1.2 ? Math.atan2(dx, dz) : b.yaw;
     a.yaw = dampAngle(a.yaw, face, 6, dt);
-    a.phase += cadence(a.v) * dt;
+    a.phase += cadence(a.v / a.look.height) * dt;
   }
 
   /** Change their mind about where they were going. */
@@ -1344,7 +1361,7 @@ export class NpcSystem {
         case "chase":
         case "aim":
           // Movement and gunfire are handled by copThink.
-          a.phase += dt * cadence(Math.max(a.v, 0.4));
+          a.phase += dt * cadence(Math.max(a.v, 0.4) / a.look.height);
           break;
         case "brawl":
           this.brawl(a, dt, c, px, pz, pd);
@@ -1387,7 +1404,7 @@ export class NpcSystem {
           a.x += (dx / d) * Math.min(d, a.v * dt);
           a.z += (dz / d) * Math.min(d, a.v * dt);
           a.y = groundY(a.x, a.z);
-          a.phase += cadence(a.v) * dt;
+          a.phase += cadence(a.v / a.look.height) * dt;
         } else if (a.state === "chat") a.yaw = dampAngle(a.yaw, a.anchorYaw, 3, dt);
       }
 
@@ -1632,7 +1649,7 @@ export class NpcSystem {
   /** Someone who would rather fight: close in, wind up, swing. */
   private brawl(a: Agent, dt: number, c: StepContext, px: number, pz: number, pd: number): void {
     const d = pd || 0.01;
-    a.phase += cadence(Math.max(a.v, 0.3)) * dt;
+    a.phase += cadence(Math.max(a.v, 0.3) / a.look.height) * dt;
     if (c.inCar || c.down || d > 16 || a.timer <= 0) {
       a.node = -1;
       a.windup = 0;
@@ -1955,7 +1972,7 @@ export class NpcSystem {
       a.think = Math.min(a.think, 0.05);
     }
     a.yaw = dampAngle(a.yaw, Math.atan2(a.dx, a.dz), 8, dt);
-    a.phase += cadence(a.v) * dt;
+    a.phase += cadence(a.v / a.look.height) * dt;
     const d = Math.hypot(a.x - a.fx, a.z - a.fz);
     if (a.rush && a.timer > 1 && d > 30 && !this.sees(a.x, a.y, a.z, a.fx, a.fz)) a.timer = 1;
     if (a.timer > 0 || (isRoadAt(a.x, a.z) && a.timer > -4)) return;
@@ -2042,7 +2059,7 @@ export class NpcSystem {
         if (d > 0.95) {
           a.v = Math.min(2.6, a.v + 5 * dt);
           if (!this.copStep(a, dx / d, dz / d, Math.min(a.v, (d - 0.9) / dt), dt, true) || a.timer < -8) this.resume(a);
-          else a.phase += cadence(a.v) * dt;
+          else a.phase += cadence(a.v / a.look.height) * dt;
           if (a.timer < 6) a.timer -= dt;
           return;
         }
@@ -2362,6 +2379,36 @@ export class NpcSystem {
     p.elbow[1] += 0.4 * k;
   }
 
+  /** Legs and arms for the speed somebody is going, in their own manner. `full` is the speed at which they are properly under way. */
+  private gait(a: Agent, p: Pose, full: number, way = 1): void {
+    const v = a.v / a.look.height;
+    stride(p, a.phase * way, way < 0 ? 0 : runAt(v), Math.min(1, v / full), Math.max(v, 0.12), a.motion.manner);
+  }
+
+  /** The pose to show: changes of action flow into each other, and bodies lean into starts, stops and bends. */
+  private eased(a: Agent, t: number, dt: number): Pose {
+    const p = this.pose(a, t), m = a.motion, limp = DOWNED.has(a.state) || a.state === "dive";
+    if (m.state !== a.state) {
+      m.state = a.state;
+      m.mix = limp ? 0 : 1;
+      m.from.set(m.last);
+    }
+    if (dt > 0) {
+      const k = 1 - Math.exp(-7 * dt), turned = Math.atan2(Math.sin(a.yaw - m.yaw), Math.cos(a.yaw - m.yaw)) / dt;
+      m.accel += (clamp((a.v - m.v) / dt, -12, 12) - m.accel) * k;
+      m.turn += (clamp(turned, -6, 6) - m.turn) * k;
+      m.v = a.v;
+      m.yaw = a.yaw;
+    }
+    if (!limp && a.v > 0.3) lean(p, m.accel * 0.018, clamp(m.turn * a.v * 0.014, -0.2, 0.2));
+    if (m.mix > 0) {
+      m.mix = Math.max(0, m.mix - dt / 0.3);
+      p.blend(m.from, m.mix * m.mix * (3 - 2 * m.mix));
+    }
+    p.save(m.last);
+    return p;
+  }
+
   private act(a: Agent, t: number): Pose {
     const p = _pose.reset(), s = a.seed, sway = Math.sin(t * 1.4 + s);
     const hold = (arm: number, elbow: number, out = 0.05): void => {
@@ -2397,16 +2444,16 @@ export class NpcSystem {
     p.headYaw = a.head;
     switch (a.state) {
       case "walk":
-        stride(p, a.phase, 0.04, Math.min(1, a.v / 0.9));
+        this.gait(a, p, 0.9);
         p.headYaw += a.head;
         carry();
         return p;
       case "jog":
-        stride(p, a.phase, 0.62, Math.min(1, a.v / 1.4));
+        this.gait(a, p, 1.4);
         p.headYaw += a.head;
         return p;
       case "chase":
-        stride(p, a.phase, 0.68, Math.min(1, a.v / 1.6));
+        this.gait(a, p, 1.6);
         hold(1.2, 0.32, -0.06);
         p.arm[0] = 1.05;
         p.elbow[0] = 0.7;
@@ -2416,7 +2463,7 @@ export class NpcSystem {
       case "aim": {
         // Planted when still, short steps when sidestepping, gun always on the player.
         const w = Math.min(1, a.v / 0.8), k = a.recoil;
-        if (w > 0.05) stride(p, a.phase, 0.1, w * 0.7);
+        if (w > 0.05) this.gait(a, p, 0.8);
         else {
           p.knee[0] = 0.24;
           p.knee[1] = 0.28;
@@ -2438,7 +2485,7 @@ export class NpcSystem {
       }
       case "brawl": {
         const w = Math.min(1, a.v / 1.4), sw = Math.sin(t * 6 + s) * 0.05;
-        if (w > 0.05) stride(p, a.phase, 0.5, w);
+        if (w > 0.05) this.gait(a, p, 1.4);
         else {
           p.hip[0] = 0.32;
           p.knee[0] = 0.36;
@@ -2468,7 +2515,7 @@ export class NpcSystem {
           p.spinePitch = -0.12;
           return p.plant();
         }
-        stride(p, a.phase, 0.8, Math.min(1, a.v / 1.4));
+        this.gait(a, p, 1.4);
         p.armOut[0] = p.armOut[1] = 0.3;
         return p;
       case "dive": {
@@ -2523,7 +2570,7 @@ export class NpcSystem {
       }
       case "tend": {
         if (a.v > 0.1) {
-          stride(p, a.phase, 0.5, Math.min(1, a.v / 1.4));
+          this.gait(a, p, 1.4);
           return p;
         }
         // Down on one knee, hands on the person on the ground.
@@ -2539,7 +2586,7 @@ export class NpcSystem {
         return p.plant();
       }
       case "back": {
-        if (a.v > 0.1) stride(p, -a.phase, 0, Math.min(1, a.v / 1));
+        if (a.v > 0.1) this.gait(a, p, 1, -1);
         p.arm[0] = 0.95;
         p.arm[1] = 0.9;
         p.elbow[0] = p.elbow[1] = 1.15;
@@ -2549,7 +2596,7 @@ export class NpcSystem {
         return p.plant();
       }
       case "gawk":
-        if (a.v > 0.1) stride(p, -a.phase, 0, Math.min(1, a.v / 1));
+        if (a.v > 0.1) this.gait(a, p, 1, -1);
         if (a.react > 0) break;
         if (a.prop === "phone") {
           // Filming at arm's length.
@@ -2737,7 +2784,7 @@ export class NpcSystem {
     this.drawn = time;
     c.begin(camera);
     for (const a of this.agents) {
-      const shown = c.draw(a.look, a.x, a.y, a.z, a.yaw, this.pose(a, time), a.prop, a.lie, a.air, a.seed);
+      const shown = c.draw(a.look, a.x, a.y, a.z, a.yaw, this.eased(a, time, dt), a.prop, a.lie, a.air, a.seed);
       if (!shown) continue;
       if (a.prop === "smoke" && this.onSmoke && Math.hypot(a.x - camera.position.x, a.z - camera.position.z) < 32) {
         const { up, out } = puff(time, a.seed);

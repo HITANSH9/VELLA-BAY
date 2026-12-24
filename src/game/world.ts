@@ -304,7 +304,6 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
     for (const dz of [-34, 26, -14]) g.box(x, 19.2, cz + dz, 13, 1.2, 1.4, paint, { bottom: true });
     g.box(x, 17, cz - 12, 3, 2, 3, rgb("#3b4143"), { bottom: true });
     for (const d of [-1, 1]) g.box(x + d, 9, cz - 12, 0.06, 8, 0.06, rgb("#20262a"));
-    void hz;
   };
 
   /** Detached houses with drives, hedges and the odd pool, in two rows back to back. */
@@ -370,7 +369,6 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
         t.box(x - L * 0.2, y + 2.02, z, L * 0.84, 0.09, 1.9, hull, { bottom: true });
       }
     }
-    void g;
   };
 
   const park = ({ id, cx, cz, hx, hz }: Block): void => {

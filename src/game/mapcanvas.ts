@@ -150,7 +150,7 @@ const INK = {
   edge: "#17191a", road: "#d4d5d1", main: "#ffffff", ring: "#f0b858",
 } as const;
 /** Buildings people look for by name. */
-const LANDMARK: Record<string, string> = { hospital: "#a8605c", mall: "#a8854f", arena: "#7d6aa3", hotel: "#5c86a0" };
+const LANDMARK: Record<string, string> = { hospital: "#a8605c", mall: "#a8854f", arena: "#7d6aa3", hotel: "#a87a94" };
 
 /**
  * Land, beach, hills and sea. Heights are sampled on a grid and blended between,

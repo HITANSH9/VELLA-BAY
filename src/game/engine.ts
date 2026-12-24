@@ -2395,6 +2395,8 @@ export class OpenWorldGame {
     animateCharacter(this.rig, dt, {
       speed: this.down ? 0 : speed,
       airborne: !this.grounded,
+      vy: this.vy,
+      yaw: this.yaw,
       wave: this.waving > 0,
       gun,
       ready: this.aiming || this.faceT > 0,

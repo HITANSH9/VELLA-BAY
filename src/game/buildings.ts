@@ -403,7 +403,6 @@ export class Builder {
     this.streetLevel(r, ALL_FRONT, style, tint, "home", h);
     const top = floors > 1 ? this.storeys(style, r, KERB + h, 1, tint, ALL_FRONT) : KERB + h;
     if (floors > 1) this.ledge(r, ALL_FRONT, KERB + h - 0.1, 0.2, 0.1, trim);
-    void f;
     // Hip roof: four planes over a soffit that sticks out all round.
     const o = 0.7, x0 = r.x0 - o, x1 = r.x1 + o, z0 = r.z0 - o, z1 = r.z1 + o, w = x1 - x0, d = z1 - z0, k = Math.min(w, d) / 2, up = k * 0.62, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
     const tile = rgb(this.pick(["#a85a3c", "#8f4a34", "#5d5a55", "#6f4a38", "#b56a45"])), dark = mul(tile, 0.8), g = this.geo.at("trim", cx, cz), y = top + 0.12;

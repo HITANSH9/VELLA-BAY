@@ -94,7 +94,7 @@ export class Crowd {
     if (d > 300 || (d > 30 && !_frustum.intersectsSphere(_sphere))) return false;
     const S = look.height, B = S * look.bulk;
     _q0.setFromEuler(_e.set(lie, yaw, 0, "YXZ"));
-    _h.set(0, (p.hipY + 0.03) * S, 0);
+    _h.set(p.hipX * S, (p.hipY + 0.03) * S, 0);
     if (lie !== 0) {
       // Keep the body's centre above (x, z) however far it has tipped.
       const mid = 0.92 * S, up = Math.abs(Math.cos(lie));

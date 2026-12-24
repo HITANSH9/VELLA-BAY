@@ -69,7 +69,9 @@ const near = (v: number, list: readonly number[], names: readonly string[]): str
 
 /** "on Union St by Laurel Ave, two blocks that way" */
 function whereabouts(v: Venue, x: number, z: number): string {
-  const d = Math.hypot(v.x - x, v.z - z), blocks = Math.round(d / 110);
+  // Blocks as people count them: streets crossed on the way.
+  const crossed = (lines: readonly number[], a: number, b: number): number => lines.filter((l) => l > Math.min(a, b) && l < Math.max(a, b)).length;
+  const d = Math.hypot(v.x - x, v.z - z), blocks = crossed(XS, v.x, x) + crossed(ZS, v.z, z);
   const far = d < 45 ? "right over there" : blocks <= 1 ? "a block that way" : `${["two", "three", "four", "five", "six"][blocks - 2] ?? blocks} blocks that way`;
   return `on ${near(v.z, ZS, STREETS)} by ${near(v.x, XS, AVENUES)}, ${far}`;
 }

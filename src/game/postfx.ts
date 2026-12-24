@@ -5,6 +5,11 @@ import { RenderPass } from "three/addons/postprocessing/RenderPass.js";
 import { ShaderPass } from "three/addons/postprocessing/ShaderPass.js";
 import { UnrealBloomPass } from "three/addons/postprocessing/UnrealBloomPass.js";
 
+// Corner normals that point opposite ways cancel out somewhere along the edge between them, and a vector
+// of no length cannot be normalised. A hair's breadth added keeps every surface shader clear of that.
+const BENT = "vec3 normal = normalize( vNormal );";
+if (THREE.ShaderChunk.normal_fragment_begin.includes(BENT)) THREE.ShaderChunk.normal_fragment_begin = THREE.ShaderChunk.normal_fragment_begin.replace(BENT, "vec3 normal = normalize( vNormal + vec3( 1.3e-4, 2.1e-4, 1.7e-4 ) );");
+
 export type Quality = "high" | "medium" | "low";
 
 const FINISH = {
@@ -140,7 +145,12 @@ export class PostFX {
     c.setSize(w, h);
     c.addPass(new RenderPass(this.scene, this.camera));
     if (q === "high") c.addPass(new ContactPass(this.camera));
-    c.addPass(new UnrealBloomPass(new THREE.Vector2(w * 0.5, h * 0.5), 0.2, 0.55, 1.05));
+    const glow = new UnrealBloomPass(new THREE.Vector2(w * 0.5, h * 0.5), 0.2, 0.55, 1.05);
+    // The blur would carry a single invalid pixel across the whole picture, so none may enter it.
+    const pick = glow.materialHighPassFilter, read = "vec4 texel = texture2D( tDiffuse, vUv );";
+    if (!pick.fragmentShader.includes(read)) throw new Error("glow filter not found");
+    pick.fragmentShader = pick.fragmentShader.replace(read, `${read}\n if (!(texel.r + texel.g + texel.b < 60000.0) || !(texel.r + texel.g + texel.b >= 0.0)) texel = vec4(0.0, 0.0, 0.0, 1.0);`);
+    c.addPass(glow);
     this.finish = new ShaderPass(FINISH);
     c.addPass(this.finish);
     this.composer = c;

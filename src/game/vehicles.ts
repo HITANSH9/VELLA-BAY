@@ -98,6 +98,7 @@ function loadCar(type: CarModel): CarGeo {
         nor[k * 3 + a] = n[k * 4 + a] / 127;
         col[k * 3 + a] = (c[k * 4 + a] / 255) ** 2;
       }
+      if (Math.hypot(nor[k * 3], nor[k * 3 + 1], nor[k * 3 + 2]) < 0.3) nor[k * 3 + 1] = 1;
       mat[k * 2] = c[k * 4 + 3] / 255;
       mat[k * 2 + 1] = n[k * 4 + 3] / 127;
     }
