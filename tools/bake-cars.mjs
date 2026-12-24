@@ -48,6 +48,12 @@ for (const [id, car] of Object.entries(CARS)) {
   const model = front.find((w) => w.t[0] > cx) ?? front[0];
   const mine = new Set(joints.flatMap((j, i) => (isWheel[i] && Math.hypot(...j.t.map((e, a) => e - model.t[a])) < 0.05 ? [i] : [])));
 
+  // Lamps look out through narrow slits in the bodywork, which must survive the cutting down.
+  const lamps = [];
+  for (const p of prims) if (/headlight/.test(p.getMaterial().getName())) for (const i of p.getIndices().getArray()) lamps.push([pos[i * 3], pos[i * 3 + 1], pos[i * 3 + 2]]);
+  const near = (i, d) => lamps.some((l) => Math.abs(l[0] - pos[i * 3]) < d && Math.abs(l[1] - pos[i * 3 + 1]) < d * 0.7 && Math.abs(l[2] - pos[i * 3 + 2]) < d);
+  const slit = /saloon|sports|muscle/.test(car.from);
+
   const parts = { body: [], glass: [], detail: [], tail: [], wheel: [] };
   let R = 0;
   for (const p of prims) {
@@ -61,11 +67,15 @@ for (const [id, car] of Object.entries(CARS)) {
       const w = isWheel[j] && [0, 1, 2].every((a) => { const h = joints[j].t, i = ix[t + a]; return Math.hypot(pos[i * 3 + 1] - h[1], pos[i * 3 + 2] - h[2]) * k < 0.5; });
       if (w && !mine.has(j)) continue;
       const to = w ? "wheel" : kind;
-      for (let a = 0; a < 3; a++) {
-        const i = ix[t + a];
+      // The source is drawn from both sides, so lamp faces often point inwards: lay those down twice.
+      const turned = /headlight/.test(name) || (slit && !w && /chrome/.test(name) && near(ix[t], 0.1));
+      for (let a = 0; a < (turned ? 6 : 3); a++) {
+        const i = ix[t + (a < 3 ? a : 5 - a)];
         const q = w ? [(pos[i * 3] - model.t[0]) * k, (pos[i * 3 + 1] - model.t[1]) * k, (pos[i * 3 + 2] - model.t[2]) * k] : [(pos[i * 3] - cx) * k, pos[i * 3 + 1] * ky, (pos[i * 3 + 2] - cz) * k];
+        const lens = slit && !w && /chrome/.test(name) && near(i, 0.1), at = slit && !w && near(i, 0.13);
         if (w) R = Math.max(R, Math.hypot(q[1], q[2]));
-        parts[to].push([...q, nrm[i * 3], nrm[i * 3 + 1], nrm[i * 3 + 2], ...f[0], f[1], f[2], /headlight|indicator|plate|tail lamps/i.test(name) ? 1 : 0]);
+        const up = a < 3 ? 1 : -1;
+        parts[to].push([...q, nrm[i * 3] * up, nrm[i * 3 + 1] * up, nrm[i * 3 + 2] * up, ...(lens ? [0.96, 0.95, 0.9] : f[0]), lens ? 0.12 : f[1], lens ? 0.25 : f[2], at || turned || /indicator|plate|tail lamps/i.test(name) ? 1 : 0]);
       }
     }
   }
