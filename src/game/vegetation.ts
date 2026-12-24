@@ -3,6 +3,7 @@ import { GeoBucket, rgb } from "./geo";
 import { InstancePool, type PoolItem } from "./pools";
 import type { PropField } from "./props";
 import { mulberry32, terrainHeight, terrainSteepness } from "./terrain";
+import { HIGHWAY, SKYLINE, SUMMIT } from "./layout";
 import type { ArtLibrary } from "./textures";
 
 /** Trees built from real leaf cut-outs with rounded lighting and a light breeze. */
@@ -183,9 +184,10 @@ export function buildVegetation(parent: THREE.Object3D, art: ArtLibrary, field: 
 
   // Hillside forest and scrub.
   const pines: PoolItem[] = [];
-  for (let k = 0; k < 7600 && pines.length < 2300; k++) {
+  for (let k = 0; k < 11000 && pines.length < 3000; k++) {
     const x = -1050 + rnd() * 2250, z = -1000 + rnd() * 2150;
-    if (x > -470 && x < 690 && z > -290 && z < 600) continue;
+    // Off the roads, and back from the edge so that branches do not hang over them.
+    if ((HIGHWAY.near(x, z)?.d ?? 99) < HIGHWAY.half + 7 || (SKYLINE.near(x, z)?.d ?? 99) < SKYLINE.half + 5 || Math.hypot(x - SUMMIT.x, z - SUMMIT.z) < 27) continue;
     const h = terrainHeight(x, z);
     if (h < 1.6 || h > 165 || (x < -330 && h < 6) || terrainSteepness(x, z) > 0.95) continue;
     if (x > 640) {

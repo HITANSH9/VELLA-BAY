@@ -1,12 +1,13 @@
-import { CITY, RING, RING_JUNCTIONS } from "./layout";
+import { HIGHWAY, HIGHWAY_EXITS, HIGHWAY_LANE, JUNCTIONS, MEDIAN, SEGMENTS, SKYLINE, type Junction, type RoadPath } from "./layout";
 import { clamp, mulberry32 } from "./terrain";
+import type { RouteEdge, RouteNode } from "./routing";
 import { lightFor, type Axis } from "./signals";
 import { Vehicle, randomCar, type CarType, type Fleet } from "./vehicles";
 
 /**
  * Traffic simulation on a hand-built road graph.
  *
- * - City grid + ring road + ten connectors.
+ * - City streets, the highway round town and the roads that join them.
  * - Cars follow the right-hand lane, keep gaps, obey the traffic lights, yield to
  *   people, and share junctions only when their paths cannot cross.
  * - The player can borrow any of these cars; the system tops the density back
@@ -37,8 +38,18 @@ export interface TrafficEdge {
   z0: number;
   x1: number;
   z1: number;
+  /** Direction where it starts and where it ends; the same unless the road bends. */
   dx: number;
   dz: number;
+  ex: number;
+  ez: number;
+  /** A road that bends: where on it this one starts, and which way it runs. */
+  path?: RoadPath;
+  from: number;
+  way: 1 | -1;
+  /** Kerb to middle, and how much of that is the planted strip. */
+  half: number;
+  strip: number;
   len: number;
   lane: number;
   speed: number;
@@ -49,6 +60,14 @@ export interface TrafficEdge {
   mx: number;
   mz: number;
 }
+
+/** Middle of the road `s` metres along an edge, and its direction there. */
+function along(e: TrafficEdge, s: number): { x: number; z: number; dx: number; dz: number } {
+  if (!e.path) return { x: e.x0 + e.dx * s, z: e.z0 + e.dz * s, dx: e.dx, dz: e.dz };
+  const p = e.path.at(clamp(e.from + e.way * s, 0, e.path.length));
+  return { x: p.x, z: p.z, dx: p.dx * e.way, dz: p.dz * e.way };
+}
+const axisOf = (e: TrafficEdge): Axis => (Math.abs(e.ez) > 0.5 ? "ns" : "ew");
 
 export interface RoadHazard {
   x: number;
@@ -144,18 +163,25 @@ export class TrafficCar {
     this.s = s;
     this.speed = 6 + Math.random() * 5;
     this.desiredFactor = desiredFactor;
-    this.yaw = Math.atan2(edge.dx, edge.dz);
+    const d = along(edge, s);
+    this.yaw = Math.atan2(d.dx, d.dz);
     this.vehicle.role = "traffic";
     this.vehicle.place(this.px(), this.pz(), this.yaw, 0);
     this.vehicle.speed = this.speed;
   }
 
+  /** Middle of the car's lane, `ahead` metres further on. */
+  lane(ahead = 0): { x: number; z: number; dx: number; dz: number } {
+    const p = along(this.edge, this.s + ahead), l = this.edge.lane;
+    return { x: p.x - p.dz * l, z: p.z + p.dx * l, dx: p.dx, dz: p.dz };
+  }
+
   px(): number {
-    return this.edge.x0 + this.edge.dx * this.s - this.edge.dz * this.edge.lane;
+    return this.lane().x;
   }
 
   pz(): number {
-    return this.edge.z0 + this.edge.dz * this.s + this.edge.dx * this.edge.lane;
+    return this.lane().z;
   }
 }
 
@@ -170,148 +196,93 @@ const PULL_IN = 0.34;
 /** Clearance kept beside an obstacle. */
 const SIDE_ROOM = 0.42;
 
-/** Distance from a junction centre at which a waiting car stands behind the line. */
-const STOP_CITY = 16.9;
+/** Distance from the edge of a junction at which a waiting car stands behind the line; and from the middle of the highway. */
+const STOP_CITY = 8.9;
 const STOP_RING = 16;
 
 interface Network {
   nodes: TrafficNode[];
   edges: TrafficEdge[];
-  cityNodes: number[][]; // [iz][ix]
+  /** The same roads as short straight pieces, for the route on the map. */
+  roads: { nodes: RouteNode[]; edges: RouteEdge[] };
 }
 
 function buildNetwork(): Network {
-  const nodes: TrafficNode[] = [];
-  const edges: TrafficEdge[] = [];
-  const keyToId = new Map<string, number>();
+  const nodes: TrafficNode[] = [], edges: TrafficEdge[] = [];
+  const ids = new Map<Junction, number>();
+  const node = (x: number, z: number, radius: number, ring: boolean, ix = -1, iz = -1): number => nodes.push({ id: nodes.length, x, z, radius, ring, edges: [], ix, iz, users: [] }) - 1;
+  for (const j of JUNCTIONS) ids.set(j, node(j.x, j.z, STOP_CITY + Math.max(j.hx, j.hz), false, j.arms > 2 ? j.ix : -1, j.iz));
 
-  const getNode = (x: number, z: number, radius: number, ring: boolean): number => {
-    const key = `${Math.round(x * 10)}_${Math.round(z * 10)}`;
-    const existing = keyToId.get(key);
-    if (existing !== undefined) return existing;
-    const id = nodes.length;
-    const ix = (CITY.xs as readonly number[]).indexOf(x), iz = (CITY.zs as readonly number[]).indexOf(z);
-    nodes.push({ id, x, z, radius, ring, edges: [], ix: ring ? -1 : ix, iz: ring ? -1 : iz, users: [] });
-    keyToId.set(key, id);
-    return id;
-  };
-
-  const addPair = (a: number, b: number, lane: number, speed: number, kind: EdgeKind): void => {
-    const na = nodes[a];
-    const nb = nodes[b];
-    const dx = nb.x - na.x;
-    const dz = nb.z - na.z;
-    const len = Math.hypot(dx, dz);
-    const ndx = dx / len;
-    const ndz = dz / len;
-    const forwardId = edges.length;
-    const reverseId = forwardId + 1;
-    const base = {
-      a,
-      b,
-      x0: na.x,
-      z0: na.z,
-      x1: nb.x,
-      z1: nb.z,
-      dx: ndx,
-      dz: ndz,
-      len,
-      lane,
-      speed,
-      kind,
-      sMin: na.radius,
-      sMax: len - nb.radius,
-      mx: (na.x + nb.x) / 2,
-      mz: (na.z + nb.z) / 2,
+  /** Both directions of one road. `ra` and `rb` are the distances from the two nodes to the stop lines. */
+  const addPair = (a: number, b: number, ra: number, rb: number, half: number, lane: number, speed: number, kind: EdgeKind, bend?: { path: RoadPath; from: number; to: number }): void => {
+    const na = nodes[a], nb = nodes[b], len = bend ? bend.to - bend.from : Math.hypot(nb.x - na.x, nb.z - na.z);
+    const make = (p: TrafficNode, q: TrafficNode, r0: number, r1: number, way: 1 | -1): TrafficEdge => {
+      const e: TrafficEdge = {
+        id: edges.length, rev: edges.length + way, a: p.id, b: q.id, x0: p.x, z0: p.z, x1: q.x, z1: q.z,
+        dx: (q.x - p.x) / len, dz: (q.z - p.z) / len, ex: 0, ez: 0, from: 0, way, half, strip: half === 10 ? MEDIAN : 0,
+        len, lane, speed, kind, sMin: r0, sMax: len - r1, mx: (p.x + q.x) / 2, mz: (p.z + q.z) / 2,
+      };
+      if (bend) {
+        e.path = bend.path;
+        e.from = way > 0 ? bend.from : bend.to;
+        const m = along(e, len / 2);
+        e.mx = m.x;
+        e.mz = m.z;
+      }
+      const s0 = along(e, r0), s1 = along(e, len - r1);
+      [e.dx, e.dz, e.ex, e.ez] = [s0.dx, s0.dz, s1.dx, s1.dz];
+      return e;
     };
-    edges.push({ ...base, id: forwardId, rev: reverseId });
-    edges.push({
-      ...base,
-      id: reverseId,
-      rev: forwardId,
-      a: b,
-      b: a,
-      x0: nb.x,
-      z0: nb.z,
-      x1: na.x,
-      z1: na.z,
-      dx: -ndx,
-      dz: -ndz,
-      sMin: nb.radius,
-      sMax: len - na.radius,
-    });
-    na.edges.push(forwardId);
-    nb.edges.push(reverseId);
+    edges.push(make(na, nb, ra, rb, 1));
+    edges.push(make(nb, na, rb, ra, -1));
+    na.edges.push(edges.length - 2);
+    nb.edges.push(edges.length - 1);
   };
 
-  /* ---------- city grid ---------- */
-  const cityNodes: number[][] = [];
-  for (let iz = 0; iz < CITY.zs.length; iz++) {
-    const row: number[] = [];
-    for (let ix = 0; ix < CITY.xs.length; ix++) {
-      row.push(getNode(CITY.xs[ix], CITY.zs[iz], STOP_CITY, false));
+  for (const s of SEGMENTS) {
+    const stop = (j: Junction): number => STOP_CITY + (s.ns ? j.hz : j.hx);
+    addPair(ids.get(s.a) as number, ids.get(s.b) as number, stop(s.a), stop(s.b), s.half, s.wide ? 3.6 : 2, s.wide ? 15.5 : 13.2, "city");
+  }
+  // The highway starts and ends on Ocean Drive, and meets eight city streets on the way.
+  const first = JUNCTIONS.find((j) => j.ix === 0 && j.iz === 0) as Junction, last = JUNCTIONS.find((j) => j.ix === 0 && j.iz === 7) as Junction;
+  const stops = [
+    { id: ids.get(first) as number, s: 0, r: STOP_CITY + first.hz },
+    ...[...HIGHWAY_EXITS].sort((p, q) => p.s - q.s).map((e) => {
+      const id = node(e.x, e.z, STOP_RING, true);
+      addPair(ids.get(e.from) as number, id, STOP_CITY + (e.dir === "e" ? e.from.hx : e.from.hz), STOP_RING, e.half, e.half > 8 ? 3.6 : 2, 15, "connector");
+      return { id, s: e.s, r: STOP_RING };
+    }),
+    { id: ids.get(last) as number, s: HIGHWAY.length, r: STOP_CITY + last.hz },
+  ];
+  for (let i = 1; i < stops.length; i++) addPair(stops[i - 1].id, stops[i].id, stops[i - 1].r, stops[i].r, HIGHWAY.half, HIGHWAY_LANE, 19.5, "ring", { path: HIGHWAY, from: stops[i - 1].s, to: stops[i].s });
+
+  const roads: Network["roads"] = { nodes: nodes.map((n) => ({ x: n.x, z: n.z })), edges: [] };
+  const join = (a: number, b: number): void => {
+    const p = roads.nodes[a], q = roads.nodes[b], len = Math.hypot(p.x - q.x, p.z - q.z);
+    roads.edges.push({ a, b, x0: p.x, z0: p.z, x1: q.x, z1: q.z, len }, { a: b, b: a, x0: q.x, z0: q.z, x1: p.x, z1: p.z, len });
+  };
+  /** Chops a bending road into straight pieces between two nodes. */
+  const chop = (path: RoadPath, from: number, to: number, a: number, b: number): void => {
+    const n = Math.max(1, Math.round((to - from) / 24));
+    let at = a;
+    for (let k = 1; k <= n; k++) {
+      const p = path.at(from + ((to - from) * k) / n), id = k === n && b >= 0 ? b : roads.nodes.push({ x: p.x, z: p.z }) - 1;
+      join(at, id);
+      at = id;
     }
-    cityNodes.push(row);
+  };
+  const turnOff = HIGHWAY.near(SKYLINE.pts[0].x, SKYLINE.pts[0].z)?.s ?? 0;
+  for (const e of edges) {
+    if (e.way < 0) continue;
+    if (!e.path) join(e.a, e.b);
+    else if (turnOff > e.from && turnOff < e.from + e.len) {
+      const fork = roads.nodes.push({ x: SKYLINE.pts[0].x, z: SKYLINE.pts[0].z }) - 1;
+      chop(e.path, e.from, turnOff, e.a, fork);
+      chop(e.path, turnOff, e.from + e.len, fork, e.b);
+      chop(SKYLINE, 0, SKYLINE.length, fork, -1);
+    } else chop(e.path, e.from, e.from + e.len, e.a, e.b);
   }
-
-  // East-west streets.
-  for (let iz = 0; iz < CITY.zs.length; iz++) {
-    const speed = iz === 2 ? 14.5 : 13.0;
-    for (let ix = 0; ix < CITY.xs.length - 1; ix++) {
-      addPair(cityNodes[iz][ix], cityNodes[iz][ix + 1], 2.0, speed, "city");
-    }
-  }
-  // North-south avenues.
-  for (let ix = 0; ix < CITY.xs.length; ix++) {
-    const speed = ix === 3 ? 15.5 : 13.4;
-    for (let iz = 0; iz < CITY.zs.length - 1; iz++) {
-      addPair(cityNodes[iz][ix], cityNodes[iz + 1][ix], 2.0, speed, "city");
-    }
-  }
-
-  /* ---------- ring road ---------- */
-  const ringNode = (x: number, z: number): number => getNode(x, z, STOP_RING, true);
-  const ringSpeed = RING.speed;
-  const ringLane = RING.lane;
-
-  const north = [RING.xMin, ...RING_JUNCTIONS.north, RING.xMax].map((x) => ringNode(x, RING.zMin));
-  const south = [RING.xMin, ...RING_JUNCTIONS.south, RING.xMax].map((x) => ringNode(x, RING.zMax));
-  const east = [RING.zMin, ...RING_JUNCTIONS.east, RING.zMax].map((z) => ringNode(RING.xMax, z));
-  const west = [RING.zMin, ...RING_JUNCTIONS.west, RING.zMax].map((z) => ringNode(RING.xMin, z));
-
-  for (let i = 0; i < north.length - 1; i++) addPair(north[i], north[i + 1], ringLane, ringSpeed, "ring");
-  for (let i = 0; i < south.length - 1; i++) addPair(south[i], south[i + 1], ringLane, ringSpeed, "ring");
-  for (let i = 0; i < east.length - 1; i++) addPair(east[i], east[i + 1], ringLane, ringSpeed, "ring");
-  for (let i = 0; i < west.length - 1; i++) addPair(west[i], west[i + 1], ringLane, ringSpeed, "ring");
-
-  /* ---------- connectors ---------- */
-  const xIndex: Record<number, number> = {};
-  CITY.xs.forEach((x, i) => (xIndex[x] = i));
-  const zIndex: Record<number, number> = {};
-  CITY.zs.forEach((z, i) => (zIndex[z] = i));
-
-  for (const x of RING_JUNCTIONS.north) {
-    const c = cityNodes[0][xIndex[x]];
-    const r = ringNode(x, RING.zMin);
-    addPair(c, r, 2.0, 16.5, "connector");
-  }
-  for (const x of RING_JUNCTIONS.south) {
-    const c = cityNodes[CITY.zs.length - 1][xIndex[x]];
-    const r = ringNode(x, RING.zMax);
-    addPair(c, r, 2.0, 16.5, "connector");
-  }
-  for (const z of RING_JUNCTIONS.east) {
-    const c = cityNodes[zIndex[z]][CITY.xs.length - 1];
-    const r = ringNode(RING.xMax, z);
-    addPair(c, r, 2.0, 16.5, "connector");
-  }
-  for (const z of RING_JUNCTIONS.west) {
-    const c = cityNodes[zIndex[z]][0];
-    const r = ringNode(RING.xMin, z);
-    addPair(c, r, 2.0, 16.5, "connector");
-  }
-
-  return { nodes, edges, cityNodes };
+  return { nodes, edges, roads };
 }
 
 const MAX_CARS = 74;
@@ -323,6 +294,7 @@ const halves = (a: TrafficCar, b: TrafficCar): number => (a.vehicle.spec.length 
 export class TrafficSystem {
   readonly nodes: TrafficNode[];
   readonly edges: TrafficEdge[];
+  readonly roads: Network["roads"];
   readonly cars: TrafficCar[] = [];
   private rng: () => number;
   private readonly fleet: Fleet;
@@ -343,6 +315,7 @@ export class TrafficSystem {
     const net = buildNetwork();
     this.nodes = net.nodes;
     this.edges = net.edges;
+    this.roads = net.roads;
     this.cityEdgeIds = this.edges
       .filter((e) => e.kind !== "connector")
       .map((e) => e.id);
@@ -419,9 +392,7 @@ export class TrafficSystem {
     }
     if (!ok) return null;
 
-    const lane = edge.lane;
-    const px = edge.x0 + edge.dx * s - edge.dz * lane;
-    const pz = edge.z0 + edge.dz * s + edge.dx * lane;
+    const mid = along(edge, s), px = mid.x - mid.dz * edge.lane, pz = mid.z + mid.dx * edge.lane;
     if (this.spawnAvoid) {
       const adx = px - this.spawnAvoid.x;
       const adz = pz - this.spawnAvoid.z;
@@ -447,21 +418,17 @@ export class TrafficSystem {
 
   /**
    * Seed the map with active traffic, ensuring immediate two-way flow along
-   * Ocean Avenue and Downtown so cars are cruising past from frame one.
+   * Ocean Drive and Downtown so cars are cruising past from frame one.
    */
   spawnInitial(count = 62, focus?: { x: number; z: number }): void {
     this.targetCount = count;
     // Small safety bubble just around the player's parked car.
     this.spawnAvoid = focus ? { x: focus.x, z: focus.z, r: 11 } : null;
 
-    // Seed visible Ocean Avenue & Downtown edges first so the opening scene is lively.
+    // Seed visible Ocean Drive & Downtown edges first so the opening scene is lively.
     for (const e of this.edges) {
       if (this.cars.length >= 10) break;
-      const onOceanAve = Math.abs(e.x0 - -330) < 1 && Math.abs(e.x1 - -330) < 1 && e.mz > -20 && e.mz < 240;
-      const onNearCross = Math.abs(e.z0 - 150) < 1 && Math.abs(e.z1 - 150) < 1 && e.mx < -100;
-      if (onOceanAve || onNearCross) {
-        this.spawnOnEdge(e);
-      }
+      if (focus && e.kind === "city" && Math.hypot(e.mx - focus.x, e.mz - focus.z) < 170) this.spawnOnEdge(e);
     }
 
     let guard = 0;
@@ -528,17 +495,17 @@ export class TrafficSystem {
 
   /** Green light, and nobody inside whose path we would cut across. */
   private mayEnter(car: TrafficCar, node: TrafficNode, next: TrafficEdge, toLine: number): boolean {
-    const e = car.edge, axis: Axis = Math.abs(e.dz) > 0.5 ? "ns" : "ew";
+    const e = car.edge, axis = axisOf(e);
     if (node.ix >= 0) {
       const light = lightFor(node.ix, node.iz, axis);
       if (light === "red" || (light === "amber" && toLine > car.speed * 0.8 + 1)) return false;
     }
     // Something is lying in the junction: drivers go through one at a time.
     if (node.users.length > 0 && this.littered(node)) return false;
-    const left = (f: TrafficEdge, t: TrafficEdge): boolean => t.dx * f.dz - t.dz * f.dx > 0.5;
+    const left = (f: TrafficEdge, t: TrafficEdge): boolean => t.dx * f.ez - t.dz * f.ex > 0.5;
     return node.users.every((u) => {
       const to = u.turn ? u.turn.next : u.plannedNext;
-      return to !== null && to !== next && Math.abs(u.edge.dx * e.dz - u.edge.dz * e.dx) < 0.3 && !left(e, next) && !left(u.edge, to);
+      return to !== null && to !== next && Math.abs(u.edge.ex * e.ez - u.edge.ez * e.ex) < 0.3 && !left(e, next) && !left(u.edge, to);
     });
   }
 
@@ -587,7 +554,7 @@ export class TrafficSystem {
   /** Is the light at the end of this road against them? */
   private held(car: TrafficCar): boolean {
     const e = car.edge, n = this.nodes[e.b];
-    return car.state === "edge" && n.ix >= 0 && lightFor(n.ix, n.iz, Math.abs(e.dz) > 0.5 ? "ns" : "ew") !== "green";
+    return car.state === "edge" && n.ix >= 0 && lightFor(n.ix, n.iz, axisOf(e)) !== "green";
   }
 
   /**
@@ -660,10 +627,13 @@ export class TrafficSystem {
   /** Point and heading `d` metres further along the car's lane (negative = behind). */
   private route(car: TrafficCar, d: number): { x: number; z: number; dx: number; dz: number } {
     const e = car.edge, t = car.turn;
-    if (car.state === "edge" || !t) return { x: car.px() + e.dx * d, z: car.pz() + e.dz * d, dx: e.dx, dz: e.dz };
+    if (car.state === "edge" || !t) {
+      if (e.path) return car.lane(d);
+      return { x: car.px() + e.dx * d, z: car.pz() + e.dz * d, dx: e.dx, dz: e.dz };
+    }
     const at = t.dist + d;
     if (at > t.length) return { x: t.p3.x + t.next.dx * (at - t.length), z: t.p3.z + t.next.dz * (at - t.length), dx: t.next.dx, dz: t.next.dz };
-    if (at < 0) return { x: t.p0.x + e.dx * at, z: t.p0.z + e.dz * at, dx: e.dx, dz: e.dz };
+    if (at < 0) return { x: t.p0.x + e.ex * at, z: t.p0.z + e.ez * at, dx: e.ex, dz: e.ez };
     const p = bezier(t.p0, t.p1, t.p2, t.p3, at / t.length), g = bezierTangent(t.p0, t.p1, t.p2, t.p3, at / t.length), l = Math.hypot(g.x, g.z) || 1;
     return { x: p.x, z: p.z, dx: g.x / l, dz: g.z / l };
   }
@@ -715,7 +685,7 @@ export class TrafficSystem {
     const free = hit.gap - keep, limit = free > 0.15 ? Math.sqrt(2 * 5 * free) : 0;
 
     // Queueing at a red light is not being stuck, and neither is waiting for the car in front.
-    const red = onEdge && hit.h.driven && this.nodes[e.b].ix >= 0 && e.sMax - car.s < 30 && lightFor(this.nodes[e.b].ix, this.nodes[e.b].iz, Math.abs(e.dz) > 0.5 ? "ns" : "ew") !== "green";
+    const red = onEdge && hit.h.driven && this.nodes[e.b].ix >= 0 && e.sMax - car.s < 30 && lightFor(this.nodes[e.b].ix, this.nodes[e.b].iz, axisOf(e)) !== "green";
     if (car.speed < 0.4 && !moving && !red && lead > hit.gap) car.stuck += dt;
     const patience = !vehicle ? PATIENCE.person : hit.h.driven ? PATIENCE.driven : PATIENCE.car;
     if (car.stuck > patience && think && car.back <= 0) this.goRound(car, hit, hazards);
@@ -725,11 +695,11 @@ export class TrafficSystem {
   /** Pick the smallest swerve that clears the obstacle and leaves everyone else room. */
   private goRound(car: TrafficCar, hit: Sighting, hazards: readonly RoadHazard[]): void {
     const { hl, hw } = size(car), e = car.edge, onEdge = car.state === "edge";
-    const half = e.kind === "ring" ? 9.6 : 7.6;
+    const half = e.half - (e.kind === "ring" ? 1.4 : 0.4);
     const length = Math.max(0, hit.gap) + 2 * (hit.h.hl ?? hit.h.radius) + hl + 5;
     for (let k = 1.2; k < 8; k += 0.4) for (const side of [-1, 1]) {
       const to = side * k, lat = e.lane + to;
-      if (onEdge && Math.abs(lat) + hw > half) continue;
+      if (onEdge && (Math.abs(lat) + hw > half || (e.strip > 0 && lat - hw < e.strip + 0.25))) continue;
       const block = this.scan(car, to, hl * 0.4, hl + length, hazards, SIDE_ROOM + (onEdge ? -0.08 : 0.05), PULL_OUT);
       if (block) continue;
       if (onEdge && lat - hw < 0.4 && !this.oncomingClear(car, lat, length)) continue;
@@ -929,7 +899,7 @@ export class TrafficSystem {
 
     // Slow down smoothly for a real corner.
     if (car.reserved && car.plannedNext) {
-      const dot = clamp(e.dx * car.plannedNext.dx + e.dz * car.plannedNext.dz, -1, 1);
+      const dot = clamp(e.ex * car.plannedNext.dx + e.ez * car.plannedNext.dz, -1, 1);
       const angle = Math.acos(dot);
       if (angle > 0.48 && distToNode < node.radius + 32) target = Math.min(target, 7.6);
     }
@@ -964,14 +934,14 @@ export class TrafficSystem {
     const maxS = e.sMax;
     if (this.reverse(car, dt)) return;
     car.s = Math.min(maxS, car.s + car.speed * dt);
-    const before = car.yaw;
-    car.yaw = dampAngle(car.yaw, Math.atan2(e.dx, e.dz) - this.shift(car, dt), 8, dt);
+    const before = car.yaw, mid = car.lane();
+    car.yaw = dampAngle(car.yaw, Math.atan2(mid.dx, mid.dz) - this.shift(car, dt), 8, dt);
 
     const v = car.vehicle;
     const bend = car.speed > 0.5 ? Math.atan2(Math.sin(car.yaw - before), Math.cos(car.yaw - before)) / (car.speed * dt) : 0;
     v.steerAngle += (clamp(Math.atan(v.spec.wheelBase * bend), -0.55, 0.55) - v.steerAngle) * Math.min(1, 7 * dt);
-    v.x = car.px() - e.dz * car.off;
-    v.z = car.pz() + e.dx * car.off;
+    v.x = mid.x - mid.dz * car.off;
+    v.z = mid.z + mid.dx * car.off;
     v.yaw = car.yaw;
     v.speed = car.speed;
 
@@ -1019,11 +989,11 @@ export class TrafficSystem {
       z: next.z0 + next.dz * next.sMin + next.dx * laneNext,
     };
 
-    const dot = clamp(from.dx * next.dx + from.dz * next.dz, -1, 1);
+    const dot = clamp(from.ex * next.dx + from.ez * next.dz, -1, 1);
     const angle = Math.acos(dot);
     const sharp = angle > 0.48;
-    const k = sharp ? Math.max(2.6, this.nodes[from.b].radius * 0.62) : Math.max(2.0, from.len * 0.08);
-    const p1 = { x: p0.x + from.dx * k, z: p0.z + from.dz * k };
+    const k = sharp ? Math.max(2.6, this.nodes[from.b].radius * 0.62) : clamp(from.len * 0.08, 2, 9);
+    const p1 = { x: p0.x + from.ex * k, z: p0.z + from.ez * k };
     const p2 = { x: p3.x - next.dx * k, z: p3.z - next.dz * k };
 
     let length = 0;
@@ -1041,8 +1011,8 @@ export class TrafficSystem {
     car.state = "turn";
     car.plannedNext = null;
     car.reserveTimer = 0;
-    car.vehicle.x = p0.x - from.dz * car.off;
-    car.vehicle.z = p0.z + from.dx * car.off;
+    car.vehicle.x = p0.x - from.ez * car.off;
+    car.vehicle.z = p0.z + from.ex * car.off;
     car.vehicle.yaw = car.yaw;
     car.vehicle.speed = car.speed;
   }

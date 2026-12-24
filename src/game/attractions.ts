@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { PIER } from "./layout";
+import { PIER, SUMMIT } from "./layout";
 import { makeSignMaterial, type ArtLibrary } from "./textures";
 import { terrainHeight } from "./terrain";
 
@@ -106,10 +106,10 @@ export function buildAttractions(parent: THREE.Object3D, art: ArtLibrary): Attra
   {
     const pileParts: THREE.BufferGeometry[] = [];
     const pilePositions: Array<[number, number]> = [];
-    for (let x = -426; x >= -554; x -= 16) {
+    for (let x = PIER.deckX0 - 12; x >= -554; x -= 16) {
       pilePositions.push([x, zc - PIER.halfW + 0.5], [x, zc + PIER.halfW - 0.5]);
     }
-    pilePositions.push([-414, zc - PIER.rampHalfW + 0.3], [-414, zc + PIER.rampHalfW - 0.3]);
+    pilePositions.push([PIER.deckX0 - 0.4, zc - PIER.rampHalfW + 0.3], [PIER.deckX0 - 0.4, zc + PIER.rampHalfW - 0.3]);
     for (const [x, z] of pilePositions) {
       const bottom = Math.min(terrainHeight(x, z), PIER.deckY) - 0.4;
       const top = PIER.deckY - 0.05;
@@ -153,7 +153,7 @@ export function buildAttractions(parent: THREE.Object3D, art: ArtLibrary): Attra
     pier.add(rails);
 
     // A few lamps on the deck.
-    for (let x = -444; x >= -544; x -= 22) {
+    for (let x = PIER.deckX0 - 16; x >= -544; x -= 22) {
       for (const sz of [-1, 1]) {
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 2.6, 6), steel);
         post.position.set(x, PIER.deckY + 1.3, zc + sz * (PIER.halfW - 0.55));
@@ -170,10 +170,10 @@ export function buildAttractions(parent: THREE.Object3D, art: ArtLibrary): Attra
 
   // Entrance arch with sign.
   {
-    const archX = -405.5;
+    const archX = PIER.deckX0 - 4;
     for (const sz of [-1, 1]) {
       const post = new THREE.Mesh(new RoundedBoxGeometry(0.65, 8.2, 0.65, 2, 0.12), cream);
-      post.position.set(archX, 4.1, zc + sz * 6.3);
+      post.position.set(archX, 4.1, zc + sz * (PIER.halfW - 0.1));
       post.castShadow = true;
       pier.add(post);
     }
@@ -290,8 +290,8 @@ export function buildAttractions(parent: THREE.Object3D, art: ArtLibrary): Attra
   /*  Hillside sign                                                    */
   /* ================================================================ */
   {
-    const signX = -238;
-    const signZ = -423;
+    const signX = 60;
+    const signZ = -452;
     const h = terrainHeight(signX, signZ);
     const sign = new THREE.Mesh(
       new THREE.PlaneGeometry(116, 30),
@@ -317,8 +317,8 @@ export function buildAttractions(parent: THREE.Object3D, art: ArtLibrary): Attra
   /*  Crestline Observatory + radio mast                               */
   /* ================================================================ */
   {
-    const ox = -372;
-    const oz = -520;
+    const ox = SUMMIT.x - 14;
+    const oz = SUMMIT.z - 8;
     const oy = terrainHeight(ox, oz);
     const obs = new THREE.Group();
     obs.position.set(ox, oy, oz);
@@ -342,7 +342,7 @@ export function buildAttractions(parent: THREE.Object3D, art: ArtLibrary): Attra
     obs.add(entrance);
     parent.add(obs);
 
-    const mx = 318;
+    const mx = 330;
     const mz = -505;
     const my = terrainHeight(mx, mz);
     const mast = new THREE.Group();

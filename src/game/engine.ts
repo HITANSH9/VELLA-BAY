@@ -6,10 +6,10 @@ import { FIST, animateCharacter, createCharacterRig, type CharacterRig } from ".
 import { stepCar } from "./driving";
 import { EffectsSystem, type SkidEnd } from "./effects";
 import { HAZE } from "./environment";
-import { PIER, RING, SPAWN, WORLD_BOUNDS, isFirmAt, isRoadAt, SHOP, VENUES, shopAt, venueLocal, type VenueId } from "./layout";
+import { PIER, SPAWN, blockNear, districtAt, isPark, streetAt, WORLD_BOUNDS, isFirmAt, isRoadAt, SHOP, VENUES, shopAt, venueLocal, type VenueId } from "./layout";
 import { dishGeometry, dishMaterial, sliceGeometry } from "./dishes";
 import { EATERIES, ENERGY_MAX, ENERGY_PACE, FED_MAX, MEAL, RECOVER, type Dish, type DishId } from "./food";
-import { setMapFootprints, streetAt } from "./mapcanvas";
+import { setMapFootprints } from "./mapcanvas";
 import { LOSE_SIGHT, POLICE, NpcSystem, type Agent, type Box, type Hitter, type NpcDialogue, type NpcEvent } from "./npcs";
 import { PickupSystem } from "./pickups";
 import { PostFX, type Quality } from "./postfx";
@@ -2468,7 +2468,7 @@ export class OpenWorldGame {
   private reroute(): void {
     if (!this.waypoint) return;
     const x = this.car ? this.car.x : this.pos.x, z = this.car ? this.car.z : this.pos.z;
-    this.route = findRoute(this.traffic.nodes, this.traffic.edges, x, z, this.waypoint.x, this.waypoint.z);
+    this.route = findRoute(this.traffic.roads.nodes, this.traffic.roads.edges, x, z, this.waypoint.x, this.waypoint.z);
   }
 
   private navigate(dt: number): void {
@@ -2672,18 +2672,9 @@ export class OpenWorldGame {
 
   locationAt(x: number, z: number): string {
     if (pierSurfaceY(x, z) !== null) return "Pier 21";
-    if (x < -338) return z > 560 ? "Sunset Flats" : z < -250 ? "Crestline Coast" : "Vesper Beach";
-    if (z < RING.zMin) return x > 560 ? "Mesa Verde" : "Crestline Hills";
-    if (z > RING.zMax) return x > 620 ? "Mesa Verde" : "Sunset Flats";
-    if (x > RING.xMax) return "Mesa Verde";
-    if (Math.abs(x + 165) < 47 && Math.abs(z - 95) < 47) return "Laurel Park";
-    if (Math.abs(x - 165) < 47 && Math.abs(z - 205) < 47) return "Palm Grove";
-    if (Math.abs(x - 275) < 47 && Math.abs(z - 315) < 47) return "Marina Green";
-    if (z > 260) return x > 330 ? "Marina District" : "Southbank";
-    if (x > 330) return "Eastgate";
-    if (x > 110) return "Eastside";
-    if (x > -110) return z < -70 ? "Midtown" : z < 150 ? "Downtown Vela" : "Midtown South";
-    return z < 40 ? "Laurel Heights" : "Civic Quarter";
+    const b = blockNear(x, z);
+    if (b && isPark(b.kind) && Math.abs(x - b.cx) < b.hx && Math.abs(z - b.cz) < b.hz) return b.kind === "laurel" ? "Laurel Park" : "Palm Grove";
+    return districtAt(x, z);
   }
 
   dispose(): void {

@@ -1,6 +1,5 @@
 import { EATERIES } from "./food";
-import { CITY, VENUES, type Venue } from "./layout";
-import { AVENUES, STREETS } from "./mapcanvas";
+import { AVENUES, STREETS, XS, ZS, VENUES, type Venue } from "./layout";
 
 /** What the people of Vela Bay say, and how they decide what to say to the player. */
 
@@ -72,7 +71,7 @@ const near = (v: number, list: readonly number[], names: readonly string[]): str
 function whereabouts(v: Venue, x: number, z: number): string {
   const d = Math.hypot(v.x - x, v.z - z), blocks = Math.round(d / 110);
   const far = d < 45 ? "right over there" : blocks <= 1 ? "a block that way" : `${["two", "three", "four", "five", "six"][blocks - 2] ?? blocks} blocks that way`;
-  return `on ${near(v.z, CITY.zs, STREETS)} by ${near(v.x, CITY.xs, AVENUES)}, ${far}`;
+  return `on ${near(v.z, ZS, STREETS)} by ${near(v.x, XS, AVENUES)}, ${far}`;
 }
 
 const closest = (kind: Venue["kind"], x: number, z: number): Venue =>

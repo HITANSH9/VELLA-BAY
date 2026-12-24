@@ -1,7 +1,6 @@
 import * as THREE from "three";
 import { GeoBucket, rgb } from "./geo";
-import { BLOCK_KINDS, CITY, KERB, PIER, RING, RING_JUNCTIONS } from "./layout";
-import { AVENUES, STREETS } from "./mapcanvas";
+import { AVENUES, BLOCKS, HIGHWAY, HIGHWAY_EXITS, JUNCTIONS, KERB, STREETS, isPark, isRoadAt, kerbAt } from "./layout";
 import type { PoolItem, PoolPart } from "./pools";
 import { groundY } from "./terrain";
 
@@ -11,9 +10,9 @@ import { groundY } from "./terrain";
  */
 
 const SHEET = 2048;
-/** Cell sizes in pixels: square plates, street-name blades, ring road boards. */
+/** Cell sizes in pixels: square plates, street-name blades, highway boards. */
 const PLATE = 256, BLADE = { w: 512, h: 128 }, BOARD = { w: 292, h: 190 };
-const BLADES_Y = PLATE * 2, BOARDS_Y = BLADES_Y + BLADE.h * 4;
+const BLADES_Y = PLATE * 2, BOARDS_Y = BLADES_Y + BLADE.h * 5;
 
 export type Plate = "stop" | "limit30" | "limit35" | "limit50" | "noPark" | "crossing" | "parking" | "hospital" | "yield" | "left" | "right" | "noUTurn" | "signals" | "back" | "backRound" | "backDiamond";
 const PLATES: readonly Plate[] = ["stop", "limit30", "limit35", "limit50", "noPark", "crossing", "parking", "hospital", "yield", "left", "right", "noUTurn", "signals", "back", "backRound", "backDiamond"];
@@ -308,28 +307,18 @@ export interface Signs {
   street(iz: number): [number, number];
 }
 
-/** What lies in each direction round the ring. */
-const NORTH = ["Laurel Heights", "Downtown", "Eastside", "Eastgate"], SOUTH = ["Southbank", "Civic Quarter", "Marina", "Marina"];
-const EAST = ["Eastgate North", "Eastgate", "Quarry Yards"], WEST = ["Vesper Beach", "Pier 21", "Beach South"];
-
-/** Boards on the ring, one before each turning in both directions. */
+/** Boards on the highway, one before each turning in both directions. */
 function ringBoards(): Array<{ board: Board; x: number; z: number; rot: number }> {
-  const out: Array<{ board: Board; x: number; z: number; rot: number }> = [];
-  const sides = [
-    { at: RING_JUNCTIONS.north, names: NORTH, along: "x", fixed: RING.zMin, inner: 1, roads: CITY.xs, label: AVENUES, before: "Vesper Beach", after: "Mesa Verde" },
-    { at: RING_JUNCTIONS.south, names: SOUTH, along: "x", fixed: RING.zMax, inner: -1, roads: CITY.xs, label: AVENUES, before: "Vesper Beach", after: "Mesa Verde" },
-    { at: RING_JUNCTIONS.east, names: EAST, along: "z", fixed: RING.xMax, inner: -1, roads: CITY.zs, label: STREETS, before: "Crestline", after: "Sunset Flats" },
-    { at: RING_JUNCTIONS.west, names: WEST, along: "z", fixed: RING.xMin, inner: 1, roads: CITY.zs, label: STREETS, before: "Crestline", after: "Sunset Flats" },
-  ] as const;
-  for (const s of sides) s.at.forEach((j, i) => {
+  const out: Array<{ board: Board; x: number; z: number; rot: number }> = [], exits = [...HIGHWAY_EXITS].sort((a, b) => a.s - b.s);
+  exits.forEach((e, i) => {
     for (const dir of [1, -1]) {
-      const fx = s.along === "x" ? dir : 0, fz = s.along === "z" ? dir : 0, rx = -fz, rz = fx;
-      // The city is on the inside; is that the driver's left?
-      const ix = s.along === "z" ? s.inner : 0, iz = s.along === "x" ? s.inner : 0, left = ix * rx + iz * rz < 0;
-      const on = s.names[i + dir] ?? (dir > 0 ? s.after : s.before), k = j - dir * 47;
-      const board: Board = { ahead: on === s.names[i] ? (dir > 0 ? s.after : s.before) : on, side: s.names[i], street: s.label[(s.roads as readonly number[]).indexOf(j)], left };
-      const off = RING.halfW + 3.4, x = (s.along === "x" ? k : s.fixed) + rx * off, z = (s.along === "z" ? k : s.fixed) + rz * off;
-      out.push({ board, x, z, rot: Math.atan2(-fx, -fz) });
+      const p = HIGHWAY.at(e.s - dir * 47), fx = p.dx * dir, fz = p.dz * dir, rx = -fz, rz = fx;
+      const left = (e.from.x - e.x) * rx + (e.from.z - e.z) * rz < 0;
+      let k = i + dir;
+      while (exits[k]?.name === e.name) k += dir;
+      const board: Board = { ahead: exits[k]?.name ?? "Vesper Beach", side: e.name, street: e.dir === "e" ? STREETS[e.from.iz] : AVENUES[e.from.ix], left };
+      const off = HIGHWAY.half + 3.4;
+      out.push({ board, x: p.x + rx * off, z: p.z + rz * off, rot: Math.atan2(-fx, -fz) });
     }
   });
   return out;
@@ -342,60 +331,59 @@ export function buildSigns(metal: THREE.Material, doorway: (x: number, z: number
   };
 
   /* --- along the kerb of every block, facing the lane beside it --- */
-  for (let r = 0; r < CITY.blockCZ.length; r++) for (let c = 0; c < CITY.blockCX.length; c++) {
-    const cx = CITY.blockCX[c], cz = CITY.blockCZ[r], kind = BLOCK_KINDS[r][c];
-    const busy = kind.startsWith("park") || kind === "mall" || kind === "arena" || kind === "hospital" || kind === "hotel";
+  BLOCKS.forEach(({ cx, cz, hx, hz, kind }, n) => {
+    const busy = isPark(kind) || kind === "mall" || kind === "arena" || kind === "hospital" || kind === "hotel" || kind === "civic";
     ([[0, 1], [0, -1], [1, 0], [-1, 0]] as const).forEach(([nx, nz], q) => {
-      // Traffic beside this kerb passes from t = +47 down to −47.
-      const fx = -nz, fz = nx, at = (t: number): [number, number] => [cx + nx * 45.9 + nz * t, cz + nz * 45.9 - nx * t];
-      const dice = (r * 31 + c * 17 + q * 7 + r * c * 5) % 12, fast = nx !== 0 ? cx + nx * 55 === 0 : cz + nz * 55 === 40;
+      // Traffic beside this kerb passes from positive t down to negative.
+      const depth = (nx ? hx : hz) - 1.1, k = (nx ? hz : hx) / 47;
+      const fx = -nz, fz = nx, at = (t: number): [number, number] => [cx + nx * depth + nz * t * k, cz + nz * depth - nx * t * k];
+      const dice = (n * 17 + q * 7 + n * q) % 12, [ex, ez] = at(0), fast = isRoadAt(ex + nx * 19, ez + nz * 19);
       if (dice % 3 === 0 || fast) plate(plates, fast ? "limit35" : "limit30", ...at(22.6), fx, fz);
       if (kind === "parking" && q % 2 === 0) plate(plates, "parking", ...at(5.4), fx, fz);
       else if (dice % 4 === 1 && !busy) plate(plates, "noPark", ...at(5.4), fx, fz);
-      if (busy && q % 2 === (r + c) % 2) plate(plates, "crossing", ...at(-22.4), fx, fz);
+      if (busy && q % 2 === n % 2) plate(plates, "crossing", ...at(-22.4), fx, fz);
       else if (dice === 5 || dice === 10) plate(plates, "signals", ...at(-17.2), fx, fz);
       if (kind === "hospital" && q > 1) plate(plates, "hospital", ...at(12), fx, fz);
       if (dice === 7 || dice === 2) plate(plates, "noUTurn", ...at(-37), fx, fz);
     });
-  }
+  });
 
   /* --- street names on a corner of every junction --- */
-  CITY.xs.forEach((x, ix) => CITY.zs.forEach((z, iz) => {
-    const px = x + (ix === CITY.xs.length - 1 ? -14.7 : 14.7), pz = z + (iz === CITY.zs.length - 1 ? -8.9 : 8.9);
-    if (!doorway(px, pz)) names.push({ x: px, y: KERB, z: pz, rot: 0, s: 1, cell: [...bladeUV(ix), ...bladeUV(AVENUES.length + iz)] });
-  }));
+  for (const j of JUNCTIONS) {
+    const spot = [[1, 1], [-1, 1], [1, -1], [-1, -1]].map(([sx, sz]) => [j.x + sx * (j.hx + 6.7), j.z + sz * (j.hz + 0.9)]).find(([x, z]) => kerbAt(x, z) > 0 && !doorway(x, z));
+    if (spot) names.push({ x: spot[0], y: KERB, z: spot[1], rot: 0, s: 1, cell: [...bladeUV(j.ix), ...bladeUV(AVENUES.length + j.iz)] });
+  }
 
-  /* --- where the city's roads meet the ring --- */
-  const out: Array<[number, number, number, number]> = [
-    ...RING_JUNCTIONS.north.map((x): [number, number, number, number] => [x, RING.zMin, 0, -1]),
-    ...RING_JUNCTIONS.south.map((x): [number, number, number, number] => [x, RING.zMax, 0, 1]),
-    ...RING_JUNCTIONS.east.map((z): [number, number, number, number] => [RING.xMax, z, 1, 0]),
-    ...RING_JUNCTIONS.west.map((z): [number, number, number, number] => [RING.xMin, z, -1, 0]),
-  ];
-  for (const [x, z, fx, fz] of out) {
-    const sx = x - fx * 16.6 - fz * 9.7, sz = z - fz * 16.6 + fx * 9.7;
+  /* --- where the city's roads meet the highway --- */
+  for (const e of HIGHWAY_EXITS) {
+    const fx = e.dir === "e" ? 1 : 0, fz = e.dir === "n" ? -1 : e.dir === "s" ? 1 : 0, w = e.half + 1.7;
+    const sx = e.x - fx * 16.6 - fz * w, sz = e.z - fz * 16.6 + fx * w;
     plate(plates, "stop", sx, sz, fx, fz, groundY(sx, sz));
   }
 
-  /* --- the ring itself: limits after each junction, arrows round the corners --- */
-  const pierSide = (x: number, z: number): boolean => x < -300 && Math.abs(z - PIER.z) < 12;
-  for (const [x, z, fx, fz] of out) for (const dir of [1, -1]) {
-    const ax = fz !== 0 ? dir : 0, az = fx !== 0 ? dir : 0, off = RING.halfW + 1.7;
-    const sx = x + ax * 38 - az * off, sz = z + az * 38 + ax * off;
-    if (!pierSide(sx, sz)) plate(plates, "limit50", sx, sz, ax, az, groundY(sx, sz));
+  /* --- the highway itself: limits after each junction, arrows round the bends --- */
+  const beside = (s: number, dir: number, off: number): [number, number, number, number] => {
+    const p = HIGHWAY.at(s);
+    return [p.x - p.dz * dir * off, p.z + p.dx * dir * off, p.dx * dir, p.dz * dir];
+  };
+  for (const s of [30, ...HIGHWAY_EXITS.map((e) => e.s), HIGHWAY.length - 30]) for (const dir of [1, -1]) {
+    const at = s + dir * 38;
+    if (at < 20 || at > HIGHWAY.length - 20) continue;
+    const [x, z, fx, fz] = beside(at, dir, HIGHWAY.half + 1.7);
+    if (!isRoadAt(x, z)) plate(plates, "limit50", x, z, fx, fz, groundY(x, z));
   }
-  for (const [x, ox] of [[RING.xMin, -1], [RING.xMax, 1]] as const) for (const [z, oz] of [[RING.zMin, -1], [RING.zMax, 1]] as const) {
-    const off = RING.halfW + 1.6;
-    for (const k of [-4, 3, 10]) {
-      // Coming along the top or bottom, and coming up or down the side.
-      const a: [number, number] = [x + ox * off, z - oz * k], b: [number, number] = [x - ox * k, z + oz * off];
-      plate(chevrons, ox * oz > 0 ? "left" : "right", ...a, ox, 0, groundY(...a));
-      plate(chevrons, ox * oz > 0 ? "right" : "left", ...b, 0, oz, groundY(...b));
-    }
+  for (let s = 30; s < HIGHWAY.length - 30; s += 14) {
+    const a = HIGHWAY.at(s - 9), b = HIGHWAY.at(s + 9), turn = a.dx * b.dz - a.dz * b.dx;
+    if (Math.abs(turn) < 0.15) continue;
+    // Positive: bends to the driver's right. The arrows stand on the outside, one for each direction.
+    const [x, z, fx, fz] = beside(s, turn > 0 ? -1 : 1, HIGHWAY.half + 1.7), w = turn > 0 ? -1 : 1;
+    if (isRoadAt(x, z)) continue;
+    plate(chevrons, turn > 0 ? "right" : "left", x, z, fx * w, fz * w, groundY(x, z));
+    plate(chevrons, turn > 0 ? "left" : "right", x + fx * 0.5, z + fz * 0.5, -fx * w, -fz * w, groundY(x, z));
   }
 
   const ring = ringBoards();
-  const boards: PoolItem[] = ring.map((b, i): PoolItem => ({ x: b.x, y: groundY(b.x, b.z), z: b.z, rot: b.rot, s: 1, cell: [...boardUV(i), ...plateUV("back")] })).filter((b) => !pierSide(b.x, b.z));
+  const boards: PoolItem[] = ring.map((b, i): PoolItem => ({ x: b.x, y: groundY(b.x, b.z), z: b.z, rot: b.rot, s: 1, cell: [...boardUV(i), ...plateUV("back")] })).filter((b) => !isRoadAt(b.x, b.z));
 
   /* --- shapes --- */
   const face = signMaterial(paintSheet(ring.map((b) => b.board)));

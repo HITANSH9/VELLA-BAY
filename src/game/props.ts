@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { GeoBucket, rgb, type RGB } from "./geo";
-import { BLOCK_KINDS, CITY, KERB, RING, RING_JUNCTIONS, VENUES, venueLocal } from "./layout";
+import { BLOCKS, BOARDWALK, HIGHWAY, HIGHWAY_EXITS, JUNCTIONS, KERB, PIER, SKYLINE, VENUES, inCanal, isRoadAt, venueLocal } from "./layout";
+import { groundY, terrainHeight } from "./terrain";
 import { InstancePool, type PoolItem, type PoolPart } from "./pools";
 import { lightFor, type Axis } from "./signals";
 import { buildSigns } from "./signs";
@@ -227,6 +228,12 @@ const shelterGeo = (): THREE.BufferGeometry => shape((g) => {
   g.box(0, 0.46, -0.32, 2.6, 0.06, 0.36, rgb("#8c6238"), { bottom: true });
 });
 
+const barrierGeo = (): THREE.BufferGeometry => shape((g) => {
+  const c = rgb("#a9b0b0");
+  for (const z of [-1.3, 1.3]) g.box(0, -0.3, z, 0.1, 1, 0.12, STEEL);
+  for (const [y, x] of [[0.42, 0.09], [0.6, 0.09], [0.51, 0.06]]) g.box(x, y, 0, 0.05, 0.12, 4.02, c, { bottom: true });
+});
+
 const escapeGeo = (): THREE.BufferGeometry => shape((g) => {
   const c = rgb("#23282a");
   g.box(0, 0, 0.55, 3, 0.05, 1.05, c, { bottom: true });
@@ -346,7 +353,7 @@ export interface PropInput {
 
 export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropField, input: PropInput, rnd: () => number): StreetSet {
   const lamps: PoolItem[] = [], signals: SignalSpot[] = [], hydrants: PoolItem[] = [], bins: PoolItem[] = [], mail: PoolItem[] = [];
-  const meters: PoolItem[] = [], news: PoolItem[] = [], benches: PoolItem[] = [...input.parkBenches], shelters: PoolItem[] = [];
+  const meters: PoolItem[] = [], news: PoolItem[] = [], barriers: PoolItem[] = [], benches: PoolItem[] = [...input.parkBenches], shelters: PoolItem[] = [];
   const trees: Array<{ x: number; z: number }> = [];
   const it = (x: number, z: number, rot: number, s = 1): PoolItem => ({ x, y: KERB, z, rot, s });
 
@@ -355,23 +362,25 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
     const [lx, lz] = venueLocal(v, x, z);
     return Math.abs(lx) < wide && lz > 0 && lz < 14;
   });
-  for (let r = 0; r < CITY.blockCZ.length; r++) {
-    for (let c = 0; c < CITY.blockCX.length; c++) {
-      const cx = CITY.blockCX[c], cz = CITY.blockCZ[r], kind = BLOCK_KINDS[r][c];
-      const leafy = kind === "industrial" ? 0.25 : kind === "downtown" ? 0.6 : 0.82;
-      for (const [nx, nz] of [[0, 1], [0, -1], [1, 0], [-1, 0]] as const) {
-        const rot = Math.atan2(nx, nz);
-        const p = (t: number, off = 45.9): [number, number] => [cx + nx * off + nz * t, cz + nz * off - nx * t];
-        const put = (list: PoolItem[], t: number, chance: number, off?: number, turn = 0): void => {
+  for (const { cx, cz, hx, hz, kind } of BLOCKS) {
+    const leafy = kind === "industrial" || kind === "yard" ? 0.25 : kind === "downtown" ? 0.6 : 0.82;
+    for (const [nx, nz] of [[0, 1], [0, -1], [1, 0], [-1, 0]] as const) {
+      const rot = Math.atan2(nx, nz), depth = nx ? hx : hz, side = nx ? hz : hx;
+      // One set of street furniture for roughly every ninety metres of kerb.
+      const sets = Math.max(1, Math.round(side / 47)), k = side / sets / 47;
+      for (let q = 0; q < sets; q++) {
+        const from = -side + ((q * 2 + 1) * side) / sets;
+        const p = (t: number, back = 1.1): [number, number] => [cx + nx * (depth - back) + nz * (from + t * k), cz + nz * (depth - back) - nx * (from + t * k)];
+        const put = (list: PoolItem[], t: number, chance: number, back?: number, turn = 0): void => {
           if (rnd() < chance) {
-            const [x, z] = p(t, off);
+            const [x, z] = p(t, back);
             if (!doorway(x, z)) list.push(it(x, z, rot + turn));
           }
         };
         put(lamps, -20, 1);
         put(lamps, 20, 1);
         for (const t of [-30, -9.5, 9.5, 30]) if (rnd() < leafy) {
-          const [x, z] = p(t + (rnd() - 0.5) * 2, 45.4);
+          const [x, z] = p(t + (rnd() - 0.5) * 2, 1.6);
           if (!doorway(x, z, 11)) trees.push({ x, z });
         }
         put(bins, -34, 0.55);
@@ -382,41 +391,48 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
         put(meters, 14.5, 0.6);
         put(meters, -4.6, 0.4);
         const mid = rnd();
-        if (mid < 0.14) put(shelters, 1.5, 1, 45.1);
-        else if (mid < 0.44) put(benches, 1.5, 1, 45.5, Math.PI);
+        if (kind === "canal" && nz) put(benches, 1.5, 0.8, 4.9);
+        else if (mid < 0.14) put(shelters, 1.5, 1, 1.9);
+        else if (mid < 0.44) put(benches, 1.5, 1, 1.5, Math.PI);
       }
     }
   }
 
-  // Promenade: benches face the sea, lamps lean over Ocean Avenue.
-  const clear = (z: number, m: number): boolean => RING_JUNCTIONS.west.every((j) => Math.abs(z - j) > CITY.halfRoad + m) && Math.abs(z - 205) > 7;
-  for (let z = -178; z < 486; z += 24) if (clear(z, 3) && Math.abs(z - 193) > 9) lamps.push(it(-339.2, z, Math.PI / 2));
-  for (let z = -170; z < 480; z += 28) if (clear(z, 4) && !doorway(-350.2, z, 9)) benches.push(it(-350.2, z, -Math.PI / 2));
-  for (let z = -156; z < 480; z += 56) if (clear(z, 4) && !doorway(-350.2, z)) bins.push(it(-350.2, z, 0));
-  // Ring road lighting on the outer shoulder.
-  for (let x = -360; x < 600; x += 48) {
-    lamps.push({ x, y: 0, z: RING.zMin - RING.halfW - 1.2, rot: 0, s: 1.1 }, { x, y: 0, z: RING.zMax + RING.halfW + 1.2, rot: Math.PI, s: 1.1 });
+  // Promenade: benches face the sea, lamps lean over Ocean Drive.
+  const clear = (z: number, m: number): boolean => Math.abs(z - PIER.z) > 7 + m && JUNCTIONS.every((j) => j.ix > 0 || Math.abs(z - j.z) > j.hz + m) && !inCanal(BOARDWALK.x0 - 2, z, m);
+  for (let z = BOARDWALK.z0 + 14; z < BOARDWALK.z1; z += 24) if (clear(z, 3) && Math.hypot(z - 158.5, 0) > 7) lamps.push(it(-339.2, z, Math.PI / 2));
+  for (let z = BOARDWALK.z0 + 22; z < BOARDWALK.z1; z += 28) if (clear(z, 1) && !doorway(-350.2, z, 9)) benches.push(it(-350.2, z, -Math.PI / 2));
+  for (let z = BOARDWALK.z0 + 36; z < BOARDWALK.z1; z += 56) if (clear(z, 1) && !doorway(-350.2, z)) bins.push(it(-350.2, z, 0));
+  // Highway lighting on the outer shoulder, away from the city.
+  for (let s = 40; s < HIGHWAY.length - 30; s += 50) {
+    const p = HIGHWAY.at(s), off = HIGHWAY.half + 1.2, x = p.x + p.dz * off, z = p.z - p.dx * off;
+    if (!isRoadAt(x, z)) lamps.push({ x, y: groundY(x, z) - 0.15, z, rot: Math.atan2(-p.dz, p.dx), s: 1.1 });
   }
-  for (let z = -216; z < 530; z += 48) {
-    lamps.push({ x: RING.xMax + RING.halfW + 1.2, y: 0, z, rot: -Math.PI / 2, s: 1.1 });
-    if (Math.abs(z - 205) > 14) lamps.push({ x: RING.xMin - RING.halfW - 1.2, y: 0, z, rot: Math.PI / 2, s: 1.1 });
+  // Steel barriers: on the outside of the mountain road, and wherever the highway bends towards a drop.
+  const rail = (path: typeof HIGHWAY, from: number, to: number, side: 1 | -1): void => {
+    for (let s = from; s < to; s += 4) {
+      const p = path.at(s + 2), off = (path.half + 0.9) * side, x = p.x - p.dz * off, z = p.z + p.dx * off;
+      if (HIGHWAY_EXITS.some((e) => Math.hypot(e.x - x, e.z - z) < 24) || (path === HIGHWAY && isRoadAt(x - p.dz * side * 3, z + p.dx * side * 3))) continue;
+      barriers.push({ x, y: p.y - 0.12, z, rot: Math.atan2(p.dx, p.dz), s: 1 });
+      for (const d of [-1.4, 0, 1.4]) field.add(x + p.dx * d, z + p.dz * d, 0.5, true);
+    }
+  };
+  for (let s = 26; s < SKYLINE.length - 24; s += 4) for (const side of [1, -1] as const) {
+    const p = SKYLINE.at(s), x = p.x - p.dz * side * 22, z = p.z + p.dx * side * 22;
+    if (p.y - terrainHeight(x, z) > 2.5) rail(SKYLINE, s, s + 3, side);
   }
 
   const signs = buildSigns(art.city.metal, doorway);
-  CITY.xs.forEach((x, ix) => CITY.zs.forEach((z, iz) => {
-    const legs: Array<[number, number, boolean]> = [
-      [0, 1, iz > 0 || (RING_JUNCTIONS.north as readonly number[]).includes(x)],
-      [0, -1, iz < CITY.zs.length - 1 || (RING_JUNCTIONS.south as readonly number[]).includes(x)],
-      [1, 0, ix > 0 || (RING_JUNCTIONS.west as readonly number[]).includes(z)],
-      [-1, 0, ix < CITY.xs.length - 1 || (RING_JUNCTIONS.east as readonly number[]).includes(z)],
-    ];
-    for (const [fx, fz, on] of legs) {
+  for (const j of JUNCTIONS) {
+    if (j.arms < 3) continue;
+    // Each entry: the way a driver is heading, and whether that road exists.
+    for (const [fx, fz, on] of [[0, 1, j.n], [0, -1, j.s], [1, 0, j.w], [-1, 0, j.e]] as const) {
       if (!on) continue;
       // Far right-hand corner as seen by the approaching driver.
-      const o = 10.2, rx = -fz, rz = fx;
-      signals.push({ x: x + (fx + rx) * o, y: KERB, z: z + (fz + rz) * o, rot: Math.atan2(-fx, -fz), s: 1, ix, iz, axis: fz !== 0 ? "ns" : "ew", cell: fz !== 0 ? signs.street(iz) : signs.avenue(ix) });
+      const sx = fx - fz, sz = fz + fx, x = j.x + sx * (j.hx + 2.2), z = j.z + sz * (j.hz + 2.2);
+      signals.push({ x, y: groundY(x, z), z, rot: Math.atan2(-fx, -fz), s: 1, ix: j.ix, iz: j.iz, axis: fz !== 0 ? "ns" : "ew", cell: fz !== 0 ? signs.street(j.iz) : signs.avenue(j.ix) });
     }
-  }));
+  }
 
   const metal = art.city.metal, trim = art.city.trim;
   const pools: InstancePool[] = [];
@@ -437,6 +453,7 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
   pool("news", newsGeo(), trim, news, 130, 0.42);
   pool("benches", benchGeo(), trim, benches, 170, 0.5);
   pool("shelters", shelterGeo(), metal, shelters, 230, 0.9, true, false, 2.6);
+  pool("barriers", barrierGeo(), metal, barriers, 420, 0);
   pool("escapes", escapeGeo(), metal, input.escapes, 210, 0);
   pool("tanks", tankGeo(), trim, input.tanks, 900, 0);
   pool("units", unitGeo(), metal, input.units, 420, 0, false);

@@ -1,5 +1,5 @@
 import { Color } from "three";
-import {BEACH_PAD_Y, HELIPADS, kerbAt} from "./layout";
+import { BEACH_PAD_Y, HELIPADS, HIGHWAY, PIER, SKYLINE, SUMMIT, inCanal, kerbAt } from "./layout";
 
 /**
  * Vela Bay — terrain, coastline, biome colours and seeded randomness.
@@ -114,42 +114,232 @@ export function waterlineX(z: number): number {
   return coastX(z) + 10;
 }
 
-function rawHills(x: number, z: number): number {
-  const n1 = fbm(x * 0.0042 + 3.1, z * 0.0042 - 1.7, 4);
-  const n2 = ridged(x * 0.0021 - 4.2, z * 0.0021 + 6.3, 4);
-  const n3 = fbm(x * 0.011 + 1.7, z * 0.011 + 8.2, 3);
+/* --- mountains: raised as sharp ridges, then worn down by rain --- */
 
-  let h = 5 + n1 * 10;
+/** The hills are worked out once on a grid; everything else asks the grid. */
+export const HILL_GRID = { x0: -1300, z0: -1300, step: 10, n: 261 } as const;
+let relief: Float32Array | null = null;
 
-  const north = sstep(295, 640, -z);
-  h += north * (32 + n2 * 150 + n3 * 22);
+/** Metres outside the loop of the highway and the beach; 0 inside. */
+function outside(x: number, z: number, ring: ReadonlyArray<readonly [number, number]>): number {
+  let inside = false, best = Infinity;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [ax, az] = ring[i], [bx, bz] = ring[j], dx = bx - ax, dz = bz - az;
+    if (az > z !== bz > z && x < ((bx - ax) * (z - az)) / (bz - az) + ax) inside = !inside;
+    const t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz), 0, 1);
+    best = Math.min(best, (ax + dx * t - x) ** 2 + (az + dz * t - z) ** 2);
+  }
+  return inside ? 0 : Math.sqrt(best);
+}
 
-  const east = sstep(645, 920, x);
-  h += east * (22 + ridged(x * 0.0033 + 1.2, z * 0.0033 - 2.8, 3) * 92 + n3 * 16);
+/** Gradient noise, about −1 … 1. Its creases run in every direction, unlike those of plain value noise. */
+function gnoise(x: number, z: number, seed: number): number {
+  const ix = Math.floor(x), iz = Math.floor(z), fx = x - ix, fz = z - iz, u = fx * fx * fx * (fx * (fx * 6 - 15) + 10), v = fz * fz * fz * (fz * (fz * 6 - 15) + 10);
+  const g = (i: number, j: number): number => {
+    const a = vnoise(ix + i, iz + j, seed) * Math.PI * 14;
+    return Math.cos(a) * (fx - i) + Math.sin(a) * (fz - j);
+  };
+  return lerp(lerp(g(0, 0), g(1, 0), u), lerp(g(0, 1), g(1, 1), u), v) * 1.5;
+}
 
-  const south = sstep(570, 920, z);
-  h += south * (12 + ridged(x * 0.003 + 9.1, z * 0.003 + 4.4, 3) * 70);
+/** Sharp crests that branch: each finer layer is strongest where the coarser one is already high. */
+function crests(x: number, z: number, seed: number): number {
+  const wx = x + 46 * gnoise(x * 0.006, z * 0.006, seed + 3), wz = z + 46 * gnoise(x * 0.006, z * 0.006, seed + 4);
+  let sum = 0, amp = 0.56, f = 0.0031, prev = 1, px = wx, pz = wz;
+  for (let i = 0; i < 6; i++) {
+    let n = Math.max(0, 1 - Math.abs(gnoise(px * f, pz * f, seed + i * 17)) * 1.25);
+    n *= n * prev;
+    sum += n * amp;
+    prev = Math.min(1, n * 1.9);
+    f *= 2.07;
+    amp *= 0.5;
+    // Turn each layer so they never line up.
+    [px, pz] = [px * 0.8 - pz * 0.6, px * 0.6 + pz * 0.8];
+  }
+  return sum;
+}
 
-  return Math.max(h, 0.6);
+function buildRelief(): Float32Array {
+  const { x0, z0, step, n } = HILL_GRID, h = new Float32Array(n * n), far = new Float32Array(n * n), lift = new Float32Array(n * n), hard = new Float32Array(n * n);
+  const ring: Array<readonly [number, number]> = [...HIGHWAY.pts.filter((_, i) => i % 2 === 0 || i === HIGHWAY.pts.length - 1).map((p) => [p.x, p.z] as const), [-640, 430], [-640, -258], [-345, -258]];
+  const east = new Float32Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = x0 + i * step, z = z0 + j * step, d = outside(x, z, ring), k = j * n + i;
+    far[k] = d;
+    if (d === 0 || x < coastX(z) - 10) {
+      far[k] = 0;
+      continue;
+    }
+    // Tall in the north, red tablelands in the east, low hills in the south.
+    const north = sstep(160, -330, z), dry = (east[k] = sstep(560, 760, x) * (1 - north)), c = crests(x, z, 23), rise = sstep(0, 260, d);
+    lift[k] = (0.25 + rise * lerp(lerp(0.42, 0.62, dry), 1.3, north)) * (0.45 + 1.7 * c);
+    // Soft and hard rock in patches: this is what bends the valleys.
+    hard[k] = 0.62 + 0.75 * fbm(x * 0.009, z * 0.009, 3, 2, 0.5, 71);
+    h[k] = d * 0.05 + 26 * c * rise + 5 * fbm(x * 0.03, z * 0.03, 3, 2, 0.5, 77);
+  }
+  carve(h, n, far, lift, hard);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i, x = x0 + i * step, z = z0 + j * step, d = far[k];
+    if (d === 0) {
+      h[k] = 0;
+      continue;
+    }
+    let y = h[k];
+    // Harder layers stand out as ledges in the tablelands.
+    if (east[k] > 0) {
+      const q = y / 21, f = q - Math.floor(q);
+      y = lerp(y, (Math.floor(q) + sstep(0.5, 0.95, f)) * 21, east[k] * 0.85);
+    }
+    // Broken rock on the crests.
+    y += sstep(20, 110, y) * 15 * (crests(x * 4.2, z * 4.2, 91) - 0.3);
+    // The shoulder of the mountain that Skyline Drive climbs.
+    if (x < 120 && z < -340 && z > -760) {
+      let sum = 0, all = 0, near = Infinity;
+      for (let q = 1; q < SKYLINE.pts.length; q += 3) {
+        const p = SKYLINE.pts[q], r = (p.x - x) ** 2 + (p.z - z) ** 2, m = 1 / (r + 500) ** 1.5;
+        sum += p.y * m;
+        all += m;
+        near = Math.min(near, r);
+      }
+      near = Math.sqrt(near);
+      y = lerp(sum / all + (y - 55) * 0.6 * sstep(8, 80, near), y, sstep(50, 200, near));
+    }
+    h[k] = Math.max(0, y) * sstep(12, 40, d);
+  }
+  return h;
 }
 
 /**
- * Terrain height (metres above sea level reference). The city basin is exactly 0
+ * Lifts the land and lets rivers cut it at the same time. Water is followed from every cell to the
+ * foot of the hills; the more of it collects, the deeper its bed. What is left between are ridges.
+ */
+function carve(h: Float32Array, n: number, far: Float32Array, lift: Float32Array, hard: Float32Array): void {
+  const N = n * n, full = new Float32Array(N), seen = new Uint8Array(N), order = new Int32Array(N), down = new Int32Array(N), area = new Float32Array(N), heap = new Int32Array(N + 1);
+  const DX = [-1, 1, 0, 0, -1, 1, -1, 1], DZ = [0, 0, -1, 1, -1, -1, 1, 1];
+  const STEPS = 34, STEEP = 19;
+  for (let round = 0; round < STEPS; round++) {
+    let size = 0, count = 0;
+    seen.fill(0);
+    const push = (k: number): void => {
+      let i = ++size;
+      while (i > 1 && full[heap[i >> 1]] > full[k]) {
+        heap[i] = heap[i >> 1];
+        i >>= 1;
+      }
+      heap[i] = k;
+    };
+    for (let k = 0; k < N; k++) {
+      const i = k % n, j = (k / n) | 0, edge = i === 0 || j === 0 || i === n - 1 || j === n - 1;
+      if (far[k] !== 0 && !edge) continue;
+      if (edge && far[k] !== 0) h[k] = Math.max(h[k], 70);
+      full[k] = h[k];
+      down[k] = k;
+      seen[k] = 1;
+      push(k);
+    }
+    // Lowest first, so that every cell comes after the one it drains into. Hollows fill up and spill over.
+    while (size) {
+      const k = heap[1], last = heap[size--];
+      let i = 1;
+      for (;;) {
+        let c = i * 2;
+        if (c > size) break;
+        if (c < size && full[heap[c + 1]] < full[heap[c]]) c++;
+        if (full[heap[c]] >= full[last]) break;
+        heap[i] = heap[c];
+        i = c;
+      }
+      heap[i] = last;
+      order[count++] = k;
+      const x = k % n, z = (k / n) | 0;
+      for (let q = 0; q < 8; q++) {
+        const a = x + DX[q], b = z + DZ[q];
+        if (a < 0 || b < 0 || a >= n || b >= n) continue;
+        const o = b * n + a;
+        if (seen[o]) continue;
+        seen[o] = 1;
+        down[o] = k;
+        full[o] = Math.max(h[o], full[k] + 0.01);
+        push(o);
+      }
+    }
+    // Take the steepest way down among the neighbours already lower.
+    area.fill(1);
+    for (let q = 0; q < count; q++) {
+      const k = order[q], x = k % n, z = (k / n) | 0;
+      if (down[k] === k) continue;
+      let best = 0;
+      for (let d = 0; d < 8; d++) {
+        const o = (z + DZ[d]) * n + x + DX[d], g = (full[k] - full[o]) / (d < 4 ? 1 : 1.414);
+        if (g > best) {
+          best = g;
+          down[k] = o;
+        }
+      }
+    }
+    for (let q = count - 1; q > 0; q--) if (down[order[q]] !== order[q]) area[down[order[q]]] += area[order[q]];
+    for (let q = 0; q < count; q++) {
+      const k = order[q], o = down[k];
+      if (o === k) continue;
+      const l = Math.abs(k - o) === 1 || Math.abs(k - o) === n ? 1 : 1.414, f = (0.34 * Math.sqrt(area[k])) / (l * hard[k]);
+      h[k] = Math.min((h[k] + lift[k] * 9.5 + f * h[o]) / (1 + f), h[o] + STEEP * l * hard[k]);
+    }
+    // Loose soil creeps and rounds things off a little.
+    for (let pass = 0; pass < (round === STEPS - 1 ? 2 : 1); pass++) {
+      full.set(h);
+      for (let k = n; k < N - n; k++) {
+        if (far[k] === 0) continue;
+        const i = k % n;
+        if (i === 0 || i === n - 1) continue;
+        const mean = (full[k - 1] + full[k + 1] + full[k - n] + full[k + n]) / 6 + (full[k - n - 1] + full[k - n + 1] + full[k + n - 1] + full[k + n + 1]) / 12;
+        h[k] += (mean - full[k]) * 0.42;
+      }
+    }
+  }
+}
+
+function hillsAt(x: number, z: number): number {
+  relief ??= buildRelief();
+  const { x0, z0, step, n } = HILL_GRID, u = clamp((x - x0) / step, 0, n - 1.001), v = clamp((z - z0) / step, 0, n - 1.001), i = Math.floor(u), j = Math.floor(v), fu = u - i, fv = v - j, k = j * n + i;
+  const a = relief[k], b = relief[k + 1], c = relief[k + n], d = relief[k + n + 1];
+  // The same two triangles the ground is drawn with.
+  return fu + fv < 1 ? a + (b - a) * fu + (c - a) * fv : d + (c - d) * (1 - fu) + (b - d) * (1 - fv);
+}
+
+/** How far the ground beside a country road lies below the tarmac. */
+const VERGE = 0.6;
+
+/**
+ * The ground without its roads: beside and under the highway and Skyline Drive it dips a little,
+ * and they lie on it with sloping shoulders.
+ */
+export function landHeight(x: number, z: number): number {
+  if (inCanal(x, z)) return -4.2;
+  let hills = x > -345 && x < 560 && z > -222 && z < 540 ? 0 : hillsAt(x, z);
+  const top = Math.hypot(x - SUMMIT.x, z - SUMMIT.z);
+  if (top < SUMMIT.r + 34) hills = lerp(SUMMIT.y, hills, sstep(SUMMIT.r, SUMMIT.r + 34, top));
+  const up = SKYLINE.near(x, z);
+  if (up && up.s > 12) hills = lerp(up.y - VERGE, hills, sstep(SKYLINE.half + 9, SKYLINE.half + 34, up.d));
+  const road = HIGHWAY.near(x, z);
+  if (road) hills = lerp(-VERGE * sstep(8, 26, Math.min(road.s, HIGHWAY.length - road.s)), hills, sstep(HIGHWAY.half + 9, HIGHWAY.half + 28, road.d));
+
+  // Down into the sea west of the coast: gently where there is sand, as a cliff where there are hills.
+  const cx = coastX(z);
+  return SEA_FLOOR * (1 - sstep(cx - 58, cx + 24, x)) + hills * (hills > 4 ? sstep(cx - 14, cx + 12, x) : sstep(cx - 58, cx + 24, x));
+}
+
+/**
+ * Terrain height in metres, country roads included. The city basin is exactly 0
  * so that roads, buildings and gameplay physics share a simple flat plain.
  */
 export function terrainHeight(x: number, z: number): number {
-  // Distance outside a large rounded-rectangle flat basin.
-  const dx = Math.max(-470 - x, 0, x - 650);
-  const dz = Math.max(-275 - z, 0, z - 575);
-  const dist = Math.hypot(dx, dz);
-  const flatness = 1 - sstep(0, 170, dist);
-  const hillFactor = 1 - flatness;
-  const hills = hillFactor > 0 ? rawHills(x, z) * hillFactor : 0;
-
-  // Drop into the sea west of the coastline.
-  const cx = coastX(z);
-  const landT = sstep(0, 1, (x - (cx - 58)) / 82);
-  return SEA_FLOOR + landT * (hills - SEA_FLOOR);
+  const land = landHeight(x, z);
+  let y = land;
+  for (const road of [HIGHWAY, SKYLINE]) {
+    const q = road.near(x, z);
+    if (q && q.d < road.half + 2.5) y = Math.max(y, lerp(q.y, land, clamp((q.d - road.half) / 2.5, 0, 1)));
+  }
+  return y;
 }
 
 /** Finite-difference terrain gradient (dx, dz). */
@@ -166,15 +356,9 @@ export function terrainSteepness(x: number, z: number): number {
 
 /** Elevation of the pier walking surface, or null when not over the pier. */
 export function pierSurfaceY(x: number, z: number): number | null {
-  const zc = 205;
-  if (x <= -402 && x >= -420 && Math.abs(z - zc) <= 4.6) {
-    const t = clamp((-402 - x) / 18, 0, 1);
-    return 1.6 * t;
-  }
-  if (x < -420 && x >= -556 && Math.abs(z - zc) <= 5.4) {
-    return 1.6;
-  }
-  return null;
+  const off = Math.abs(z - PIER.z);
+  if (x <= PIER.rampX0 && x >= PIER.rampX1 && off <= PIER.rampHalfW) return lerp(0.16, PIER.deckY, (PIER.rampX0 - x) / (PIER.rampX0 - PIER.rampX1));
+  return x < PIER.deckX0 && x >= PIER.deckX1 && off <= PIER.halfW ? PIER.deckY : null;
 }
 
 let padTop: number | null = null;
@@ -235,7 +419,7 @@ export function terrainColor(x: number, z: number, h: number, out: Color, slope 
     _mixA.copy(PAL.desertA).lerp(PAL.desertB, n2).lerp(PAL.mesa, sstep(30, 85, h) * 0.65);
     out.lerp(_mixA, desert);
   }
-  const rocky = Math.max(sstep(0.42, 0.95, slope), sstep(115, 200, h) * 0.85);
+  const rocky = Math.max(sstep(0.5, 0.92, slope + (n - 0.5) * 0.3), sstep(130, 230, h + (n - 0.5) * 60) * 0.85);
   if (rocky > 0) {
     _mixA.copy(PAL.rockA).lerp(PAL.rockB, n).lerp(PAL.rockLight, sstep(130, 220, h) * 0.7);
     out.lerp(_mixA, rocky * (1 - desert * 0.6));

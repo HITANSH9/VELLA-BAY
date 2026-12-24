@@ -1,5 +1,5 @@
 import { ChunkedGeo, WHITE, rgb, tintTo, type RGB, type V3 } from "./geo";
-import { KERB } from "./layout";
+import { KERB, SIDEWALK, type Block } from "./layout";
 import type { PoolItem } from "./pools";
 import { FACADES, SHOP, SIGN_NAMES, type FacadeStyle } from "./textures";
 
@@ -396,6 +396,49 @@ export class Builder {
     this.solid(r, y1 + 2.6);
   }
 
+  /** Detached house: rendered or timber walls under a tiled hip roof, with a porch facing the street. */
+  house(r: Rect, floors: number, street: "n" | "s"): void {
+    const style = this.pick(["stucco", "stucco", "deco", "brickTan", "brickRed"] as const), tint = mul(rgb(this.pick(WASHES[style] ?? WASHES.brick)), 0.92 + this.rnd() * 0.1);
+    const trim = tintTo(TRIM_BASE, this.pick(["#f0ebe0", "#f4f0e6", "#d6c8ac"])), h = 3.6, f = FACADES[style];
+    this.streetLevel(r, ALL_FRONT, style, tint, "home", h);
+    const top = floors > 1 ? this.storeys(style, r, KERB + h, 1, tint, ALL_FRONT) : KERB + h;
+    if (floors > 1) this.ledge(r, ALL_FRONT, KERB + h - 0.1, 0.2, 0.1, trim);
+    void f;
+    // Hip roof: four planes over a soffit that sticks out all round.
+    const o = 0.7, x0 = r.x0 - o, x1 = r.x1 + o, z0 = r.z0 - o, z1 = r.z1 + o, w = x1 - x0, d = z1 - z0, k = Math.min(w, d) / 2, up = k * 0.62, cx = (x0 + x1) / 2, cz = (z0 + z1) / 2;
+    const tile = rgb(this.pick(["#a85a3c", "#8f4a34", "#5d5a55", "#6f4a38", "#b56a45"])), dark = mul(tile, 0.8), g = this.geo.at("trim", cx, cz), y = top + 0.12;
+    g.box(cx, top - 0.06, cz, w, 0.18, d, trim, { bottom: true });
+    const a: V3 = w > d ? [x0 + k, y + up, cz] : [cx, y + up, z0 + k], b: V3 = w > d ? [x1 - k, y + up, cz] : [cx, y + up, z1 - k];
+    const A: V3 = [x0, y, z0], B: V3 = [x1, y, z0], C: V3 = [x1, y, z1], E: V3 = [x0, y, z1];
+    if (w > d) {
+      g.quad(E, C, b, a, 0, 0, w / 3, 2, dark, tile);
+      g.quad(B, A, a, b, 0, 0, w / 3, 2, dark, tile);
+      g.quad(A, E, a, a, 0, 0, d / 3, 2, dark, tile);
+      g.quad(C, B, b, b, 0, 0, d / 3, 2, dark, tile);
+    } else {
+      g.quad(A, E, b, a, 0, 0, d / 3, 2, dark, tile);
+      g.quad(C, B, a, b, 0, 0, d / 3, 2, dark, tile);
+      g.quad(E, C, b, b, 0, 0, w / 3, 2, dark, tile);
+      g.quad(B, A, a, a, 0, 0, w / 3, 2, dark, tile);
+    }
+    // Rows of tiles catch the light.
+    const px = cx + (this.rnd() - 0.5) * w * 0.3;
+    this.geo.at("plain", px, cz).box(px, y + up * 0.4, cz, 0.8, up * 0.6 + 1, 0.7, mul(rgb("#b7a48f"), 0.9), { uv: 12.8 });
+    const s = street === "s" ? 1 : -1, pz = (street === "s" ? r.z1 : r.z0) + s * 1;
+    g.box(cx, KERB + 2.75, pz, 3.4, 0.14, 2, trim, { bottom: true });
+    for (const q of [-1.5, 1.5]) g.box(cx + q, KERB, pz + s * 0.8, 0.16, 2.75, 0.16, trim);
+    this.solid(r, y + up * 0.6);
+  }
+
+  garage(r: Rect, street: "n" | "s"): void {
+    const cx = (r.x0 + r.x1) / 2, cz = (r.z0 + r.z1) / 2, w = r.x1 - r.x0, d = r.z1 - r.z0, s = street === "s" ? 1 : -1, c = rgb(this.pick(["#efe8da", "#e3d6c0", "#d9dfe0"]));
+    this.geo.at("plain", cx, cz).box(cx, KERB, cz, w, 2.7, d, c, { uv: 12.8, top: false });
+    const g = this.geo.at("trim", cx, cz), z = cz + (s * d) / 2;
+    g.box(cx, KERB + 2.7, cz, w + 0.4, 0.16, d + 0.4, rgb("#6a5a4c"), { bottom: true });
+    for (let k = 0; k < 5; k++) g.box(cx, KERB + 0.04 + k * 0.44, z, w - 0.8, 0.41, 0.07, rgb("#f4f1ea"));
+    this.solid(r, KERB + 2.8);
+  }
+
   /** Random split of a frontage into lots, measured in bays. */
   private split(total: number, min: number, max: number): number[] {
     const out: number[] = [];
@@ -413,18 +456,19 @@ export class Builder {
    * A classic perimeter block: continuous street frontage of individual
    * buildings around a courtyard, sometimes broken by an alley.
    */
-  perimeter(cx: number, cz: number, o: { floors: [number, number]; lots: [number, number]; styles?: readonly FacadeStyle[]; shops: number }): Rect[] {
-    const H = 40, D = 16, styles = o.styles ?? MASONRY;
+  perimeter({ cx, cz, hx, hz }: Block, o: { floors: [number, number]; lots: [number, number]; styles?: readonly FacadeStyle[]; shops: number }): Rect[] {
+    const D = 16, styles = o.styles ?? MASONRY, wide = Math.floor(((hx - SIDEWALK) * 2) / BAY + 0.02), deep = Math.floor(((hz - SIDEWALK) * 2 - D * 2) / BAY + 0.02);
+    const X = (wide * BAY) / 2, Z = (deep * BAY) / 2 + D;
     const gaps: Rect[] = [];
     const make = (r: Rect, faces: Faces): void => {
       const n = o.floors[0] + Math.floor(this.rnd() * (o.floors[1] - o.floors[0] + 1));
       this.walkup(r, n, this.pick(styles), faces, this.rnd() < o.shops ? "shops" : "home");
     };
     for (const row of ["n", "s"] as const) {
-      const lots = this.split(25, o.lots[0], o.lots[1]);
+      const lots = this.split(wide, o.lots[0], o.lots[1]);
       const gap = this.rnd() < 0.55 && lots.length > 3 ? 1 + Math.floor(this.rnd() * (lots.length - 2)) : -1;
-      const z0 = row === "n" ? cz - H : cz + H - D;
-      let x = cx - H;
+      const z0 = row === "n" ? cz - Z : cz + Z - D;
+      let x = cx - X;
       lots.forEach((n, i) => {
         const r: Rect = { x0: x, x1: x + n * BAY, z0, z1: z0 + D };
         x += n * BAY;
@@ -448,9 +492,9 @@ export class Builder {
       });
     }
     for (const col of ["w", "e"] as const) {
-      const x0 = col === "w" ? cx - H : cx + H - D;
-      let z = cz - H + D;
-      for (const n of this.split(15, o.lots[0], o.lots[1])) {
+      const x0 = col === "w" ? cx - X : cx + X - D;
+      let z = cz - Z + D;
+      for (const n of this.split(deep, o.lots[0], o.lots[1])) {
         make({ x0, x1: x0 + D, z0: z, z1: z + n * BAY }, { n: "party", s: "party", w: col === "w" ? "front" : "rear", e: col === "e" ? "front" : "rear" });
         z += n * BAY;
       }

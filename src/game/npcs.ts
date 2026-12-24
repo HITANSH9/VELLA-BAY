@@ -2,7 +2,7 @@ import * as THREE from "three";
 import type { ColliderGrid } from "./collision";
 import { Crowd, makeLook, type Look, type Prop } from "./crowd";
 import { Pose, cadence, stride } from "./gait";
-import { BLOCK_KINDS, CITY, PIER, RING, RING_JUNCTIONS, SPAWN, WALK_OFF, isPark, isRoadAt, SEATS, SHOP, VENUES, shopAt, venueWorld } from "./layout";
+import { BLOCKS, JUNCTIONS, KERB, LAKE, PARK_PATHS, PIER, SPAWN, TOWN, WALK_IN, blockNear, isPark, isRoadAt, kerbAt, SEATS, SHOP, VENUES, shopAt, venueWorld } from "./layout";
 import { EATERIES } from "./food";
 import { SAY, Voices, type Role } from "./talk";
 import { redTimeLeft, type Axis } from "./signals";
@@ -267,7 +267,6 @@ interface Posts {
   near(x: number, z: number, r: number, fn: (p: { x: number; z: number; r: number }) => void): void;
 }
 
-const BOARD_X = -342.2;
 const DOWNED: ReadonlySet<State> = new Set(["down", "up", "out"]);
 /** Too busy surviving to notice anything else. */
 const PANICKED: ReadonlySet<State> = new Set(["flee", "dive", "brawl", "chase", "aim", "hands", "cower", "tend"]);
@@ -305,57 +304,76 @@ function buildGraph(): { nodes: Node[]; parks: Array<{ x: number; z: number }> }
     nodes[a].links.push({ to: b, len, road, signal });
     nodes[b].links.push({ to: a, len, road, signal });
   };
-  const O = WALK_OFF, R = CITY.blockCZ.length, C = CITY.blockCX.length;
-  const corner: number[][][] = [];
-  for (let r = 0; r < R; r++) {
-    corner.push([]);
-    for (let c = 0; c < C; c++) {
-      const cx = CITY.blockCX[c], cz = CITY.blockCZ[r], kind = BLOCK_KINDS[r][c], busy = kind === "downtown" || kind === "towers" || kind === "midrise";
-      const mk = (sx: number, sz: number): number => add(cx + sx * O, cz + sz * O, "walk", Math.atan2(-sx, -sz), busy);
-      const q = [mk(-1, -1), mk(1, -1), mk(1, 1), mk(-1, 1)];
-      corner[r].push(q);
-      if (isPark(kind)) {
-        parks.push({ x: cx, z: cz });
-        const gate = [add(cx, cz - O, "park", 0), add(cx + O, cz, "park", -Math.PI / 2), add(cx, cz + O, "park", Math.PI), add(cx - O, cz, "park", Math.PI / 2)];
-        const ring = [[0, -12.8], [12.8, 0], [0, 12.8], [-12.8, 0]].map(([x, z]) => add(cx + x, cz + z, "park"));
-        for (let k = 0; k < 4; k++) {
-          link(q[k], gate[k]);
-          link(gate[k], q[(k + 1) % 4]);
-          link(gate[k], ring[k]);
-          link(ring[k], ring[(k + 1) % 4]);
-        }
-      } else for (let k = 0; k < 4; k++) link(q[k], q[(k + 1) % 4]);
-    }
+  const known = new Map<string, number>();
+  const busy = (x: number, z: number): boolean => ["downtown", "towers", "midrise", "civic"].includes(blockNear(x, z)?.kind ?? "");
+  /** One node per place, however many paths meet there. */
+  const place = (x: number, z: number, kind: Kind, inward = 0): number => {
+    const key = `${Math.round(x)}_${Math.round(z)}`, old = known.get(key);
+    if (old !== undefined) return old;
+    const id = add(x, z, kind, inward, kind === "walk" && busy(x, z));
+    known.set(key, id);
+    return id;
+  };
+  const chain = (list: number[]): void => list.forEach((n, i) => i && list[i - 1] !== n && link(list[i - 1], n));
+
+  // The corners of every junction, and the crossings between them.
+  const W = WALK_IN;
+  for (const j of JUNCTIONS) {
+    const corner = (sx: number, sz: number): number => {
+      const x = j.x + sx * (j.hx + W), z = j.z + sz * (j.hz + W);
+      return kerbAt(x, z) === KERB ? place(x, z, x < TOWN.minX ? "board" : "walk", x < TOWN.minX ? -Math.PI / 2 : Math.atan2(sx, sz)) : -1;
+    };
+    const [nw, ne, se, sw] = [corner(-1, -1), corner(1, -1), corner(1, 1), corner(-1, 1)];
+    if (j.arms < 3) continue;
+    const cross = (a: number, b: number, on: boolean, axis: Axis): void => {
+      if (on && a >= 0 && b >= 0) link(a, b, true, { ix: j.ix, iz: j.iz, axis });
+    };
+    cross(nw, ne, j.n, "ns");
+    cross(sw, se, j.s, "ns");
+    cross(nw, sw, j.w, "ew");
+    cross(ne, se, j.e, "ew");
   }
-  for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) {
-    if (c < C - 1) {
-      link(corner[r][c][1], corner[r][c + 1][0], true, { ix: c + 1, iz: r, axis: "ns" });
-      link(corner[r][c][2], corner[r][c + 1][3], true, { ix: c + 1, iz: r + 1, axis: "ns" });
+
+  // Round every block along its kerb, past the gates of its park.
+  for (const b of BLOCKS) {
+    const { cx, cz } = b, X = b.hx - W, Z = b.hz - W, paths = isPark(b.kind) ? PARK_PATHS[b.id] : null;
+    if (paths) {
+      for (const x of paths.xs) for (const s of [-1, 1]) place(cx + x, cz + s * Z, "park", s > 0 ? Math.PI : 0);
+      for (const z of paths.zs) for (const s of [-1, 1]) place(cx + s * X, cz + z, "park", (-s * Math.PI) / 2);
     }
-    if (r < R - 1) {
-      link(corner[r][c][3], corner[r + 1][c][0], true, { ix: c, iz: r + 1, axis: "ew" });
-      link(corner[r][c][2], corner[r + 1][c][1], true, { ix: c + 1, iz: r + 1, axis: "ew" });
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) place(cx + sx * X, cz + sz * Z, "walk", Math.atan2(-sx, -sz));
+    const along = (test: (n: Node) => boolean, by: (n: Node) => number): void => chain(nodes.map((n, i) => ({ n, i })).filter((q) => test(q.n)).sort((p, q) => by(p.n) - by(q.n)).map((q) => q.i));
+    for (const s of [-1, 1]) {
+      along((n) => Math.abs(n.z - cz - s * Z) < 0.6 && Math.abs(n.x - cx) < X + 0.6, (n) => n.x);
+      along((n) => Math.abs(n.x - cx - s * X) < 0.6 && Math.abs(n.z - cz) < Z + 0.6, (n) => n.z);
     }
+    if (!paths) continue;
+    // Inside the park: a ring round the middle, and the paths that lead to it.
+    const ring = [[0, -12.8], [12.8, 0], [0, 12.8], [-12.8, 0]].map(([x, z]) => place(cx + x, cz + z, "park"));
+    for (let k = 0; k < 4; k++) link(ring[k], ring[(k + 1) % 4]);
+    for (const x of paths.xs) for (const z of paths.zs) if (x || z) place(cx + x, cz + z, "park");
+    const inside = (n: Node): boolean => n.kind === "park" && Math.abs(n.x - cx) < X + 0.6 && Math.abs(n.z - cz) < Z + 0.6;
+    const split = (list: Array<{ n: Node; i: number }>, by: (n: Node) => number): void => {
+      list.sort((p, q) => by(p.n) - by(q.n));
+      list.forEach((q, i) => {
+        const p = list[i - 1];
+        // Not straight through the fountain.
+        if (p && !(ring.includes(p.i) && ring.includes(q.i))) link(p.i, q.i);
+      });
+    };
+    const all = nodes.map((n, i) => ({ n, i })).filter((q) => inside(q.n));
+    for (const x of paths.xs) split(all.filter((q) => Math.abs(q.n.x - cx - x) < 0.6), (n) => n.z);
+    for (const z of paths.zs) split(all.filter((q) => Math.abs(q.n.z - cz - z) < 0.6), (n) => n.x);
+    for (const x of paths.xs) parks.push({ x: cx + x, z: cz });
   }
-  let prev = -1, pierGate = -1;
-  for (let r = 0; r < R; r++) {
-    const cz = CITY.blockCZ[r];
-    const stops = [cz - O, ...(Math.abs(PIER.z - cz) < O ? [PIER.z] : []), cz + O];
-    stops.forEach((z, k) => {
-      const n = add(BOARD_X, z, "board", -Math.PI / 2);
-      if (prev >= 0) {
-        const jz = CITY.zs[r], cut = k === 0 && (RING_JUNCTIONS.west as readonly number[]).includes(jz);
-        link(prev, n, cut, cut ? { ix: 0, iz: r, axis: "ew" } : null);
-      }
-      if (z === PIER.z) pierGate = n;
-      else link(n, corner[r][0][k === 0 ? 0 : 3], true, { ix: 0, iz: k === 0 ? r : r + 1, axis: "ns" });
-      prev = n;
-    });
-  }
-  let at = pierGate;
+
+  // Along the promenade and out on the pier.
+  const gate = place(TOWN.minX - W, PIER.z, "board", -Math.PI / 2);
+  chain(nodes.map((n, i) => ({ n, i })).filter((q) => q.n.kind === "board").sort((p, q) => p.n.z - q.n.z).map((q) => q.i));
+  let at = gate;
   for (const x of [-374, -404, -424, -452, -486, -518, -546]) {
     const n = add(x, PIER.z, "pier", -Math.PI / 2);
-    link(at, n, nodes[at].x > RING.xMin && x < RING.xMin);
+    link(at, n);
     at = n;
   }
   return { nodes, parks };
@@ -402,7 +420,7 @@ export class NpcSystem {
     const g = buildGraph();
     this.nodes = g.nodes;
     this.parks = g.parks;
-    this.danceCrew(-347.4, this.pick([178, 214, 226]), "Boardwalk Dancer");
+    this.danceCrew(-347.4, this.pick([196, 212, 268]), "Boardwalk Dancer");
     const start: StepContext = { px: SPAWN.x, py: 1.2, pz: SPAWN.z, wanted: 0, inCar: false, speed: 0, armed: false, down: false, footSpeed: 0, camX: 0, camZ: 0, hitters: [], cars: [], still: [], hp: 100, clock: 0 };
     for (let k = 0; k < 500 && this.agents.length < 82; k++) this.spawn(start, 14, k % 3 ? 230 : 330);
   }
@@ -470,7 +488,7 @@ export class NpcSystem {
 
   /** Dry, off the road and clear of walls. */
   private open(x: number, z: number): boolean {
-    return x > -554 && x < 596 && z > -226 && z < 526 && !isRoadAt(x, z) && groundY(x, z) > WATER_Y + 0.4 && shopAt(x, z, 1) < 0 && !this.world.grid.blocked(x, z, 0.45);
+    return x > -554 && x < 590 && z > -232 && z < 552 && Math.hypot((x - LAKE.x) / (LAKE.rx + 1), (z - LAKE.z) / (LAKE.rz + 1)) > 1 && !isRoadAt(x, z) && groundY(x, z) > WATER_Y + 0.4 && shopAt(x, z, 1) < 0 && !this.world.grid.blocked(x, z, 0.45);
   }
 
   private visible(c: StepContext, x: number, z: number): boolean {
@@ -602,7 +620,7 @@ export class NpcSystem {
       return !!a;
     }
     if (roll < 0.24 && c.px < -180) {
-      const z = clamp(c.pz + (this.rnd() - 0.5) * hi * 1.6, -160, 480), x = this.rnd() < 0.5 ? -372 + this.rnd() * 14 : coastX(z) + 22 + this.rnd() * 28;
+      const z = clamp(c.pz + (this.rnd() - 0.5) * hi * 1.6, -200, 415), x = this.rnd() < 0.5 ? -372 + this.rnd() * 14 : coastX(z) + 22 + this.rnd() * 28;
       if (!ok(x, z) || !this.open(x, z) || !this.free(x, z, 3)) return false;
       return this.rnd() < 0.6 ? !!this.make("workout", "Beach Athlete", "workout", "mat", x, z, this.rnd() * 6.28) : this.chatCircle(x, z, "Beach Friend");
     }

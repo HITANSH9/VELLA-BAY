@@ -1,5 +1,5 @@
 import type { Collider } from "./buildings";
-import { BLOCK_KINDS, BOARDWALK, CITY, MAP_EXTENT, OUTER_W, PIER, RING, RING_JUNCTIONS, isPark } from "./layout";
+import { AVENUES, BLOCKS, BOARDWALK, HIGHWAY, LAKE, LINKS, MAP_EXTENT, OUTER, PARK_PATHS, PIER, SEGMENTS, SKYLINE, STREETS, blockNear, canalCut, isPark } from "./layout";
 import { WATER_Y, coastX, terrainHeight } from "./terrain";
 
 /** One painted top-down chart of the city, shared by the minimap and the full map. */
@@ -7,20 +7,6 @@ import { WATER_Y, coastX, terrainHeight } from "./terrain";
 const PX = 2400;
 export const MAP_SCALE = PX / (MAP_EXTENT * 2);
 const at = (v: number): number => (v + MAP_EXTENT) * MAP_SCALE;
-
-export const AVENUES = ["Ocean Ave", "Palm Ave", "Laurel Ave", "Vela Ave", "Harbor Ave", "Orchard Ave", "Eastgate Ave", "Mason Ave", "Quarry Ave"];
-export const STREETS = ["Crest St", "Mission St", "Garden St", "Civic St", "Union St", "Canal St", "Flats St"];
-
-/** Name of the road underfoot, or null away from the grid. */
-export function streetAt(x: number, z: number): string | null {
-  const a = CITY.xs.findIndex((v) => Math.abs(v - x) < 12), s = CITY.zs.findIndex((v) => Math.abs(v - z) < 12);
-  const inX = x > CITY.minX - 6 && x < CITY.maxX + 6, inZ = z > CITY.minZ - 6 && z < CITY.maxZ + 6;
-  if (inZ && inX && a >= 0 && s >= 0) return `${AVENUES[a]} & ${STREETS[s]}`;
-  if (inZ && a >= 0) return AVENUES[a];
-  if (inX && s >= 0) return STREETS[s];
-  const near = (v: number, w: number): boolean => Math.abs(v - w) < 14;
-  return near(x, RING.xMin) || near(x, RING.xMax) || near(z, RING.zMin) || near(z, RING.zMax) ? "Ring Road" : null;
-}
 
 let footprints: readonly Collider[] = [];
 let base: HTMLCanvasElement | null = null;
@@ -72,70 +58,76 @@ export function getBaseMap(): HTMLCanvasElement {
   };
 
   /* ---------- the built-up area ---------- */
-  rect(BOARDWALK.x0, CITY.minZ - OUTER_W, BOARDWALK.x1, CITY.maxZ + OUTER_W, INK.timber);
-  rect(CITY.minX, CITY.minZ - OUTER_W, CITY.maxX + OUTER_W, CITY.maxZ + OUTER_W, INK.block);
-  CITY.blockCZ.forEach((cz, r) => CITY.blockCX.forEach((cx, i) => {
-    const kind = BLOCK_KINDS[r][i], h = CITY.blockHalf, w = 40.5;
-    if (isPark(kind)) {
-      g.fillStyle = INK.park;
-      g.beginPath();
-      g.roundRect(at(cx - h), at(cz - h), h * 2 * MAP_SCALE, h * 2 * MAP_SCALE, 6 * MAP_SCALE);
-      g.fill();
-      rect(cx - 1.8, cz - w, cx + 1.8, cz + w, INK.path);
-      rect(cx - w, cz - 1.8, cx + w, cz + 1.8, INK.path);
+  rect(BOARDWALK.x0, BOARDWALK.z0, BOARDWALK.x1, BOARDWALK.z1, INK.timber);
+  for (const o of OUTER) rect(o.x0, o.z0, o.x1, o.z1, INK.block);
+  for (const b of BLOCKS) {
+    const { cx, cz, hx, hz, kind } = b, park = isPark(kind);
+    g.fillStyle = park ? INK.park : kind === "suburb" ? INK.lawn : INK.block;
+    g.beginPath();
+    g.roundRect(at(cx - hx), at(cz - hz), hx * 2 * MAP_SCALE, hz * 2 * MAP_SCALE, 6 * MAP_SCALE);
+    g.fill();
+    if (kind === "canal") {
+      const c = canalCut(b);
+      rect(c.x0, c.z0, c.x1, c.z1, INK.water);
+    } else if (park) {
+      const p = PARK_PATHS[b.id];
+      for (const x of p.xs) rect(cx + x - 1.8, cz - hz + 5, cx + x + 1.8, cz + hz - 5, INK.path);
+      for (const z of p.zs) rect(cx - hx + 5, cz + z - 1.8, cx + hx - 5, cz + z + 1.8, INK.path);
       g.strokeStyle = INK.path;
       g.lineWidth = 3.4 * MAP_SCALE;
       g.beginPath();
       g.arc(at(cx), at(cz), 12.8 * MAP_SCALE, 0, 7);
       g.stroke();
+      if (kind === "laurel") {
+        g.fillStyle = INK.water;
+        g.beginPath();
+        g.ellipse(at(LAKE.x), at(LAKE.z), LAKE.rx * MAP_SCALE, LAKE.rz * MAP_SCALE, 0, 0, 7);
+        g.fill();
+      }
     } else if (kind === "parking") {
       // Bays, drawn as fine hatching.
       g.strokeStyle = INK.bay;
       g.lineWidth = 1.4;
-      for (let k = -32; k <= 32; k += 5) for (const q of [-24, -4, 16]) {
+      for (let k = -hx + 13; k <= hx - 13; k += 5) for (let q = -hz + 16; q < hz - 28; q += 18) {
         line(cx + k, cz + q - 5, cx + k, cz + q + 5);
         g.stroke();
       }
     }
-  }));
+  }
 
   /* ---------- buildings: a drop of shade under each, taller ones lighter ---------- */
   g.fillStyle = "rgba(0,0,0,0.3)";
   for (const f of footprints) if (f.maxY > 2) g.fillRect(at(f.minX) + 2.4, at(f.minZ) + 2.4, (f.maxX - f.minX) * MAP_SCALE, (f.maxZ - f.minZ) * MAP_SCALE);
   for (const f of footprints) {
-    const cx = (f.minX + f.maxX) / 2, cz = (f.minZ + f.maxZ) / 2, i = Math.round((cx + 275) / 110), r = Math.round((cz + 125) / 110);
-    const known = LANDMARK[BLOCK_KINDS[r]?.[i] ?? ""], k = Math.min(1, f.maxY / 120);
+    const cx = (f.minX + f.maxX) / 2, cz = (f.minZ + f.maxZ) / 2;
+    if (f.maxY < 2) continue;
+    const known = LANDMARK[blockNear(cx, cz)?.kind ?? ""], k = Math.min(1, f.maxY / 120);
     rect(f.minX, f.minZ, f.maxX, f.maxZ, known ?? `rgb(${Math.round(120 + k * 50)},${Math.round(121 + k * 50)},${Math.round(119 + k * 50)})`);
   }
 
   /* ---------- roads on top: a dark edge first, so they stay crisp at every size ---------- */
   const minor: number[][] = [], major: number[][] = [];
-  CITY.xs.forEach((x, i) => {
-    const north = (RING_JUNCTIONS.north as readonly number[]).includes(x), south = (RING_JUNCTIONS.south as readonly number[]).includes(x);
-    (i === 3 ? major : minor).push([x, north ? RING.zMin : CITY.zs[0], x, south ? RING.zMax : CITY.zs[CITY.zs.length - 1]]);
-  });
-  CITY.zs.forEach((z, i) => {
-    const west = (RING_JUNCTIONS.west as readonly number[]).includes(z), east = (RING_JUNCTIONS.east as readonly number[]).includes(z);
-    (i === 2 ? major : minor).push([west ? RING.xMin : CITY.xs[0], z, east ? RING.xMax : CITY.xs[CITY.xs.length - 1], z]);
-  });
-  const ring = [RING.xMin, RING.zMin, RING.xMax, RING.zMin, RING.xMax, RING.zMax, RING.xMin, RING.zMax];
+  for (const s of SEGMENTS) (s.wide ? major : minor).push([s.a.x, s.a.z, s.b.x, s.b.z]);
+  for (const l of LINKS) (l.exit.half > 8 ? major : minor).push([l.exit.from.x, l.exit.from.z, l.exit.x, l.exit.z]);
+  const highway = HIGHWAY.pts.flatMap((p) => [p.x, p.z]), climb = SKYLINE.pts.flatMap((p) => [p.x, p.z]);
   g.lineCap = "square";
   g.lineJoin = "round";
-  const road = (p: number[], width: number, color: string, closed = false): void => {
+  const road = (p: number[], width: number, color: string): void => {
     line(...p);
-    if (closed) g.closePath();
     g.strokeStyle = color;
     g.lineWidth = width * MAP_SCALE;
     g.stroke();
   };
   for (const p of [...minor, ...major]) road(p, 18.5, INK.edge);
-  road(ring, 21, INK.edge, true);
+  road(climb, 13, INK.edge);
+  road(highway, 21, INK.edge);
   for (const p of minor) road(p, 13.5, INK.road);
   for (const p of major) road(p, 15.5, INK.main);
-  road(ring, 15.5, INK.ring, true);
+  road(climb, 8.5, INK.road);
+  road(highway, 15.5, INK.ring);
 
   /* ---------- pier ---------- */
-  rect(PIER.deckX1, PIER.z - PIER.halfW, RING.xMin - RING.halfW, PIER.z + PIER.halfW, INK.timber);
+  rect(PIER.deckX1, PIER.z - PIER.halfW, PIER.rampX0, PIER.z + PIER.halfW, INK.timber);
   g.strokeStyle = "#e9dcc0";
   g.lineWidth = 2.4;
   g.beginPath();
@@ -154,7 +146,7 @@ export function getBaseMap(): HTMLCanvasElement {
 /** The look of a console city map: neutral grey land, slate-blue sea, white roads with black edges. */
 export const SEA = "#507288";
 const INK = {
-  block: "#5c5e5c", park: "#5d7a55", path: "#8ea384", bay: "#777a77", timber: "#a48d6c",
+  block: "#5c5e5c", park: "#5d7a55", lawn: "#5f6a58", water: "#60839a", path: "#8ea384", bay: "#777a77", timber: "#a48d6c",
   edge: "#17191a", road: "#d4d5d1", main: "#ffffff", ring: "#f0b858",
 } as const;
 /** Buildings people look for by name. */
@@ -231,12 +223,12 @@ type Project = (x: number, z: number) => [number, number];
 
 /** [text, x, z, size, smallest zoom at which it appears]. The first group are districts, set wide and quiet. */
 const DISTRICTS: ReadonlyArray<readonly [string, number, number, number, number]> = [
-  ["DOWNTOWN", 0, -15, 20, 0], ["LAUREL HEIGHTS", -220, -15, 14, 0], ["CIVIC QUARTER", -220, 205, 14, 0], ["EASTSIDE", 220, 0, 15, 0], ["EASTGATE", 440, -15, 15, 0],
-  ["SOUTHBANK", -55, 370, 15, 0], ["MARINA DISTRICT", 440, 370, 14, 0], ["VESPER BEACH", -372, 60, 14, 0], ["CRESTLINE HILLS", -60, -420, 17, 0], ["MESA VERDE", 790, 120, 17, 0], ["SUNSET FLATS", 110, 640, 17, 0], ["PACIFIC", -760, 330, 17, 0],
+  ["DOWNTOWN", 122, -32, 20, 0], ["LAUREL HEIGHTS", -60, -190, 15, 0], ["MISSION", -110, 205, 15, 0], ["CIVIC CENTER", 122, 252, 14, 0], ["EASTGATE", 395, -30, 15, 0], ["ARENA DISTRICT", 420, 204, 13, 0],
+  ["SOUTHBANK", 60, 372, 15, 0], ["QUARRY YARDS", 415, 392, 13, 0], ["VESPER BEACH", -385, 20, 14, 0], ["CRESTLINE HILLS", 60, -520, 17, 0], ["MESA VERDE", 810, 120, 17, 0], ["SUNSET FLATS", -40, 500, 15, 0], ["PACIFIC", -760, 330, 17, 0],
 ];
 const PLACES: ReadonlyArray<readonly [string, number, number, number, number]> = [
-  ["Pier 21", -486, 188, 12.5, 0], ["Laurel Park", -165, 72, 12, 0.75], ["Palm Grove", 165, 182, 12, 0.75], ["Marina Green", 275, 292, 12, 0.75], ["Vela Arena", 165, 95, 12, 0.75],
-  ["Santa Vela Hospital", 385, -108, 12, 0.75], ["Mercado Vela", 385, 95, 12, 0.75], ["Vela Tower", -77, -37, 11, 1.2], ["The Vesper", -299, -15, 11, 1.2], ["Hotel Solana", -299, 205, 11, 1.2], ["Dunes Inn", -299, 425, 11, 1.2],
+  ["Pier 21", -486, 160, 12.5, 0], ["Observatory", -368, -548, 12, 0], ["Laurel Park", -70, -62, 12, 0.6], ["Palm Grove", -50, 350, 12, 0.75], ["Vela Arena", 367, 160, 12, 0.75], ["City Hall", 72, 158, 12, 0.9], ["Canal Row", -110, 92, 12, 0.75],
+  ["Santa Vela Hospital", 265, -88, 12, 0.75], ["Mercado Vela", 438, 256, 12, 0.75], ["Vela Tower", 171, 154, 11, 1.2], ["The Vesper", -300, -175, 11, 1.2], ["Hotel Solana", -300, 165, 11, 1.2], ["Dunes Inn", -300, 363, 11, 1.2],
 ];
 
 export type Box = [number, number, number, number];
@@ -293,15 +285,11 @@ export function drawLabels(g: CanvasRenderingContext2D, to: Project, zoom: numbe
       g.fillText(t, 0, px * 0.06);
       g.restore();
     };
-    CITY.xs.forEach((x, i) => CITY.blockCZ.forEach((z, r) => {
-      if ((i + r) % every) return;
-      name(AVENUES[i], ...to(x, z), true);
-    }));
-    CITY.zs.forEach((z, i) => CITY.blockCX.forEach((x, c) => {
-      if ((i + c) % every) return;
-      name(STREETS[i], ...to(x, z));
-    }));
-    for (const [x, z, up] of [[110, RING.zMin, false], [110, RING.zMax, false], [RING.xMin, 95, true], [RING.xMax, 260, true]] as const) name("Ring Road", ...to(x, z), up);
+    SEGMENTS.forEach((s, i) => {
+      if ((s.line + (s.ns ? s.a.iz : s.a.ix)) % every && i) return;
+      name(s.ns ? AVENUES[s.line] : STREETS[s.line], ...to((s.a.x + s.b.x) / 2, (s.a.z + s.b.z) / 2), s.ns);
+    });
+    for (const [x, z, up] of [[-90, -352, false], [150, 616, false], [672, 0, true], [640, 260, true]] as const) name("Coast Highway", ...to(x, z), up);
   }
   g.restore();
 }
