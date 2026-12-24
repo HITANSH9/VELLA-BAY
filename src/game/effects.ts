@@ -21,7 +21,9 @@ const PARTICLE_VERT = /* glsl */ `
   attribute vec3 aColor;
   varying float vAlpha;
   varying vec3 vColor;
+  varying float vSeed;
   void main() {
+    vSeed = fract(float(gl_VertexID) * 0.6180339);
     vAlpha = aAlpha;
     vColor = aColor;
     vec4 mv = modelViewMatrix * vec4(position, 1.0);
@@ -40,6 +42,28 @@ const PARTICLE_FRAG = /* glsl */ `
     float a = smoothstep(0.5, 0.16, d) * vAlpha;
     if (a < 0.01) discard;
     gl_FragColor = vec4(vColor, a);
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+  }
+`;
+
+/** Billowing smoke: no two puffs alike, torn edges, lit from the sunny side. */
+const SMOKE_FRAG = /* glsl */ `
+  varying float vAlpha;
+  varying vec3 vColor;
+  varying float vSeed;
+  float h(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+  float n(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f); return mix(mix(h(i), h(i + vec2(1.0, 0.0)), f.x), mix(h(i + vec2(0.0, 1.0)), h(i + 1.0), f.x), f.y); }
+  float puff(vec2 p) { return n(p) * 0.55 + n(p * 2.1 + 7.0) * 0.3 + n(p * 4.3 + 3.0) * 0.15; }
+  void main() {
+    vec2 c = gl_PointCoord - 0.5;
+    float t = vSeed * 6.2832;
+    vec2 q = mat2(cos(t), sin(t), -sin(t), cos(t)) * c * 4.2 + vSeed * 53.0;
+    float d = length(c) + (puff(q) - 0.5) * 0.34, body = smoothstep(0.42, 0.06, d);
+    float a = body * smoothstep(0.5, 0.36, length(c)) * vAlpha * 0.8;
+    if (a < 0.006) discard;
+    float lit = clamp(0.5 + (puff(q) - puff(q + vec2(0.25, 0.4))) * 1.6 - c.y * 0.7, 0.0, 1.0);
+    gl_FragColor = vec4(vColor * mix(0.5, 1.0, lit), a);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
   }
@@ -91,6 +115,7 @@ interface BatchOptions {
   grow: number;
   drag: number;
   fadeIn: boolean;
+  smoky?: boolean;
 }
 
 class ParticleBatch {
@@ -132,7 +157,7 @@ class ParticleBatch {
     const mat = new THREE.ShaderMaterial({
       uniforms: { uScale: { value: 700 } },
       vertexShader: PARTICLE_VERT,
-      fragmentShader: PARTICLE_FRAG,
+      fragmentShader: opts.smoky ? SMOKE_FRAG : PARTICLE_FRAG,
       transparent: true,
       depthWrite: false,
       blending: opts.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
@@ -259,7 +284,7 @@ export class EffectsSystem {
     scene.add(this.group);
 
     this.sparks = new ParticleBatch(600, { additive: true, gravity: -12, grow: 0.2, drag: 0.8, fadeIn: false });
-    this.smoke = new ParticleBatch(520, { additive: false, gravity: 0.9, grow: 2.6, drag: 1.6, fadeIn: true });
+    this.smoke = new ParticleBatch(520, { additive: false, gravity: 0.9, grow: 2.6, drag: 1.6, fadeIn: true, smoky: true });
     this.fire = new ParticleBatch(320, { additive: true, gravity: 2.4, grow: 0.7, drag: 1.4, fadeIn: false });
     this.group.add(this.sparks.points, this.smoke.points, this.fire.points, this.light);
 
@@ -456,7 +481,7 @@ export class EffectsSystem {
   emitSmoke(x: number, y: number, z: number, count: number, dark: boolean, spread = 0.5): void {
     const n = Math.min(24, Math.round(count));
     for (let i = 0; i < n; i++) {
-      const shade = dark ? 0.16 + Math.random() * 0.08 : 0.8 + Math.random() * 0.14;
+      const shade = dark ? 0.16 + Math.random() * 0.08 : 0.5 + Math.random() * 0.12;
       this.smoke.emit(
         x + (Math.random() - 0.5) * spread,
         y + Math.random() * 0.25,

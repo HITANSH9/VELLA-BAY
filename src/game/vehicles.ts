@@ -374,17 +374,16 @@ export class Fleet {
     this.drivers = mk(driverGeometry(), driverMaterial(), CAP, false);
 
     // Soft contact shadow that grounds the car even in shade.
-    const c = document.createElement("canvas");
-    c.width = 64;
-    c.height = 128;
-    const x = c.getContext("2d") as CanvasRenderingContext2D;
-    x.fillStyle = "#000";
-    x.fillRect(0, 0, 64, 128);
-    x.filter = "blur(9px)";
-    x.fillStyle = "#fff";
-    x.fillRect(14, 14, 36, 100);
-    const alpha = new THREE.CanvasTexture(c);
-    const mat = new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: alpha, transparent: true, opacity: 0.55, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const W = 48, H = 96, px = new Uint8Array(W * H * 4);
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      // Distance in from the edge of the car's outline, on a sheet 1.45 × 1.2 times its size.
+      const x = Math.max(0, Math.abs((i + 0.5) / W - 0.5) - 0.24) / 0.26, y = Math.max(0, Math.abs((j + 0.5) / H - 0.5) - 0.38) / 0.12, d = Math.min(1, Math.hypot(x, y));
+      px.fill(Math.round(255 * (1 - d * d * (3 - 2 * d))), (j * W + i) * 4, (j * W + i) * 4 + 4);
+    }
+    const alpha = new THREE.DataTexture(px, W, H);
+    alpha.magFilter = alpha.minFilter = THREE.LinearFilter;
+    alpha.needsUpdate = true;
+    const mat = new THREE.MeshBasicMaterial({ color: 0x000000, alphaMap: alpha, transparent: true, opacity: low ? 0.8 : 0.62, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     this.contact = mk(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), mat, CAP * 2, false);
     this.contact.renderOrder = 1;
   }
