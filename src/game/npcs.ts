@@ -4,6 +4,7 @@ import { Crowd, capTone, makeLook, type Look, type Prop } from "./crowd";
 import { Pose, cadence, stride } from "./gait";
 import { BLOCK_KINDS, CITY, PIER, RING, RING_JUNCTIONS, SPAWN, WALK_OFF, isPark, isRoadAt, SEATS, SHOP, VENUES, shopAt, venueWorld } from "./layout";
 import { EATERIES } from "./food";
+import { SAY, Voices, type Role } from "./talk";
 import { redTimeLeft, type Axis } from "./signals";
 import { WATER_Y, clamp, coastX, groundY, mulberry32 } from "./terrain";
 import { dampAngle, type RoadHazard } from "./traffic";
@@ -15,8 +16,7 @@ import type { BenchSpot, TowelSpot } from "./world";
  * have health: hit hard enough and they are out for good.
  */
 
-type State = "walk" | "jog" | "wait" | "phone" | "look" | "chat" | "photo" | "bench" | "sun" | "workout" | "dance" | "watch" | "greet" | "flee" | "down" | "up" | "out" | "chase" | "aim" | "brawl" | "dive" | "clerk" | "dine";
-type Role = "stroller" | "shopper" | "commuter" | "jogger" | "photographer" | "chatter" | "bench" | "sunbather" | "workout" | "dancer" | "spectator" | "clerk" | "diner";
+type State = "walk" | "jog" | "wait" | "phone" | "look" | "chat" | "photo" | "bench" | "sun" | "workout" | "dance" | "watch" | "greet" | "flee" | "down" | "up" | "out" | "chase" | "aim" | "brawl" | "dive" | "clerk" | "dine" | "hands" | "cower" | "gawk" | "tend" | "back";
 type Kind = "walk" | "park" | "board" | "pier";
 
 interface Link {
@@ -118,6 +118,48 @@ export interface Agent {
   side: number;
   /** Combing the area after losing sight of the player. */
   search: boolean;
+  /** 0 timid to 1 unshakeable: decides who runs, who freezes and who gets the phone out. */
+  nerve: number;
+  /** Opinion of the player, -1 terrified to 1 friendly, and how often they have talked. */
+  mood: number;
+  met: number;
+  /** Seconds before they react to the player's presence again. */
+  wary: number;
+  /** Where the danger is, and until when they are taking it in. */
+  fx: number;
+  fz: number;
+  /** Countdown to the next decision. */
+  think: number;
+  /** Fear passed on from somebody else rather than seen first hand. */
+  second: boolean;
+  /** Being shoved: velocity, then the stumble (1 fading to 0) and which way it twists them. */
+  sx: number;
+  sz: number;
+  stumble: number;
+  spin: number;
+  bumps: number;
+  bumpT: number;
+  /** Annoyed gesture at whoever bumped them. */
+  huff: number;
+  /** Where people who stay put belong. */
+  hx: number;
+  hz: number;
+  /** Friends share a number; a companion walks beside their leader. */
+  group: number;
+  lead: Agent | null;
+  /** The last fallen person they dealt with, and the one they are looking after. */
+  seenBody: number;
+  ward: Agent | null;
+  /** Direction they are pointing, while they give directions. */
+  point: number | null;
+  /** Something that caught their eye. */
+  eyeX: number;
+  eyeZ: number;
+  eye: number;
+  /** Progress check, so nobody walks on the spot. */
+  markX: number;
+  markZ: number;
+  mark: number;
 }
 
 export interface NpcDialogue {
@@ -201,35 +243,34 @@ export interface StepContext {
   hitters: readonly Hitter[];
   /** Moving cars, for crossings without lights. */
   cars: ReadonlyArray<{ x: number; z: number; vx: number; vz: number }>;
+  /** Cars standing still: people walk round them. */
+  still: ReadonlyArray<Box>;
+  hp: number;
+  /** Seconds since the game began. */
+  clock: number;
 }
 
-const LINES: Record<Role, readonly string[]> = {
-  clerk: ["Everything on the wall is for sale. Except the wall.", "Boxes by the counter, long guns behind me.", "The shotgun kicks. Lean into it.", "Vests are on the left. You look like you need one."],
-  diner: ["Get the special. Trust me.", "I came in for a coffee two hours ago.", "Don't talk to me until this plate is empty.", "Best table in Vela Bay, right here."],
-  stroller: ["This light never gets old.", "Taking the long way to the water tonight.", "Mind the crossing by the ring road, drivers fly through there.", "You from around here? Nice jacket."],
-  shopper: ["Vela Records had a whole crate of new vinyl.", "I came out for bread. I have four bags.", "Casa Luna is doing half price till seven."],
-  commuter: ["Thirty-second floor, no lift today. Don't ask.", "If my boss calls, you never saw me.", "I walk because the traffic is worse than my job."],
-  jogger: ["Can't stop, I'll seize up!", "Six down, four to go!", "Sea air makes it nearly fun!"],
-  photographer: ["Hold still, the light is perfect.", "The wheel lines up with the sun from right here.", "One more roll, then I'm done. Probably."],
-  chatter: ["We're deciding between tacos and more tacos.", "Everyone ends up at Pier 21 eventually.", "Pull up a bit of pavement, join us."],
-  bench: ["Best seat in the city and it's free.", "I've been watching that gull steal chips for an hour.", "Sit down, the view's doing all the work."],
-  sunbather: ["Five more minutes. I said that an hour ago.", "You're blocking my sun, friend.", "Wake me if the tide gets here."],
-  workout: ["Forty-nine... fifty! Who's next?", "No ceiling, no mirrors, no excuses!", "Drop in, we're only on round two!"],
-  dancer: ["Feel that bass in the boards?", "Stick around, the next track is the good one!", "Loosen up, nobody's judging!"],
-  spectator: ["They're out here every evening.", "I can't do that. I've tried."],
-};
-const STARTLED = ["Hey! Pavement's for people!", "Whoa, whoa, whoa!", "Eyes up, maniac!", "Is that thing out of control?!", "Use the road!"];
-const HURT = ["Agh, my leg!", "You hit me!", "Somebody get that number plate!", "I need to sit down... I am sitting down."];
-const WITNESS = ["Did you see that?!", "Somebody call an ambulance!", "Get off the street!", "That driver's lost it!"];
-const HORN = ["Alright, I heard you!", "It's a horn, not a magic wand.", "Yes, yes, lovely car."];
-const FIGHT = ["Wrong person, pal!", "Oh, you want some?", "Come on then!", "You picked the wrong street!"];
-const THREAT = ["Whoa, easy! Take whatever you want!", "He's got a gun!", "Don't shoot! Don't shoot!"];
-const GUNFIRE = ["Gun! Run!", "Get down! Shots!", "Everybody run!"];
-const ADMIRE = ["Now that is a paint job.", "Slow down, let me get a picture of that!", "Somebody's having a good year."];
-const BUMPED = ["Easy, big guy.", "Excuse you!", "Plenty of pavement, you know."];
+export interface Box {
+  x: number;
+  z: number;
+  yaw: number;
+  hl: number;
+  hw: number;
+}
+
+/** Thin things to walk round: poles, trees, bins. */
+interface Posts {
+  near(x: number, z: number, r: number, fn: (p: { x: number; z: number; r: number }) => void): void;
+}
 
 const BOARD_X = -342.2;
 const DOWNED: ReadonlySet<State> = new Set(["down", "up", "out"]);
+/** Too busy surviving to notice anything else. */
+const PANICKED: ReadonlySet<State> = new Set(["flee", "dive", "brawl", "chase", "aim", "hands", "cower", "tend"]);
+/** Held in place by furniture, so walking into them stops the player instead. */
+const SEATED: ReadonlySet<State> = new Set(["bench", "sun", "dine", "clerk"]);
+/** How close two people can get before they touch. */
+const TOUCH = 0.62;
 const FIXED: ReadonlySet<State> = new Set(["chat", "photo", "bench", "sun", "workout", "dance", "watch", "clerk", "dine"]);
 const MAX = 128;
 const NEAR_TARGET = 88;
@@ -237,7 +278,6 @@ const NEAR_TARGET = 88;
 export const POLICE: boolean = false;
 /** A dive for safety: leap, roll, back on their feet. Seconds at which each part ends. */
 const DIVE = { leap: 0.34, roll: 0.86, up: 1.2 };
-const DODGED = ["Are you trying to kill me?!", "That was my last life!", "Learn to drive!", "Did you SEE that?!"];
 /** Officers on the scene, and how many of them shoot at once, per wanted star. */
 const SQUAD = [0, 2, 3, 4, 5, 7];
 const SHOOTERS = [0, 1, 1, 2, 2, 3];
@@ -320,6 +360,9 @@ export class NpcSystem {
   private readonly nodes: Node[];
   private readonly parks: Array<{ x: number; z: number }>;
   private readonly rnd: () => number;
+  private readonly voices: Voices;
+  /** Places where something terrible just happened. People stay away from them for a while. */
+  private readonly danger: Array<{ x: number; z: number; r: number; t: number }> = [];
   private readonly seatTaken = new Set<number>();
   private readonly towelTaken = new Set<number>();
   private line: NpcDialogue | null = null;
@@ -337,16 +380,17 @@ export class NpcSystem {
 
   constructor(
     scene: THREE.Scene,
-    private readonly world: { grid: ColliderGrid; benches: BenchSpot[]; towels: TowelSpot[] },
+    private readonly world: { grid: ColliderGrid; benches: BenchSpot[]; towels: TowelSpot[]; props?: Posts },
     seed = (Date.now() ^ Math.floor(Math.random() * 0x7fffffff)) >>> 0,
   ) {
     this.rnd = mulberry32(seed);
+    this.voices = new Voices(this.rnd);
     this.crowd = new Crowd(scene);
     const g = buildGraph();
     this.nodes = g.nodes;
     this.parks = g.parks;
     this.danceCrew(-347.4, this.pick([178, 214, 226]), "Boardwalk Dancer");
-    const start: StepContext = { px: SPAWN.x, py: 1.2, pz: SPAWN.z, wanted: 0, inCar: false, speed: 0, armed: false, down: false, footSpeed: 0, camX: 0, camZ: 0, hitters: [], cars: [] };
+    const start: StepContext = { px: SPAWN.x, py: 1.2, pz: SPAWN.z, wanted: 0, inCar: false, speed: 0, armed: false, down: false, footSpeed: 0, camX: 0, camZ: 0, hitters: [], cars: [], still: [], hp: 100, clock: 0 };
     for (let k = 0; k < 500 && this.agents.length < 82; k++) this.spawn(start, 14, k % 3 ? 230 : 330);
   }
 
@@ -377,6 +421,8 @@ export class NpcSystem {
       anchorYaw: yaw, post: -1, table: -1, seat: -1, towel: -1, cop, fire: 0,
       id: this.nextId++, maxHp: 100, poise: 100, flinch: 0, flinchSide: 1, limp: 0, brave: !cop && role !== "sunbather" && role !== "bench" && this.rnd() < (role === "workout" ? 0.75 : 0.34), rush: false, threat: 0,
       swat, burst: 0, windup: 0, recoil: 0, strafe: this.rnd() < 0.5 ? -1 : 1, strafeT: 0, side: this.rnd() < 0.5 ? -1 : 1, search: false,
+      nerve: this.rnd(), mood: 0, met: 0, wary: 0, fx: x, fz: z, think: this.rnd() * 0.5, second: false, sx: 0, sz: 0, stumble: 0, spin: 1, bumps: 0, bumpT: 0, huff: 0, hx: x, hz: z,
+      group: 0, lead: null, seenBody: 0, ward: null, point: null, eyeX: 0, eyeZ: 0, eye: 0, markX: x, markZ: z, mark: 0,
     };
     this.agents.push(a);
     return a;
@@ -411,10 +457,12 @@ export class NpcSystem {
     const n = this.rnd() < 0.4 ? 3 : 2, a0 = this.rnd() * 6.28;
     if (!this.free(x, z, 2)) return false;
     let made = false;
+    const group = this.nextId;
     for (let k = 0; k < n; k++) {
       const a = a0 + (k / n) * Math.PI * 2, px = x + Math.sin(a) * 0.72, pz = z + Math.cos(a) * 0.72;
       if (!this.open(px, pz)) continue;
-      this.make("chatter", label, "chat", k === 0 && this.rnd() < 0.6 ? "coffee" : "none", px, pz, a + Math.PI);
+      const friend = this.make("chatter", label, "chat", k === 0 && this.rnd() < 0.6 ? "coffee" : "none", px, pz, a + Math.PI);
+      if (friend) friend.group = group;
       made = true;
     }
     return made;
@@ -552,7 +600,7 @@ export class NpcSystem {
 
   /** The closest point of the footpath network that can be walked to directly, or -1. */
   private nearNode(x: number, z: number): number {
-    const near = this.nodes.map((n, i) => ({ i, d: Math.hypot(n.x - x, n.z - z) })).filter((q) => q.d < 75).sort((p, q) => p.d - q.d).slice(0, 8);
+    const near = this.nodes.map((n, i) => ({ i, d: Math.hypot(n.x - x, n.z - z) })).filter((q) => q.d < 75).map((q) => ({ i: q.i, d: q.d + this.risk(this.nodes[q.i].x, this.nodes[q.i].z) * 60 })).sort((p, q) => p.d - q.d).slice(0, 8);
     return near.find((q) => this.clearWalk(x, z, this.nodes[q.i].x, this.nodes[q.i].z))?.i ?? -1;
   }
 
@@ -577,9 +625,28 @@ export class NpcSystem {
     if (role === "jogger") a.pace = 2.2 + this.rnd() * 0.45;
     else if (role === "commuter") a.pace = 1.3 + this.rnd() * 0.3;
     this.rejoin(a, id);
+    // Couples and friends out together, side by side.
+    if ((role === "stroller" || role === "shopper") && this.rnd() < 0.3) {
+      const side = this.rnd() < 0.5 ? -1 : 1, mx = x + Math.cos(a.yaw) * side * 0.75, mz = z - Math.sin(a.yaw) * side * 0.75;
+      const mate = this.open(mx, mz) ? this.make(role, label, "walk", this.pick<Prop>(["none", "none", "coffee", "bag"]), mx, mz, a.yaw) : null;
+      if (mate) {
+        mate.lead = a;
+        mate.side = side;
+        mate.pace = a.pace;
+        mate.group = a.group = a.id;
+        a.prop = a.prop === "phone" ? "none" : a.prop;
+        return true;
+      }
+    }
     // Some are standing about when they come into view rather than all marching off.
     if (role !== "jogger" && this.rnd() < 0.3) this.pause(a, this.rnd() < 0.5 ? "phone" : "look", 5, a.yaw);
     return true;
+  }
+
+  /** Stop walking with somebody and find their own way. */
+  private part(a: Agent): void {
+    a.lead = null;
+    if (a.state === "walk") this.rejoin(a);
   }
 
   /** Head for the footpaths, or potter about nearby when there is no direct way there. */
@@ -606,8 +673,13 @@ export class NpcSystem {
   }
 
   private drop(i: number): void {
-    this.release(this.agents[i]);
+    const gone = this.agents[i];
+    this.release(gone);
     this.agents.splice(i, 1);
+    for (const b of this.agents) {
+      if (b.lead === gone) this.part(b);
+      if (b.ward === gone) b.ward = null;
+    }
   }
 
   private release(a: Agent): void {
@@ -620,6 +692,22 @@ export class NpcSystem {
   /*  Getting around                                                   */
   /* ================================================================ */
 
+  /** 1 at the scene of something recent, 0 well away from all of them. */
+  private risk(x: number, z: number): number {
+    let k = 0;
+    for (const d of this.danger) k = Math.max(k, 1 - Math.hypot(d.x - x, d.z - z) / d.r);
+    return k;
+  }
+
+  private mark(x: number, z: number, r: number, t: number): void {
+    const old = this.danger.find((d) => Math.hypot(d.x - x, d.z - z) < 12);
+    if (old) {
+      old.r = Math.max(old.r, r);
+      old.t = Math.max(old.t, t);
+    } else this.danger.push({ x, z, r, t });
+    if (this.danger.length > 12) this.danger.shift();
+  }
+
   /** Shortest walk (Dijkstra) to a random destination that suits the person. */
   private plan(a: Agent): void {
     const from = a.node, here = this.nodes[from];
@@ -627,7 +715,7 @@ export class NpcSystem {
     let goal = -1;
     for (let k = 0; k < 40 && goal < 0; k++) {
       const i = Math.floor(this.rnd() * this.nodes.length), n = this.nodes[i], d = Math.hypot(n.x - here.x, n.z - here.z);
-      if (d < near || d > far) continue;
+      if (d < near || d > far || this.risk(n.x, n.z) > 0) continue;
       if (a.role === "jogger" && n.kind === "walk" && this.rnd() < 0.8) continue;
       if ((a.role === "commuter" || a.role === "shopper") && n.kind !== "walk") continue;
       goal = i;
@@ -641,7 +729,7 @@ export class NpcSystem {
       if (u < 0 || u === goal) break;
       done[u] = 1;
       for (const l of this.nodes[u].links) {
-        const d = dist[u] + l.len * (l.road ? 1.4 : 1);
+        const d = dist[u] + l.len * (l.road ? 1.4 : 1) + this.risk(this.nodes[l.to].x, this.nodes[l.to].z) * 400;
         if (d < dist[l.to]) {
           dist[l.to] = d;
           prev[l.to] = u;
@@ -725,27 +813,38 @@ export class NpcSystem {
   }
 
   private move(a: Agent, i: number, dt: number, c: StepContext): void {
+    if (a.lead) return this.beside(a, a.lead, dt);
     let dx = a.tx - a.x, dz = a.tz - a.z;
     const d = Math.hypot(dx, dz);
     if (d < 0.45) return this.arrive(a);
     dx /= d;
     dz /= d;
-    // Give way: ease off behind people and drift around them.
+    if (d < 3.6 && c.still.some((b) => this.under(b, a.tx, a.tz))) return this.arrive(a);
+    [dx, dz] = this.detour(a, dx, dz, d, c);
+    // Give way: see people coming, step to the right early, and ease off behind slower ones.
     let slow = 1, side = 0;
-    const avoid = (ox: number, oz: number): void => {
-      const rx = ox - a.x, rz = oz - a.z, f = rx * dx + rz * dz, s = rx * dz - rz * dx;
-      if (f > 0 && f < 1.7 && Math.abs(s) < 0.7) {
-        slow = Math.min(slow, 0.35 + f * 0.35);
-        side += s > 0 ? -1 : 1;
-      }
+    const avoid = (ox: number, oz: number, ovx: number, ovz: number, solid = 0): void => {
+      const rx = ox - a.x, rz = oz - a.z, f = rx * dx + rz * dz, s = rx * dz - rz * dx, oncoming = ovx * dx + ovz * dz < -0.3;
+      const reach = oncoming ? 4.2 : 1.8 + solid, wide = 0.72 + solid;
+      if (f <= 0 || f > reach || Math.abs(s) > wide) return;
+      if (!oncoming && !solid) slow = Math.min(slow, 0.35 + f * 0.35);
+      const way = Math.abs(s) < 0.22 ? (oncoming ? -1 : a.side) : s > 0 ? -1 : 1;
+      side += way * (oncoming ? 1.1 - f / (reach + 1) : 1);
     };
-    for (let j = 0; j < this.agents.length; j++) if (j !== i && Math.abs(this.agents[j].x - a.x) < 1.8 && Math.abs(this.agents[j].z - a.z) < 1.8) avoid(this.agents[j].x, this.agents[j].z);
-    if (!c.inCar) avoid(c.px, c.pz);
+    for (let j = 0; j < this.agents.length; j++) {
+      const b = this.agents[j];
+      if (j === i || b.lead === a || Math.abs(b.x - a.x) > 4.2 || Math.abs(b.z - a.z) > 4.2) continue;
+      avoid(b.x, b.z, Math.sin(b.yaw) * b.v, Math.cos(b.yaw) * b.v);
+      const ex = a.x - b.x, ez = a.z - b.z, e = Math.hypot(ex, ez);
+      if (e < 0.6 && e > 0.01 && !DOWNED.has(b.state)) this.budge(a, (ex / e) * (0.6 - e) * Math.min(1, 6 * dt), (ez / e) * (0.6 - e) * Math.min(1, 6 * dt));
+    }
+    if (!c.inCar) avoid(c.px, c.pz, 0, 0);
+    this.world.props?.near(a.x + dx * 0.9, a.z + dz * 0.9, 1.1, (p) => avoid(p.x, p.z, 0, 0, p.r));
     const want = (a.crossing ? Math.max(2.2, a.pace) : a.pace) * slow;
     a.v += clamp(want - a.v, -4 * dt, 2.4 * dt);
-    const sx = clamp(side, -1, 1) * 0.5;
+    const sx = clamp(side, -1, 1) * 0.6;
     const nx = a.x + (dx * a.v + dz * sx) * dt, nz = a.z + (dz * a.v - dx * sx) * dt;
-    if (a.crossing || sx === 0 || !isRoadAt(nx, nz)) {
+    if ((a.crossing || sx === 0 || !isRoadAt(nx, nz)) && !this.world.grid.blocked(nx, nz, 0.25)) {
       a.x = nx;
       a.z = nz;
     } else {
@@ -753,8 +852,112 @@ export class NpcSystem {
       a.z += dz * a.v * dt;
     }
     a.y = groundY(a.x, a.z);
-    a.yaw = dampAngle(a.yaw, Math.atan2(dx, dz), 7, dt);
+    a.yaw = dampAngle(a.yaw, Math.atan2(dx * a.v + dz * sx * 0.6, dz * a.v - dx * sx * 0.6), 7, dt);
     a.phase += cadence(a.v) * dt;
+    // Getting nowhere: whatever is in the way, go back and take another route.
+    a.mark += dt;
+    if (a.mark > 3) {
+      if (Math.hypot(a.x - a.markX, a.z - a.markZ) < 0.6) this.turnBack(a);
+      a.mark = 0;
+      a.markX = a.x;
+      a.markZ = a.z;
+    }
+  }
+
+  /** Somebody has parked on this spot. */
+  private under(b: Box, x: number, z: number): boolean {
+    const dx = x - b.x, dz = z - b.z, s = Math.sin(b.yaw), k = Math.cos(b.yaw);
+    return Math.abs(dx * s + dz * k) < b.hl + 0.75 && Math.abs(dx * k - dz * s) < b.hw + 0.75;
+  }
+
+  /** Bend the path round a standing car: the shortest way past by its corners. */
+  private detour(a: Agent, dx: number, dz: number, d: number, c: StepContext): [number, number] {
+    for (const b of c.still) {
+      const ox = a.x - b.x, oz = a.z - b.z;
+      if (Math.abs(ox) > 6.5 || Math.abs(oz) > 6.5) continue;
+      const s = Math.sin(b.yaw), k = Math.cos(b.yaw), hl = b.hl + 0.22, hw = b.hw + 0.22;
+      // In the car's own axes: f along it, q across.
+      const f = ox * s + oz * k, q = ox * k - oz * s, reach = Math.min(d, 7), gf = f + (dx * s + dz * k) * reach, gq = q + (dx * k - dz * s) * reach;
+      const cuts = (f0: number, q0: number, f1: number, q1: number): boolean => {
+        let t0 = 0, t1 = 1;
+        for (const [p, u, h] of [[f0, f1 - f0, hl], [q0, q1 - q0, hw]] as const) {
+          if (Math.abs(u) < 1e-5) {
+            if (Math.abs(p) >= h) return false;
+            continue;
+          }
+          t0 = Math.max(t0, Math.min((-h - p) / u, (h - p) / u));
+          t1 = Math.min(t1, Math.max((-h - p) / u, (h - p) / u));
+        }
+        return t1 - t0 > 1e-3;
+      };
+      if (!cuts(f, q, gf, gq)) continue;
+      const cf = [-hl - 0.24, hl + 0.24, hl + 0.24, -hl - 0.24], cq = [-hw - 0.24, -hw - 0.24, hw + 0.24, hw + 0.24];
+      let best = Infinity, to = -1;
+      for (let i = 0; i < 4; i++) {
+        const near = Math.hypot(cf[i] - f, cq[i] - q);
+        if (near < 0.2 || cuts(f, q, cf[i], cq[i]) || this.world.grid.blocked(b.x + cf[i] * s + cq[i] * k, b.z + cf[i] * k - cq[i] * s, 0.2)) continue;
+        for (const way of [1, 3]) {
+          let len = near, u = i;
+          for (let n = 0; n < 3 && cuts(cf[u], cq[u], gf, gq); n++) {
+            const w = (u + way) % 4;
+            len += Math.hypot(cf[w] - cf[u], cq[w] - cq[u]);
+            u = w;
+          }
+          len += Math.hypot(gf - cf[u], gq - cq[u]);
+          if (len < best) {
+            best = len;
+            to = i;
+          }
+        }
+      }
+      if (to < 0) continue;
+      const ef = cf[to] - f, eq = cq[to] - q, l = Math.hypot(ef, eq);
+      return [(ef * s + eq * k) / l, (ef * k - eq * s) / l];
+    }
+    return [dx, dz];
+  }
+
+  /** Keep to a companion's side, drop in behind where it is narrow, and stop when they stop. */
+  private beside(a: Agent, b: Agent, dt: number): void {
+    if (b.hp <= 0 || DOWNED.has(b.state) || PANICKED.has(b.state)) return this.part(a);
+    const fx = Math.sin(b.yaw), fz = Math.cos(b.yaw);
+    let tx = b.x + fz * a.side * 0.74, tz = b.z - fx * a.side * 0.74;
+    if ((!b.crossing && isRoadAt(tx, tz)) || this.world.grid.blocked(tx, tz, 0.35)) {
+      tx = b.x - fx * 0.95;
+      tz = b.z - fz * 0.95;
+    }
+    const dx = tx - a.x, dz = tz - a.z, d = Math.hypot(dx, dz);
+    if (d > 9) return this.part(a);
+    const want = b.v < 0.1 && d < 0.22 ? 0 : Math.min(3, b.v + clamp(d * 1.6 - 0.1, -0.4, 2));
+    a.v += clamp(want - a.v, -5 * dt, 4 * dt);
+    a.crossing = b.crossing && b.state !== "wait";
+    a.node = -1;
+    if (d > 0.02) {
+      const m = Math.min(d, Math.max(a.v, d * 1.5) * dt);
+      const nx = a.x + (dx / d) * m, nz = a.z + (dz / d) * m;
+      if (!this.world.grid.blocked(nx, nz, 0.25)) {
+        a.x = nx;
+        a.z = nz;
+      }
+    }
+    a.y = groundY(a.x, a.z);
+    const face = a.v < 0.15 ? Math.atan2(b.x - a.x, b.z - a.z) : d > 1.2 ? Math.atan2(dx, dz) : b.yaw;
+    a.yaw = dampAngle(a.yaw, face, 6, dt);
+    a.phase += cadence(a.v) * dt;
+  }
+
+  /** Change their mind about where they were going. */
+  private turnBack(a: Agent): void {
+    if (a.lead || a.crossing || (a.state !== "walk" && a.state !== "jog")) return;
+    if (a.node < 0) return this.rejoin(a);
+    if (a.path[0] === a.node) {
+      // That way is shut as well: cut across to any other corner they can see.
+      const open = this.nodes[a.node].links.filter((l) => !l.road && this.clearWalk(a.x, a.z, this.nodes[l.to].x, this.nodes[l.to].z));
+      if (open.length) return this.rejoin(a, this.pick(open).to);
+    }
+    a.path = [a.node];
+    a.tx = this.nodes[a.node].x;
+    a.tz = this.nodes[a.node].z;
   }
 
   /* ================================================================ */
@@ -786,6 +989,11 @@ export class NpcSystem {
     const l = Math.hypot(dx, dz) || 1;
     a.dx = dx / l;
     a.dz = dz / l;
+    a.fx = a.x - dx;
+    a.fz = a.z - dz;
+    a.think = 0;
+    a.second = false;
+    a.lead = a.ward = a.point = null;
     a.state = "flee";
     a.react = delay;
     a.timer = seconds;
@@ -822,17 +1030,8 @@ export class NpcSystem {
     a.air = 0.03;
     a.tip = nx * Math.sin(a.yaw) + nz * Math.cos(a.yaw) > 0 ? Math.PI / 2 : -Math.PI / 2;
     this.events.push({ type: a.hp <= 0 ? "out" : "hit", label: a.label, who: a.id, cause: "car", maxHp: a.maxHp, armed: a.cop, cop: a.cop, hp: a.hp, damage, x: a.x, y: a.y, z: a.z, byPlayer: h.player });
-    if (a.hp > 0) this.say(a, "Knocked down", this.pick(HURT), "startled");
-    let told = a.hp > 0;
-    for (const b of this.agents) {
-      const d = Math.hypot(b.x - a.x, b.z - a.z);
-      if (b === a || d > 15) continue;
-      this.scare(b, b.x - a.x, b.z - a.z, 0.35 + this.rnd() * 0.8, 4 + this.rnd() * 3);
-      if (!told && b.state === "flee") {
-        told = true;
-        this.say(b, "Witness", this.pick(WITNESS), "startled");
-      }
-    }
+    if (a.hp > 0) this.say(a, "Knocked down", this.voices.pick(SAY.hurt), "startled");
+    this.alarm(a.x, a.z, 17, SAY.witness, a, "crash", h.player);
   }
 
   private traffic(a: Agent, h: Hitter): void {
@@ -878,10 +1077,11 @@ export class NpcSystem {
     else {
       const sd = off >= 0 ? 1 : -1;
       this.scare(a, (h.vz / speed) * sd, (-h.vx / speed) * sd, delay, 2.2 + this.rnd() * 2, speed > 8);
+      a.think = 0.7;
     }
     if (a.talk <= 0) {
       a.talk = 7;
-      this.say(a, "Startled", this.pick(STARTLED), "startled");
+      this.say(a, "Startled", this.voices.pick(SAY.startled), "startled");
     }
   }
 
@@ -941,9 +1141,10 @@ export class NpcSystem {
       a.state = "walk";
       a.node = -1;
       this.scare(a, a.dx, a.dz, 0.1, 1.2 + this.rnd() * 1.6, true);
+      a.think = 0.5;
       if (a.talk < 5) {
         a.talk = 8;
-        this.say(a, "Rolled clear", this.pick(DODGED), "startled");
+        this.say(a, "Rolled clear", this.voices.pick(SAY.dodged), "startled");
       }
     }
   }
@@ -969,6 +1170,7 @@ export class NpcSystem {
       for (let k = 0; k < 14 && near < NEAR_TARGET; k++) if (this.spawn(c, 45, 250)) near++;
     }
     this.police(dt, c);
+    for (let i = this.danger.length - 1; i >= 0; i--) if ((this.danger[i].t -= dt) <= 0) this.danger.splice(i, 1);
 
     for (let i = this.agents.length - 1; i >= 0; i--) {
       const a = this.agents[i];
@@ -982,6 +1184,11 @@ export class NpcSystem {
       a.recoil = Math.max(0, a.recoil - dt * 8);
       a.limp = Math.max(0, a.limp - dt);
       a.threat = Math.max(0, a.threat - dt * 0.5);
+      a.wary = Math.max(0, a.wary - dt);
+      a.eye = Math.max(0, a.eye - dt);
+      a.huff = Math.max(0, a.huff - dt);
+      a.bumpT = Math.max(0, a.bumpT - dt);
+      a.bumps = Math.max(0, a.bumps - dt * 0.05);
       if (a.hurt < 7.4) a.poise = Math.min(100, a.poise + 38 * dt);
       for (const h of c.hitters) this.traffic(a, h);
       const px = c.px - a.x, pz = c.pz - a.z, pd = Math.hypot(px, pz);
@@ -999,27 +1206,16 @@ export class NpcSystem {
             if (this.mayCross(a, c)) a.state = a.home;
           }
           break;
-        case "flee": {
-          if (a.react > 0) {
-            a.react -= dt;
-            break;
-          }
-          a.v = Math.min(a.limp > 0 ? 1.5 : a.rush ? 4.5 : 2.9, a.v + (a.rush ? 7 : 3.4) * dt);
-          const nx = a.x + a.dx * a.v * dt, nz = a.z + a.dz * a.v * dt;
-          const onRoad = isRoadAt(a.x, a.z), y = groundY(nx, nz);
-          if (!this.world.grid.blocked(nx, nz, 0.35) && (onRoad || !isRoadAt(nx, nz)) && y > WATER_Y) {
-            a.x = nx;
-            a.z = nz;
-            a.y = y;
-          } else {
-            const t = (this.rnd() < 0.5 ? 1 : -1) * (0.9 + this.rnd() * 0.8), s = Math.sin(t), k = Math.cos(t);
-            [a.dx, a.dz] = [a.dx * k + a.dz * s, a.dz * k - a.dx * s];
-          }
-          a.yaw = dampAngle(a.yaw, Math.atan2(a.dx, a.dz), 8, dt);
-          a.phase += cadence(a.v) * dt;
-          if (a.timer <= 0) this.resume(a);
+        case "flee":
+          this.flight(a, dt, c);
           break;
-        }
+        case "hands":
+        case "cower":
+        case "gawk":
+        case "back":
+        case "tend":
+          this.onScene(a, dt, c, px, pz, pd);
+          break;
         case "dive":
           this.diving(a, dt);
           break;
@@ -1075,10 +1271,17 @@ export class NpcSystem {
             }
           }
           break;
-        case "greet":
-          a.yaw = dampAngle(a.yaw, Math.atan2(px, pz), 6, dt);
-          if (a.timer <= 0) this.resume(a);
+        case "greet": {
+          // Half turned towards the place they are describing, if there is one.
+          const at = Math.atan2(px, pz), off = a.point === null ? 0 : Math.atan2(Math.sin(a.point - at), Math.cos(a.point - at));
+          a.v = 0;
+          a.yaw = dampAngle(a.yaw, at + clamp(off, -0.7, 0.7), 6, dt);
+          if (a.timer <= 0) {
+            a.point = null;
+            this.resume(a);
+          }
           break;
+        }
         case "chase":
         case "aim":
           // Movement and gunfire are handled by copThink.
@@ -1118,25 +1321,40 @@ export class NpcSystem {
         default:
           a.phase += dt * (a.state === "dance" ? 5.4 : a.state === "workout" ? 3.7 : 1.4);
       }
-
-      if (!c.inCar && pd < 0.75 && c.footSpeed > 1 && !DOWNED.has(a.state) && a.state !== "bench" && a.state !== "sun" && a.state !== "dine") {
-        a.x -= (px / (pd || 1)) * (0.75 - pd);
-        a.z -= (pz / (pd || 1)) * (0.75 - pd);
-        if (a.talk <= 0) {
-          a.talk = 8;
-          this.say(a, "Bumped", this.pick(BUMPED), "hype");
-        }
+      if (a.stumble <= 0 && (a.state === "chat" || a.state === "dance" || a.state === "watch" || a.state === "workout")) {
+        const dx = a.hx - a.x, dz = a.hz - a.z, d = Math.hypot(dx, dz);
+        a.v = d > 0.1 && d < 4 ? 0.8 : 0;
+        if (a.v > 0) {
+          a.x += (dx / d) * Math.min(d, a.v * dt);
+          a.z += (dz / d) * Math.min(d, a.v * dt);
+          a.y = groundY(a.x, a.z);
+          a.phase += cadence(a.v) * dt;
+        } else if (a.state === "chat") a.yaw = dampAngle(a.yaw, a.anchorYaw, 3, dt);
       }
-      if (this.quiet <= 0 && a.talk <= 0 && pd < 5.5 && !DOWNED.has(a.state) && a.state !== "flee" && a.state !== "dive") {
+
+      this.stagger(a, dt);
+      if (!DOWNED.has(a.state) && !SEATED.has(a.state) && a.state !== "dive") this.clearCars(a, c);
+      if (!PANICKED.has(a.state) && !DOWNED.has(a.state) && !a.cop && a.hp > 0 && (a.think -= dt) <= 0) {
+        a.think = 0.35 + this.rnd() * 0.3;
+        this.notice(a, c, pd);
+      }
+      if (this.quiet <= 0 && a.talk <= 0 && pd < 5.5 && !DOWNED.has(a.state) && !PANICKED.has(a.state) && a.state !== "back" && a.mood > -0.3) {
         const social = a.role === "dancer" || a.role === "workout" || a.role === "chatter";
         if ((!c.inCar && social) || (c.inCar && a.role === "photographer")) {
           this.quiet = 12;
           a.talk = 20;
-          this.say(a, c.inCar ? "Admiring your car" : this.doing(a), this.pick(c.inCar ? ADMIRE : LINES[a.role]), c.inCar ? "hype" : "chill");
+          this.say(a, c.inCar ? "Admiring your car" : this.doing(a), c.inCar ? this.voices.pick(SAY.admire) : this.voices.chat(a.role), c.inCar ? "hype" : "chill");
         }
       }
       let turn = 0;
-      if (pd < 6.5 && a.state !== "flee" && a.state !== "dive" && !DOWNED.has(a.state)) {
+      const mate = a.lead ?? null;
+      if (a.eye > 0 && !DOWNED.has(a.state) && a.state !== "dive") {
+        turn = Math.atan2(a.eyeX - a.x, a.eyeZ - a.z) - a.yaw;
+        turn = clamp(Math.atan2(Math.sin(turn), Math.cos(turn)) * 0.8, -1.05, 1.05);
+      } else if (mate && a.state === "walk") {
+        // Companions turn to each other to talk, in turns.
+        turn = Math.sin(c.clock * 0.5 + a.seed) > -0.2 ? a.side * -0.75 : 0;
+      } else if (pd < 6.5 && a.state !== "flee" && a.state !== "dive" && !DOWNED.has(a.state)) {
         turn = Math.atan2(px, pz) - a.yaw;
         turn = Math.atan2(Math.sin(turn), Math.cos(turn));
         turn = Math.abs(turn) < 1.5 ? clamp(turn * 0.8, -0.95, 0.95) : 0;
@@ -1146,7 +1364,7 @@ export class NpcSystem {
   }
 
   private doing(a: Agent): string {
-    const m: Partial<Record<State, string>> = { jog: "Out for a run", wait: "Waiting to cross", phone: "On the phone", look: "Taking it in", chat: "Chatting", photo: "Taking photos", bench: "Relaxing", sun: "Sunbathing", workout: "Working out", dance: "Dancing", watch: "Watching the show", clerk: "Behind the counter", dine: "Having lunch" };
+    const m: Partial<Record<State, string>> = { jog: "Out for a run", wait: "Waiting to cross", phone: "On the phone", look: "Taking it in", chat: "Chatting", photo: "Taking photos", bench: "Relaxing", sun: "Sunbathing", gawk: "Filming", tend: "Helping out", back: "Backing away", workout: "Working out", dance: "Dancing", watch: "Watching the show", clerk: "Behind the counter", dine: "Having lunch" };
     return m[a.state] ?? (a.prop === "bag" ? "Shopping" : a.prop === "case" ? "Heading home" : "Strolling");
   }
 
@@ -1360,13 +1578,28 @@ export class NpcSystem {
       a.windup = 0;
       return this.resume(a);
     }
-    if (c.armed && a.threat > 0.2) return this.scare(a, -px, -pz, 0.15, 6, true);
+    if (c.armed && a.threat > 0.2) return this.surrender(a);
     a.yaw = dampAngle(a.yaw, Math.atan2(px, pz), 9, dt);
+    if (a.hp / a.maxHp < 0.28) {
+      // Knows when they are beaten.
+      a.mood = -1;
+      this.say(a, "Giving up", this.voices.pick(SAY.yield), "startled");
+      return this.scare(a, -px, -pz, 0.1, 7, true);
+    }
     const reeling = a.flinch > 0.3;
     if (reeling) a.windup = 0;
-    const want = reeling || a.windup > 0 || d < 1.15 ? 0 : a.limp > 0 ? 1.4 : 3.9;
+    // Two swing at a time; anyone else circles and waits for an opening. After a punch they step out of reach.
+    const ahead = this.agents.filter((b) => b !== a && b.state === "brawl" && Math.hypot(b.x - c.px, b.z - c.pz) < d).length;
+    const range = ahead >= 2 ? 2.4 : a.fire > 0.35 ? 1.65 : 1.05, gap = d - range;
+    const want = reeling || a.windup > 0 ? 0 : a.limp > 0 ? 1.4 : Math.abs(gap) < 0.12 ? 0 : gap > 0 ? Math.min(3.9, 1.2 + gap * 3) : 1.6;
     a.v += clamp(want - a.v, -14 * dt, 9 * dt);
-    if (a.v > 0.05) this.copStep(a, px / d, pz / d, Math.min(a.v, Math.max(0, d - 1) / dt), dt, false);
+    if (a.v > 0.05 && Math.abs(gap) > 0.05) this.copStep(a, (px / d) * Math.sign(gap), (pz / d) * Math.sign(gap), Math.min(a.v, Math.abs(gap) / dt), dt, false);
+    a.strafeT -= dt;
+    if (a.strafeT <= 0) {
+      a.strafeT = 0.8 + this.rnd() * 1.4;
+      a.strafe = this.rnd() < 0.5 ? -1 : 1;
+    }
+    if (!reeling && a.windup <= 0 && d < 3.4) this.copStep(a, (-pz / d) * a.strafe, (px / d) * a.strafe, 0.9, dt, false);
     a.fire -= dt;
     if (a.windup > 0) {
       const before = a.windup;
@@ -1375,7 +1608,7 @@ export class NpcSystem {
         this.events.push({ type: "melee", label: a.label, who: a.id, hp: a.hp, damage: 7 + Math.floor(this.rnd() * 5), x: a.x, y: a.y, z: a.z, byPlayer: false });
       }
       if (a.windup <= 0) a.fire = 0.55 + this.rnd() * 0.8;
-    } else if (a.fire <= 0 && d < 1.45 && !reeling) a.windup = 0.52;
+    } else if (a.fire <= 0 && d < 1.45 && !reeling && ahead < 2) a.windup = 0.52;
   }
 
   /** Anything the player does to somebody on purpose. */
@@ -1388,6 +1621,8 @@ export class NpcSystem {
     a.flinch = 1;
     a.flinchSide = h.nx * Math.sin(a.yaw) + h.nz * Math.cos(a.yaw) > 0 ? 1 : -1;
     if (h.legs) a.limp = 7;
+    if (h.mine !== false) a.mood = -1;
+    a.lead = a.ward = a.point = null;
     this.release(a);
     a.home = "walk";
     if (FIXED.has(was)) a.role = "stroller";
@@ -1417,14 +1652,14 @@ export class NpcSystem {
       a.fire = Math.max(a.fire, 0.4);
       a.burst = a.windup = 0;
     } else if (h.cause === "melee" && (a.brave || was === "brawl")) {
-      if (was !== "brawl") this.say(a, "Fighting back", this.pick(FIGHT), "hype");
+      if (was !== "brawl") this.say(a, "Fighting back", this.voices.pick(SAY.fight), "hype");
       a.state = "brawl";
       a.lie = 0;
       a.timer = 14;
       a.windup = 0;
       a.fire = Math.max(was === "brawl" ? a.fire : 0, 0.4);
     } else {
-      if (was === "greet" || was === "flee" || was === "dive") {
+      if (was === "greet" || was === "flee" || was === "dive" || was === "hands" || was === "cower" || was === "tend") {
         a.state = "walk";
         a.lie = a.air = a.vy = a.windup = 0;
       }
@@ -1436,39 +1671,492 @@ export class NpcSystem {
     });
     if (!dead && a.state !== "brawl" && a.talk <= 0) {
       a.talk = 3;
-      this.say(a, wasCop ? "Officer hit" : h.cause === "melee" ? "Punched" : "Wounded", wasCop ? this.pick(["Officer hit! Requesting backup!", "Taking fire! Send everyone!"]) : (h.legs ? "Agh, my leg!" : this.pick(HURT.filter((l) => !l.includes("leg")))), "startled");
+      this.say(a, wasCop ? "Officer hit" : h.cause === "melee" ? "Punched" : "Wounded", wasCop ? this.pick(["Officer hit! Requesting backup!", "Taking fire! Send everyone!"]) : (h.legs ? "Agh, my leg!" : this.voices.pick(SAY.hurt.filter((l) => !l.includes("leg")))), "startled");
     }
-    this.alarm(a.x, a.z, h.cause === "melee" ? 9 : 17, WITNESS, a);
+    if (h.mine !== false) this.rally(a, h.cause);
+    this.alarm(a.x, a.z, h.cause === "melee" ? 13 : 17, SAY.witness, a, h.cause === "melee" ? "fight" : "gun", h.mine !== false);
   }
 
-  /** Everyone in earshot runs from (x, z); one of them says something about it. */
-  private alarm(x: number, z: number, r: number, lines: readonly string[], except: Agent | null): void {
+  /** Friends of whoever was attacked step in, if they have it in them. */
+  private rally(a: Agent, cause: Cause): void {
+    if (!a.group || cause !== "melee") return;
+    for (const b of this.agents) {
+      if (b === a || b.group !== a.group || b.hp <= 0 || DOWNED.has(b.state) || PANICKED.has(b.state) || Math.hypot(b.x - a.x, b.z - a.z) > 10) continue;
+      b.mood = -1;
+      if (!b.brave && b.nerve < 0.62) continue;
+      b.lead = null;
+      b.node = -1;
+      b.home = "walk";
+      b.role = "stroller";
+      b.prop = "none";
+      b.state = "brawl";
+      b.timer = 14;
+      b.windup = 0;
+      b.fire = 0.6 + this.rnd() * 0.6;
+      this.say(b, "Standing up for a friend", this.voices.pick(SAY.friend), "hype");
+    }
+  }
+
+  /** Word of something at (x, z) spreads: each person decides for themselves what to do about it. */
+  private alarm(x: number, z: number, r: number, lines: readonly string[], except: Agent | null, kind: "gun" | "fight" | "crash" | "fire", mine = true): void {
     let told = this.lineTime > 2.5;
+    if (kind !== "fight") this.mark(x, z, kind === "gun" ? 46 : 26, kind === "gun" ? 40 : 18);
     for (const b of this.agents) {
       if (b === except || b.cop || b.hp <= 0 || DOWNED.has(b.state) || b.state === "brawl" || b.state === "dive") continue;
       const d = Math.hypot(b.x - x, b.z - z);
-      if (d > r) continue;
-      this.scare(b, b.x - x, b.z - z, 0.15 + (d / r) * 0.6 + this.rnd() * 0.4, 5 + this.rnd() * 4, true);
-      if (!told) {
+      if (d > r) {
+        // Too far to be in danger, near enough to hear it: look round, and think again about walking that way.
+        if (d < r * 2 && !PANICKED.has(b.state)) {
+          this.glance(b, x, z, 1.5 + this.rnd() * 2);
+          if (kind === "gun" && (b.tx - b.x) * (x - b.x) + (b.tz - b.z) * (z - b.z) > 0) this.turnBack(b);
+        }
+        continue;
+      }
+      const saw = this.sees(b.x, b.y, b.z, x, z), delay = 0.15 + (d / r) * 0.5 + this.rnd() * 0.4 + (saw ? 0 : 0.3);
+      if (saw && mine) b.mood = Math.min(b.mood, kind === "gun" ? -0.8 : -0.5);
+      if (b.post >= 0 || b.table >= 0) this.scare(b, b.x - x, b.z - z, delay, 5, true);
+      else if (kind === "gun") {
+        if (PANICKED.has(b.state) && b.state !== "tend" && b.state !== "flee") continue;
+        if (saw && d > 21 && b.nerve > 0.72 && b.state !== "flee") this.gawk(b, x, z, delay, 5 + this.rnd() * 5);
+        else if (saw && d < 11 && b.nerve < 0.3 && b.state !== "flee") this.cower(b, x, z, delay, 2.6 + this.rnd() * 2.5);
+        else this.scare(b, b.x - x, b.z - z, delay, 6 + this.rnd() * 4, true);
+      } else if (kind === "fire") this.scare(b, b.x - x, b.z - z, delay, 4 + this.rnd() * 2, true);
+      else if (PANICKED.has(b.state)) continue;
+      else if (d > (kind === "fight" ? 2.6 : 5) && (b.nerve > 0.4 || SEATED.has(b.state) || d > 9)) this.gawk(b, x, z, delay, 5 + this.rnd() * 6);
+      else this.scare(b, b.x - x, b.z - z, delay, 3.5 + this.rnd() * 3, kind === "crash");
+      if (!told && saw) {
         told = true;
-        this.say(b, "Witness", this.pick(lines), "startled");
+        this.say(b, "Witness", this.voices.pick(lines), "startled");
       }
     }
   }
 
   /** A shot rings out: the street empties. */
   gunshot(x: number, z: number): void {
-    this.alarm(x, z, 38, GUNFIRE, null);
+    this.alarm(x, z, 38, SAY.gunfire, null, "gun");
+  }
+
+  /** A car is burning and about to go up. */
+  fire(x: number, z: number): void {
+    this.alarm(x, z, 14, SAY.fire, null, "fire", false);
   }
 
   /** The player is holding a gun on this person. */
   threaten(a: Agent, dt: number, x: number, z: number): void {
-    if (a.cop || a.hp <= 0 || DOWNED.has(a.state) || a.state === "dive" || (a.state === "flee" && a.rush)) return;
-    a.threat += dt * 1.5;
+    if (a.cop || a.hp <= 0 || DOWNED.has(a.state) || a.state === "dive") return;
+    if (a.state === "flee" && a.rush && Math.hypot(a.x - x, a.z - z) > 6) return;
+    a.threat = Math.min(1.6, a.threat + dt * 1.5);
+    a.fx = x;
+    a.fz = z;
+    if (a.state === "hands") {
+      a.timer = Math.max(a.timer, 0.9);
+      return;
+    }
     if (a.threat < 0.45 || a.state === "brawl") return;
-    if (a.state === "flee") a.state = "walk";
-    this.scare(a, a.x - x, a.z - z, 0.55, 6, true);
-    this.say(a, "Held at gunpoint", this.pick(THREAT), "startled");
+    if (a.post >= 0 || a.table >= 0) return this.scare(a, a.x - x, a.z - z, 0.1, 5, true);
+    this.surrender(a);
+  }
+
+  /** Hands up. They bolt once the gun is off them. */
+  private surrender(a: Agent): void {
+    this.release(a);
+    this.settleHome(a);
+    a.state = "hands";
+    a.react = 0.18;
+    a.timer = 1.2;
+    a.v = a.lie = a.windup = 0;
+    a.mood = -1;
+    a.lead = a.ward = a.point = null;
+    if (a.prop === "phone" || a.prop === "coffee") a.prop = "none";
+    this.say(a, "Held at gunpoint", this.voices.pick(SAY.hands), "startled");
+  }
+
+  /** Whatever they were doing here is over: from now on they are just somebody on the street. */
+  private settleHome(a: Agent): void {
+    if (FIXED.has(a.home)) {
+      a.home = "walk";
+      a.role = a.role === "photographer" ? a.role : "stroller";
+      if (a.prop === "mat" || a.prop === "boombox") a.prop = "none";
+    }
+    a.node = -1;
+    a.crossing = false;
+  }
+
+  /* ================================================================ */
+  /*  Judgement                                                        */
+  /* ================================================================ */
+
+  /** Clear line of sight between two people's heads. */
+  private sees(x0: number, y0: number, z0: number, x1: number, z1: number): boolean {
+    const dx = x1 - x0, dz = z1 - z0, d = Math.hypot(dx, dz);
+    return d < 0.6 || this.world.grid.ray({ x: x0, y: y0 + 1.5, z: z0 }, dx / d, 0, dz / d, d) >= d - 0.4;
+  }
+
+  private glance(a: Agent, x: number, z: number, seconds: number): void {
+    a.eyeX = x;
+    a.eyeZ = z;
+    a.eye = seconds;
+  }
+
+  /** Stop and watch from a safe distance; the bold ones film it. */
+  private gawk(a: Agent, x: number, z: number, delay: number, seconds: number): void {
+    this.glance(a, x, z, seconds + delay);
+    if (SEATED.has(a.state) || a.crossing || a.state === "gawk") return;
+    if (a.lead) a.lead = null;
+    a.fx = x;
+    a.fz = z;
+    a.state = "gawk";
+    a.react = delay;
+    a.timer = seconds;
+    a.v = 0;
+    if (a.prop === "none" && a.nerve > 0.5) a.prop = "phone";
+  }
+
+  /** Too frightened to run: down on the spot with their arms over their head. */
+  private cower(a: Agent, x: number, z: number, delay: number, seconds: number): void {
+    if (a.state === "cower") {
+      a.timer = Math.max(a.timer, seconds);
+      return;
+    }
+    this.release(a);
+    this.settleHome(a);
+    a.fx = x;
+    a.fz = z;
+    a.state = "cower";
+    a.react = delay;
+    a.timer = seconds;
+    a.v = a.lie = 0;
+    a.lead = null;
+  }
+
+  /** Run for it: pick the way that is open, off the road, away from the danger and, best of all, out of its sight. */
+  private course(a: Agent, c: StepContext): void {
+    let ax = a.x - a.fx, az = a.z - a.fz;
+    const l = Math.hypot(ax, az) || 1, onRoad = isRoadAt(a.x, a.z);
+    ax /= l;
+    az /= l;
+    let best = -Infinity, bx = a.dx, bz = a.dz;
+    for (let k = 0; k < 16; k++) {
+      const t = (k / 16) * Math.PI * 2, dx = Math.sin(t), dz = Math.cos(t);
+      if (this.world.grid.blocked(a.x + dx * 0.9, a.z + dz * 0.9, 0.36)) continue;
+      const open = this.world.grid.ray({ x: a.x, y: a.y + 0.9, z: a.z }, dx, 0, dz, 10), far = Math.max(1, Math.min(9, open - 0.6)), ex = a.x + dx * far, ez = a.z + dz * far;
+      if (groundY(ex, ez) < WATER_Y + 0.2 || groundY(a.x + dx * 2, a.z + dz * 2) < WATER_Y + 0.2) continue;
+      let score = (dx * ax + dz * az) * 1.5 + open * 0.09 + (dx * a.dx + dz * a.dz) * 0.35;
+      if (!onRoad && isRoadAt(a.x + dx * 2.5, a.z + dz * 2.5)) {
+        score -= 0.5;
+        // Never into the path of a car that is about to arrive.
+        for (const v of c.cars) {
+          const rx = ex - v.x, rz = ez - v.z, d = Math.hypot(rx, rz), s = Math.hypot(v.vx, v.vz);
+          if (s > 2 && d < 26 && (rx * v.vx + rz * v.vz) / (d * s || 1) > 0.5) {
+            score -= 1.6;
+            break;
+          }
+        }
+      }
+      if (l < 45 && far > 3 && !this.sees(a.fx, a.y, a.fz, ex, ez)) score += 0.75;
+      if (score > best) {
+        best = score;
+        bx = dx;
+        bz = dz;
+      }
+    }
+    a.dx = bx;
+    a.dz = bz;
+  }
+
+  private flight(a: Agent, dt: number, c: StepContext): void {
+    if (a.react > 0) {
+      // The moment it sinks in: eyes on whatever it is.
+      a.react -= dt;
+      this.glance(a, a.fx, a.fz, 0.2);
+      return;
+    }
+    const pd = Math.hypot(c.px - a.x, c.pz - a.z);
+    a.think -= dt;
+    if (a.think <= 0) {
+      a.think = 0.3 + this.rnd() * 0.2;
+      // Somebody they are afraid of is still coming: run from where he is now, not from where it started.
+      if (a.mood <= -0.5 && pd < 16) {
+        a.fx = c.px;
+        a.fz = c.pz;
+        a.timer = Math.max(a.timer, 1.5);
+      }
+      this.course(a, c);
+      if (a.rush && !a.second) this.spread(a);
+    }
+    a.v = Math.min(a.limp > 0 ? 1.5 : a.rush ? 4.6 : 3, a.v + (a.rush ? 8 : 4) * dt);
+    const nx = a.x + a.dx * a.v * dt, nz = a.z + a.dz * a.v * dt;
+    if (!this.world.grid.blocked(nx, nz, 0.33) && groundY(nx, nz) > WATER_Y) {
+      a.x = nx;
+      a.z = nz;
+      a.y = groundY(nx, nz);
+    } else {
+      a.v *= 0.4;
+      a.think = Math.min(a.think, 0.05);
+    }
+    a.yaw = dampAngle(a.yaw, Math.atan2(a.dx, a.dz), 8, dt);
+    a.phase += cadence(a.v) * dt;
+    const d = Math.hypot(a.x - a.fx, a.z - a.fz);
+    if (a.rush && a.timer > 1 && d > 30 && !this.sees(a.x, a.y, a.z, a.fx, a.fz)) a.timer = 1;
+    if (a.timer > 0 || (isRoadAt(a.x, a.z) && a.timer > -4)) return;
+    // Far enough. Turn round, get their breath back, see whether it is over.
+    if (!isRoadAt(a.x, a.z) && a.rush && this.rnd() < 0.7) {
+      a.node = -1;
+      this.gawk(a, a.fx, a.fz, 0, 2 + this.rnd() * 3);
+    } else this.resume(a);
+  }
+
+  /** Someone sprinting past in terror is a good reason to look up, and often to follow. */
+  private spread(a: Agent): void {
+    for (const b of this.agents) {
+      if (b === a || b.cop || b.hp <= 0 || PANICKED.has(b.state) || DOWNED.has(b.state) || SEATED.has(b.state) || Math.abs(b.x - a.x) > 5 || Math.abs(b.z - a.z) > 5) continue;
+      this.glance(b, a.fx, a.fz, 1.5);
+      if (b.wary > 0 && b.nerve > 0.5) continue;
+      b.wary = Math.max(b.wary, 4);
+      if (this.rnd() > 0.95 - b.nerve * 0.6) continue;
+      this.scare(b, b.x - a.fx, b.z - a.fz, 0.35 + this.rnd() * 0.5, 3 + this.rnd() * 2, true);
+      b.second = true;
+    }
+  }
+
+  /** Hands up, cowering, watching, backing off, or helping someone on the ground. */
+  private onScene(a: Agent, dt: number, c: StepContext, px: number, pz: number, pd: number): void {
+    if (a.react > 0) {
+      a.react -= dt;
+      if (a.state === "gawk") a.timer += dt;
+      return;
+    }
+    const mean = a.mood <= -0.5 && !c.inCar, face = (x: number, z: number, k = 5): void => {
+      a.yaw = dampAngle(a.yaw, Math.atan2(x - a.x, z - a.z), k, dt);
+    };
+    const backOff = (x: number, z: number, speed: number): void => {
+      const dx = a.x - x, dz = a.z - z, l = Math.hypot(dx, dz) || 1, nx = a.x + (dx / l) * speed * dt, nz = a.z + (dz / l) * speed * dt;
+      const ok = !this.world.grid.blocked(nx, nz, 0.34) && groundY(nx, nz) > WATER_Y + 0.2 && (isRoadAt(a.x, a.z) || !isRoadAt(nx, nz));
+      a.v = ok ? speed : 0;
+      if (!ok) return;
+      a.x = nx;
+      a.z = nz;
+      a.y = groundY(nx, nz);
+      a.phase += cadence(speed) * dt;
+    };
+    switch (a.state) {
+      case "hands":
+        a.v = 0;
+        face(a.fx, a.fz, 8);
+        // Let off the hook, or the gunman has turned his back: go.
+        if (a.timer <= 0) this.scare(a, -px, -pz, 0.1, 7, true);
+        return;
+      case "cower":
+        a.v = 0;
+        if (a.timer <= 0) this.scare(a, a.x - a.fx, a.z - a.fz, 0, 5 + this.rnd() * 3, true);
+        return;
+      case "back":
+        face(c.px, c.pz);
+        if (pd < 6.5) backOff(c.px, c.pz, 1.2);
+        else a.v = 0;
+        if (pd < 2.2 && a.v === 0) this.scare(a, -px, -pz, 0, 4, true);
+        else if (a.timer <= 0) {
+          if (pd < 7) this.scare(a, -px, -pz, 0, 3);
+          else this.resume(a);
+        }
+        return;
+      case "gawk": {
+        const d = Math.hypot(a.fx - a.x, a.fz - a.z);
+        face(a.fx, a.fz);
+        if (mean && pd < 5.5) return this.scare(a, -px, -pz, 0.15, 5, true);
+        if (d < 4.2) backOff(a.fx, a.fz, 0.9);
+        else a.v = 0;
+        if (a.timer > 0) return;
+        if (a.prop === "phone" && a.home !== "walk") a.prop = "none";
+        this.resume(a);
+        return;
+      }
+      default: {
+        const b = a.ward;
+        if (!b || b.state === "up" || !this.agents.includes(b)) {
+          a.ward = null;
+          return this.resume(a);
+        }
+        if (mean && pd < 6) return this.scare(a, -px, -pz, 0.1, 5, true);
+        const dx = b.x - a.x, dz = b.z - a.z, d = Math.hypot(dx, dz);
+        if (d > 0.95) {
+          a.v = Math.min(2.6, a.v + 5 * dt);
+          if (!this.copStep(a, dx / d, dz / d, Math.min(a.v, (d - 0.9) / dt), dt, true) || a.timer < -8) this.resume(a);
+          else a.phase += cadence(a.v) * dt;
+          if (a.timer < 6) a.timer -= dt;
+          return;
+        }
+        if (a.v > 0) {
+          a.v = 0;
+          a.timer = b.hp > 0 ? 1.4 : 7;
+          this.say(a, "Helping out", this.voices.pick(b.hp > 0 ? SAY.help : SAY.body), "startled");
+        }
+        face(b.x, b.z, 7);
+        if (a.timer > 0) return;
+        if (b.hp > 0) b.timer = Math.min(b.timer, 0.1);
+        a.ward = null;
+        this.resume(a);
+      }
+    }
+  }
+
+  /** Twice a second or so: look around, and react to what matters most. */
+  private notice(a: Agent, c: StepContext, pd: number): void {
+    if (a.post >= 0 || a.table >= 0) return;
+    // Someone on the ground.
+    for (const b of this.agents) {
+      if ((b.state !== "out" && b.state !== "down") || b.id === a.seenBody || Math.abs(b.x - a.x) > 11 || Math.abs(b.z - a.z) > 11 || !this.sees(a.x, a.y, a.z, b.x, b.z)) continue;
+      a.seenBody = b.id;
+      this.glance(a, b.x, b.z, 3);
+      if (SEATED.has(a.state) || a.state === "back") return;
+      const risky = !c.inCar && (c.armed || a.mood <= -0.5) && Math.hypot(b.x - c.px, b.z - c.pz) < 9;
+      const helper = this.agents.some((q) => q.ward === b), friend = a.group > 0 && a.group === b.group;
+      if (!risky && !helper && (friend || a.nerve > 0.35)) {
+        this.settleHome(a);
+        a.lead = null;
+        a.lie = 0;
+        a.state = "tend";
+        a.react = 0.4;
+        a.timer = 7;
+        a.ward = b;
+        b.timer = Math.max(b.timer, b.hp > 0 ? 3 : 14);
+      } else if (a.nerve > 0.2 && !risky) this.gawk(a, b.x, b.z, 0.3, 4 + this.rnd() * 5);
+      else this.scare(a, a.x - b.x, a.z - b.z, 0.5, 3);
+      return;
+    }
+    if (c.inCar || pd > 9 || a.wary > 0 || c.down) return;
+    const front = (Math.sin(a.yaw) * (c.px - a.x) + Math.cos(a.yaw) * (c.pz - a.z)) / (pd || 1) > -0.1;
+    if (!front && pd > 2.5) return;
+    if (!this.sees(a.x, a.y, a.z, c.px, c.pz)) return;
+    const speak = (what: string, lines: readonly string[], tone: NpcDialogue["tone"]): void => {
+      if (this.lineTime < 1.5) this.say(a, what, this.voices.pick(lines), tone);
+    };
+    if (a.mood <= -0.5) {
+      // They remember.
+      a.wary = 9;
+      speak("Recognises you", SAY.again, "startled");
+      if (SEATED.has(a.state)) return;
+      this.scare(a, a.x - c.px, a.z - c.pz, 0.3, 4 + this.rnd() * 3, a.nerve < 0.5);
+    } else if (c.armed && pd < 7) {
+      a.wary = 10;
+      this.glance(a, c.px, c.pz, 3);
+      if (SEATED.has(a.state)) return;
+      speak("Sees the gun", SAY.gun, "startled");
+      if (a.nerve < 0.45) this.scare(a, a.x - c.px, a.z - c.pz, 0.4, 3 + this.rnd() * 2);
+      else {
+        a.lead = null;
+        a.state = "back";
+        a.react = 0.25;
+        a.timer = 3 + this.rnd() * 1.5;
+      }
+    } else if (a.mood > 0.25 && pd < 6) {
+      a.wary = 45;
+      a.wave = 1.8;
+      speak("Knows you", SAY.hello, "chill");
+    }
+  }
+
+  /* ================================================================ */
+  /*  Bumping into people                                              */
+  /* ================================================================ */
+
+  /**
+   * The player walks into people: they are nudged aside with a stumble, he
+   * loses a little pace. Returns how far to move him back, and what is left of
+   * his speed.
+   */
+  jostle(x: number, y: number, z: number, vx: number, vz: number, armed: boolean): { x: number; z: number; keep: number; hit: number } {
+    let bx = 0, bz = 0, keep = 1, hit = 0;
+    for (const a of this.agents) {
+      const dx = a.x - x, dz = a.z - z;
+      if (Math.abs(dx) > TOUCH || Math.abs(dz) > TOUCH || Math.abs(a.y + a.air - y) > 1.2 || DOWNED.has(a.state) || a.state === "dive") continue;
+      const d = Math.hypot(dx, dz) || 0.01, over = TOUCH - d;
+      if (over <= 0) continue;
+      const nx = dx / d, nz = dz / d, into = Math.max(0, vx * nx + vz * nz);
+      // Furniture, or a wall behind them: he stops instead.
+      const loose = !SEATED.has(a.state) && this.budge(a, nx * over * 0.75, nz * over * 0.75), mine = loose ? 0.25 : 1;
+      bx -= nx * over * mine;
+      bz -= nz * over * mine;
+      if (into < 0.7) continue;
+      keep = Math.min(keep, !loose ? 0.2 : into > 5 ? 0.62 : 0.8);
+      if (a.stumble > 0.35 || !loose) continue;
+      hit = Math.max(hit, into);
+      const speed = clamp(0.55 + into * 0.4, 0.8, 3.1), miss = (vx * nz - vz * nx) / (Math.hypot(vx, vz) || 1), across = Math.abs(miss) < 0.35 ? a.side * 0.9 : -miss * 1.6;
+      // Mostly straight back, and a bit out of his way.
+      const sx = nx + nz * across * 0.5, sz = nz - nx * across * 0.5, l = Math.hypot(sx, sz) || 1;
+      a.sx = (sx / l) * speed;
+      a.sz = (sz / l) * speed;
+      a.stumble = into > 5 ? 1 : 0.8;
+      a.spin = (nx * Math.cos(a.yaw) - nz * Math.sin(a.yaw)) * (Math.sin(a.yaw) * nx + Math.cos(a.yaw) * nz) > 0 ? -1 : 1;
+      a.v *= 0.3;
+      this.glance(a, x, z, 1.8);
+      this.resent(a, into, armed);
+    }
+    return { x: bx, z: bz, keep, hit };
+  }
+
+  /** Shift somebody a little, unless there is something solid there. */
+  private budge(a: Agent, dx: number, dz: number): boolean {
+    const x = a.x + dx, z = a.z + dz;
+    if (this.world.grid.blocked(x, z, 0.28) || groundY(x, z) < WATER_Y + 0.1) return false;
+    a.x = x;
+    a.z = z;
+    a.y = groundY(x, z);
+    return true;
+  }
+
+  /** What they think of being walked into: fine once, less so after that. */
+  private resent(a: Agent, into: number, armed: boolean): void {
+    if (PANICKED.has(a.state)) return;
+    // Leaning on somebody for a while is one bump, not five.
+    const fresh = a.bumpT <= 0;
+    a.bumpT = 1.6;
+    if (!fresh) return;
+    a.bumps += into > 5 ? 1.3 : 1;
+    const again = a.bumps > 1.8;
+    if (a.talk <= 0 || again) {
+      a.talk = 5;
+      this.say(a, again ? "Losing patience" : "Bumped", this.voices.pick(again ? SAY.bumpedAgain : into > 5 ? SAY.barged : SAY.bumped), "hype");
+    }
+    if (into > 5 || again) a.huff = 1.3;
+    if (a.bumps < 3.2) return;
+    a.bumps = 1;
+    this.settleHome(a);
+    a.lead = null;
+    a.mood = Math.min(a.mood, -0.4);
+    if (a.brave && !armed) {
+      a.state = "brawl";
+      a.timer = 12;
+      a.windup = 0;
+      a.fire = 0.5;
+      this.say(a, "Had enough", this.voices.pick(SAY.fight), "hype");
+    } else this.scare(a, a.sx, a.sz, 0.2, 3);
+  }
+
+  /** Carry out a shove: a few quick steps that die away. */
+  private stagger(a: Agent, dt: number): void {
+    if (a.stumble <= 0) return;
+    a.stumble = Math.max(0, a.stumble - dt * 1.5);
+    const v = Math.hypot(a.sx, a.sz), k = v > 0 ? Math.max(0, v - 5.2 * dt) / v : 0;
+    a.sx *= k;
+    a.sz *= k;
+    if (v > 0.02 && !this.budge(a, a.sx * dt, a.sz * dt)) a.sx = a.sz = 0;
+    if (v > 0.15) a.phase += cadence(v) * 1.3 * dt;
+    if (a.stumble === 0) a.sx = a.sz = 0;
+  }
+
+  /** Nobody stands inside a parked car. */
+  private clearCars(a: Agent, c: StepContext): void {
+    for (const b of c.still) {
+      const dx = a.x - b.x, dz = a.z - b.z;
+      if (Math.abs(dx) > 4 || Math.abs(dz) > 4) continue;
+      const s = Math.sin(b.yaw), k = Math.cos(b.yaw), f = dx * s + dz * k, q = dx * k - dz * s;
+      const pf = b.hl + 0.26 - Math.abs(f), pq = b.hw + 0.26 - Math.abs(q);
+      if (pf <= 0 || pq <= 0) continue;
+      const mf = pf < pq ? Math.sign(f) * pf : 0, mq = pf < pq ? 0 : Math.sign(q) * pq;
+      a.x += s * mf + k * mq;
+      a.z += k * mf - s * mq;
+    }
   }
 
   /* ================================================================ */
@@ -1479,7 +2167,7 @@ export class NpcSystem {
     let best: Agent | null = null, bd = reach;
     for (const a of this.agents) {
       const d = Math.hypot(a.x - x, a.z - z);
-      if (d < bd && !DOWNED.has(a.state) && a.state !== "flee" && a.state !== "dive") {
+      if (d < bd && !DOWNED.has(a.state) && !PANICKED.has(a.state)) {
         best = a;
         bd = d;
       }
@@ -1487,14 +2175,23 @@ export class NpcSystem {
     return best;
   }
 
-  greet(a: Agent): void {
-    a.wave = 2.4;
+  greet(a: Agent, hp = 100, armed = false): void {
+    const said = this.voices.reply(a, { hp, armed }), scared = a.mood < -0.3;
     a.talk = 6;
-    if (a.state === "walk" || a.state === "jog" || a.state === "phone" || a.state === "look") {
-      a.state = "greet";
-      a.timer = 3.4;
+    a.wary = Math.max(a.wary, 8);
+    this.say(a, this.doing(a), said.text, said.tone);
+    if (!scared && !armed) {
+      a.wave = said.at ? 0 : 2.4;
+      a.met++;
+      a.mood = Math.min(1, a.mood + 0.3);
     }
-    this.say(a, this.doing(a), this.pick((a.post >= 0 && EATERIES[VENUES[a.post].id]?.greeting) || LINES[a.role]), "chill");
+    if (a.lead) this.part(a);
+    if (a.state === "walk" || a.state === "jog" || a.state === "phone" || a.state === "look" || a.state === "greet" || a.state === "gawk") {
+      a.state = scared || armed ? "back" : "greet";
+      a.timer = said.at ? 5 : 3.4;
+      a.react = 0;
+      a.point = said.at ? Math.atan2(said.at.x - a.x, said.at.z - a.z) : null;
+    }
   }
 
   /** The driver of a borrowed car climbs out and gets clear. */
@@ -1509,16 +2206,20 @@ export class NpcSystem {
 
   horn(x: number, z: number): void {
     const a = this.greetTarget(x, z, 20);
-    for (const b of this.agents) if (Math.hypot(b.x - x, b.z - z) < 7 && isRoadAt(b.x, b.z)) this.scare(b, b.x - x, b.z - z, 0.3, 2.5);
-    if (a) this.say(a, "Reacting to the horn", this.pick(HORN), "hype");
+    for (const b of this.agents) {
+      const d = Math.hypot(b.x - x, b.z - z);
+      if (d < 7 && isRoadAt(b.x, b.z)) this.scare(b, b.x - x, b.z - z, 0.3, 2.5);
+      else if (d < 22 && b.eye <= 0) this.glance(b, x, z, 1.2 + this.rnd());
+    }
+    if (a) this.say(a, "Reacting to the horn", this.voices.pick(SAY.horn), "hype");
   }
 
   crash(x: number, z: number): void {
     const a = this.greetTarget(x, z, 18);
     if (a && this.quiet <= 0) {
       this.quiet = 7;
-      a.anchorYaw = Math.atan2(x - a.x, z - a.z);
-      this.say(a, "Witness", this.pick(WITNESS), "startled");
+      this.glance(a, x, z, 4);
+      this.say(a, "Witness", this.voices.pick(SAY.witness), "startled");
     }
   }
 
@@ -1538,6 +2239,15 @@ export class NpcSystem {
   /** Whatever they are doing, plus the jolt of a hit. */
   private pose(a: Agent, t: number): Pose {
     const p = this.act(a, t), f = a.flinch * a.flinch;
+    if (a.stumble > 0 && !DOWNED.has(a.state) && a.state !== "dive") this.reel(a, p);
+    else if (a.huff > 0 && !SEATED.has(a.state)) {
+      // One hand thrown up at whoever just walked into them.
+      const k = Math.min(1, a.huff * 3) * Math.min(1, (1.3 - a.huff) * 6);
+      p.arm[1] += (1.25 - p.arm[1]) * k;
+      p.elbow[1] += (0.85 + 0.15 * Math.sin(t * 9) - p.elbow[1]) * k;
+      p.armOut[1] += (0.5 - p.armOut[1]) * k;
+      p.headPitch -= 0.08 * k;
+    }
     if (f <= 0 || DOWNED.has(a.state)) return p;
     p.spinePitch += 0.62 * f * a.flinchSide;
     p.headPitch += 0.4 * f * a.flinchSide;
@@ -1546,6 +2256,32 @@ export class NpcSystem {
     p.armOut[0] += 0.5 * f;
     p.armOut[1] += 0.3 * f;
     return p;
+  }
+
+  /** Knocked off their stride: the body goes with the shove, the feet hurry to catch up, the arms go out for balance. */
+  private reel(a: Agent, p: Pose): void {
+    const k = Math.min(1, a.stumble * 1.6), v = Math.hypot(a.sx, a.sz) || 0.01, s = Math.sin(a.yaw), c = Math.cos(a.yaw);
+    const push = Math.min(1, 0.35 + v * 0.35) * k, f = ((a.sx * s + a.sz * c) / v) * push, l = ((a.sx * c - a.sz * s) / v) * push;
+    if (!SEATED.has(a.state) && v > 0.15) {
+      const w = Math.min(1, v / 1.2), back = f < 0 ? -1 : 1;
+      for (const q of [0, 1]) {
+        const g = a.phase * back + q * Math.PI;
+        p.hip[q] = p.hip[q] * (1 - w) + w * 0.4 * Math.cos(g);
+        p.knee[q] = p.knee[q] * (1 - w) + w * (0.18 + 0.75 * Math.max(0, -Math.sin(g + 0.4)));
+        p.foot[q] = 0;
+        p.hipOut[q] = 0.05 + 0.12 * Math.abs(l);
+      }
+      p.plant();
+    }
+    p.spinePitch += 0.34 * f;
+    p.spineRoll -= 0.32 * l;
+    p.hipRoll -= 0.1 * l;
+    p.spineYaw += 0.5 * a.spin * k;
+    p.headPitch -= 0.2 * f;
+    p.armOut[0] += (0.35 + 0.5 * push) * k;
+    p.armOut[1] += (0.35 + 0.5 * push) * k;
+    p.elbow[0] += 0.4 * k;
+    p.elbow[1] += 0.4 * k;
   }
 
   private act(a: Agent, t: number): Pose {
@@ -1663,6 +2399,81 @@ export class NpcSystem {
         p.headPitch = 0.55 * tuck - 0.25 * (1 - tuck);
         return u > DIVE.roll ? p.plant() : p;
       }
+      case "hands": {
+        // Both hands up, knees soft, a little shake.
+        const q = Math.min(1, (a.react > 0 ? 0 : 1) + a.threat * 0.5), j = Math.sin(t * 17 + s) * 0.02;
+        p.armOut[0] = p.armOut[1] = 0.35 * q;
+        p.arm[0] = 2.15 * q + j;
+        p.arm[1] = 2.1 * q - j;
+        p.elbow[0] = p.elbow[1] = 0.75;
+        p.knee[0] = p.knee[1] = 0.2;
+        p.hip[0] = p.hip[1] = 0.1;
+        p.spinePitch = -0.06;
+        return p.plant();
+      }
+      case "cower": {
+        const q = a.react > 0 ? 0 : Math.min(1, a.timer * 2.2);
+        p.hip[0] = 1.6 * q;
+        p.hip[1] = 1.45 * q;
+        p.knee[0] = 2.1 * q + 0.05;
+        p.knee[1] = 2.2 * q + 0.05;
+        p.foot[0] = p.foot[1] = 0.45 * q;
+        p.spinePitch = 0.75 * q;
+        p.headPitch = 0.5 * q;
+        p.arm[0] = p.arm[1] = 2.35 * q + 0.1;
+        p.elbow[0] = p.elbow[1] = 2 * q + 0.2;
+        p.armOut[0] = p.armOut[1] = 0.1;
+        p.spineRoll = Math.sin(t * 15 + s) * 0.012 * q;
+        return p.plant();
+      }
+      case "tend": {
+        if (a.v > 0.1) {
+          stride(p, a.phase, 0.5, Math.min(1, a.v / 1.4));
+          return p;
+        }
+        // Down on one knee, hands on the person on the ground.
+        p.hip[0] = 1.45;
+        p.knee[0] = 1.5;
+        p.hip[1] = 0.1;
+        p.knee[1] = 1.7;
+        p.spinePitch = 0.55;
+        p.headPitch = 0.25;
+        p.arm[0] = 0.85 + 0.12 * Math.sin(t * 2.6);
+        p.arm[1] = 0.95 + 0.12 * Math.sin(t * 2.6 + 1.4);
+        p.elbow[0] = p.elbow[1] = 0.4;
+        return p.plant();
+      }
+      case "back": {
+        if (a.v > 0.1) stride(p, -a.phase, 0, Math.min(1, a.v / 1));
+        p.arm[0] = 0.95;
+        p.arm[1] = 0.9;
+        p.elbow[0] = p.elbow[1] = 1.15;
+        p.armOut[0] = p.armOut[1] = 0.25;
+        p.spinePitch = -0.08;
+        p.headYaw = a.head;
+        return p.plant();
+      }
+      case "gawk":
+        if (a.v > 0.1) stride(p, -a.phase, 0, Math.min(1, a.v / 1));
+        if (a.react > 0) break;
+        if (a.prop === "phone") {
+          // Filming at arm's length.
+          p.arm[1] = 1.15;
+          p.elbow[1] = 0.7;
+          p.armOut[1] = -0.12;
+          p.arm[0] = 1.05;
+          p.elbow[0] = 0.95;
+          p.armOut[0] = -0.3;
+        } else {
+          // Hands to the face.
+          p.arm[0] = 1.2;
+          p.elbow[0] = 2.2;
+          p.armOut[0] = -0.15;
+          p.arm[1] = a.seed % 2 ? 1.2 : 0.2;
+          p.elbow[1] = a.seed % 2 ? 2.2 : 0.4;
+        }
+        p.headYaw = a.head;
+        return p.plant();
       case "photo":
         p.arm[0] = p.arm[1] = 1.0;
         p.elbow[0] = p.elbow[1] = 1.55;
@@ -1671,6 +2482,16 @@ export class NpcSystem {
         return p.plant();
       case "chat":
       case "greet":
+        if (a.state === "greet" && a.point !== null) {
+          // An arm out towards the place, looking back at the player now and then.
+          const off = Math.atan2(Math.sin(a.point - a.yaw), Math.cos(a.point - a.yaw)), arm = off >= 0 ? 0 : 1, wide = Math.min(1.5, Math.abs(off));
+          p.arm[arm] = 1.5 * Math.cos(wide) + 0.1;
+          p.armOut[arm] = 0.1 + 1.4 * Math.sin(wide);
+          p.elbow[arm] = 0.12 + 0.06 * Math.sin(t * 5);
+          p.spineYaw = clamp(off, -0.4, 0.4) * 0.6;
+          p.headYaw = Math.sin(t * 1.7) > -0.1 ? a.head : clamp(off, -0.9, 0.9);
+          return p.plant();
+        }
         p.arm[0] = 0.45 + 0.35 * Math.sin(t * 2.3 + s);
         p.elbow[0] = 1.15 + 0.4 * Math.sin(t * 3.1 + s * 2);
         p.spineYaw = 0.08 * sway;

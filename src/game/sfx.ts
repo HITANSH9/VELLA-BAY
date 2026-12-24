@@ -90,6 +90,13 @@ export class CombatSfx {
     this.osc(out, "square", freq * 0.5, freq * 0.3, 0.018, level * 0.16, delay);
   }
 
+  /** Shoulder into somebody: cloth and a dull knock. */
+  bump(force: number): void {
+    const out = this.out(1, 0), k = clamp(force, 0.15, 1);
+    this.burst(out, { type: "lowpass", from: 700, to: 160, len: 0.11, level: 0.16 + 0.26 * k });
+    this.osc(out, "sine", 120, 58, 0.1, 0.1 + 0.2 * k);
+  }
+
   dry(): void {
     this.click(2600, 0.14);
   }

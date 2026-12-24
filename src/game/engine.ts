@@ -9,7 +9,7 @@ import { PIER, RING, SPAWN, WORLD_BOUNDS, isFirmAt, isRoadAt, SHOP, VENUES, shop
 import { dishGeometry, dishMaterial, sliceGeometry } from "./dishes";
 import { EATERIES, ENERGY_MAX, ENERGY_PACE, FED_MAX, MEAL, RECOVER, type Dish, type DishId } from "./food";
 import { setMapFootprints, streetAt } from "./mapcanvas";
-import { LOSE_SIGHT, POLICE, NpcSystem, type Agent, type Hitter, type NpcDialogue, type NpcEvent } from "./npcs";
+import { LOSE_SIGHT, POLICE, NpcSystem, type Agent, type Box, type Hitter, type NpcDialogue, type NpcEvent } from "./npcs";
 import { PickupSystem } from "./pickups";
 import { PostFX, type Quality } from "./postfx";
 import { findRoute, type RouteResult } from "./routing";
@@ -769,7 +769,7 @@ export class OpenWorldGame {
     if (this.phase !== "playing" || this.paused || this.car) return;
     const a = this.npcs.greetTarget(this.pos.x, this.pos.z, 6);
     if (!a) return;
-    this.npcs.greet(a);
+    this.npcs.greet(a, this.playerHp, WEAPONS[this.weapon].kind === "gun");
     this.yaw = Math.atan2(a.x - this.pos.x, a.z - this.pos.z);
     this.waving = 1.8;
   }
@@ -1197,6 +1197,23 @@ export class OpenWorldGame {
       }
     });
 
+    // People give way: a nudge at a walk, a stumble at a run.
+    const bump = this.npcs.jostle(this.pos.x, this.pos.y, this.pos.z, this.walkX, this.walkZ, WEAPONS[this.weapon].kind === "gun");
+    if (this.canStand(this.pos.x + bump.x, this.pos.z + bump.z)) {
+      this.pos.x += bump.x;
+      this.pos.z += bump.z;
+    }
+    if (bump.keep < 1) {
+      // Per second rather than per frame, so it feels the same at any frame rate.
+      const keep = bump.keep ** Math.min(1, dt * 14);
+      this.walkX *= keep;
+      this.walkZ *= keep;
+    }
+    if (bump.hit > 0) {
+      this.sfx.bump(bump.hit / 7);
+      if (bump.hit > 5) this.shake = Math.max(this.shake, 0.07);
+    }
+
     const floor = groundY(this.pos.x, this.pos.z);
     // Aiming or guarding, Space is a quick sidestep instead of a jump.
     if (this.jump && this.grounded && (this.aiming || this.guarding) && m > 0.2) {
@@ -1537,17 +1554,25 @@ export class OpenWorldGame {
 
   private live(dt: number): void {
     const v = this.car, x = v ? v.x : this.pos.x, z = v ? v.z : this.pos.z;
-    const hitters: Hitter[] = [], cars: Array<{ x: number; z: number; vx: number; vz: number }> = [];
+    const hitters: Hitter[] = [], cars: Array<{ x: number; z: number; vx: number; vz: number }> = [], still: Box[] = [];
+    const rest = (q: Vehicle): void => {
+      if (Math.hypot(q.x - x, q.z - z) < 200) still.push({ x: q.x, z: q.z, yaw: q.yaw, hl: q.spec.length / 2, hw: q.spec.width / 2 });
+    };
     const hit = (q: Vehicle, player: boolean): void => {
       hitters.push({ x: q.x, z: q.z, yaw: q.yaw, hl: q.spec.length / 2, hw: q.spec.width / 2, vx: q.vx, vz: q.vz, player });
     };
     if (v) hit(v, true);
-    for (const p of this.parked) if (Math.hypot(p.vx, p.vz) > 1.5) hit(p, true);
+    if (v && Math.hypot(v.vx, v.vz) < 0.8) rest(v);
+    for (const p of this.parked) {
+      if (Math.hypot(p.vx, p.vz) > 1.5) hit(p, true);
+      else rest(p);
+    }
+    for (const t of this.traffic.cars) if (t.speed < 0.3) rest(t.vehicle);
     for (const t of this.traffic.cars) cars.push({ x: t.vehicle.x, z: t.vehicle.z, vx: Math.sin(t.yaw) * t.speed, vz: Math.cos(t.yaw) * t.speed });
     if (v) cars.push(v);
     const dir = this.camera.getWorldDirection(this.focus);
     const py = v ? v.y + 0.9 : this.pos.y + 1.05;
-    this.npcs.step(dt, { px: x, py, pz: z, wanted: this.wanted, inCar: !!v, speed: v ? Math.hypot(v.vx, v.vz) : Math.hypot(this.walkX, this.walkZ), armed: !v && WEAPONS[this.weapon].kind === "gun", down: this.down, footSpeed: v ? 0 : Math.hypot(this.walkX, this.walkZ), camX: dir.x, camZ: dir.z, hitters, cars });
+    this.npcs.step(dt, { px: x, py, pz: z, wanted: this.wanted, inCar: !!v, speed: v ? Math.hypot(v.vx, v.vz) : Math.hypot(this.walkX, this.walkZ), armed: !v && WEAPONS[this.weapon].kind === "gun", down: this.down, footSpeed: v ? 0 : Math.hypot(this.walkX, this.walkZ), camX: dir.x, camZ: dir.z, hitters, cars, still, hp: this.playerHp, clock: this.time });
     for (const e of this.npcs.events) {
       if (e.type === "vanish") {
         this.effects.emitSmoke(e.x, e.y + 0.3, e.z, 5, false, 0.9);
@@ -2164,6 +2189,7 @@ export class OpenWorldGame {
   private burn(dt: number): void {
     const tend = (v: Vehicle): void => {
       if (v.burning <= 0) return;
+      if (Math.floor(v.burning) !== Math.floor(v.burning - dt)) this.npcs.fire(v.x, v.z);
       v.burning -= dt;
       const f = v.spec.length * 0.33, x = v.x + Math.sin(v.yaw) * f, z = v.z + Math.cos(v.yaw) * f;
       if (Math.random() < dt * 34) this.effects.emitFire(x, v.y + 0.85, z, 0.5 + (1 - v.burning / FUSE) * 0.9);
