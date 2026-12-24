@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { texture } from "./assets";
 import { WATER_Y } from "./terrain";
 
 /** Direction towards the sun: late afternoon, out over the bay. */
@@ -26,21 +27,21 @@ const SKY = /* glsl */ `
 `;
 
 const skyFrag = /* glsl */ `
-  uniform float uTime, uDisc, uSat; uniform vec3 uSun, uHaze; varying vec3 vDir;
-  ${NOISE} ${SKY}
+  uniform float uTime, uDisc, uSat; uniform vec3 uSun, uHaze; uniform sampler2D uSky; varying vec3 vDir;
+  ${SKY}
   void main() {
     vec3 d = normalize(vDir);
     float sd = max(dot(d, uSun), 0.0);
     vec3 c = skyBase(d, uSun, uHaze);
     c += vec3(1.0, 0.94, 0.82) * uDisc * smoothstep(0.99935, 0.9998, sd);
-    if (d.y > 0.015) {
-      vec2 uv = d.xz / (d.y + 0.11) * 1.05 + uTime * vec2(0.0032, 0.0012);
-      float n = fbm(uv + fbm(uv * 0.6 + 3.1) * 0.7);
-      float cov = smoothstep(0.47, 0.74, n);
-      float lit = clamp(0.55 + (n - fbm(uv + normalize(uSun.xz) * 0.16 + fbm(uv * 0.6 + 3.1) * 0.7)) * 3.2, 0.0, 1.0);
-      vec3 cl = mix(vec3(0.52, 0.57, 0.66), vec3(1.22, 1.14, 1.02), lit) + vec3(1.0, 0.8, 0.55) * pow(sd, 8.0) * 0.5;
-      c = mix(c, cl, cov * smoothstep(0.015, 0.2, d.y) * 0.86);
-    }
+    // Photographed sky: real clouds, warmed towards the horizon so it meets the haze.
+    vec2 at = vec2(fract(atan(d.x, d.z) / 6.2831853 + uTime * 0.00006), clamp(1.0 - asin(clamp(d.y, 0.0, 1.0)) / 1.5707963, 0.002, 0.998));
+    vec3 p = textureLod(uSky, at, 0.0).rgb;
+    p = p * p * 1.8 * 1.5;
+    float pl = dot(p, vec3(0.2126, 0.7152, 0.0722));
+    p = max(mix(vec3(pl), p, 1.5), 0.0);
+    float glare = smoothstep(0.86, 0.99, sd);
+    c = mix(c, min(p, vec3(1.7)), smoothstep(0.0, 0.12, d.y) * (1.0 - glare * 0.35));
     c = mix(uHaze, c, smoothstep(-0.05, 0.03, d.y));
     c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.03, 1.0, 0.95), c, uSat);
     gl_FragColor = vec4(c, 1.0);
@@ -105,10 +106,17 @@ export interface Environment {
 /** Sky, sea, sunlight and the reflection map every glossy surface uses. */
 export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRenderer, low: boolean): Environment {
   const defines = { OCT: low ? 3 : 5 };
+  const clouds = texture("surfaces/sky.webp", { repeat: true });
+  // Stored as square roots, not as sRGB.
+  clouds.colorSpace = THREE.NoColorSpace;
+  clouds.wrapT = THREE.ClampToEdgeWrapping;
+  clouds.generateMipmaps = false;
+  clouds.minFilter = THREE.LinearFilter;
   const uniforms = (): Record<string, THREE.IUniform> => ({
     uTime: { value: 0 },
     uSun: { value: SUN_DIR.clone() },
     uHaze: { value: HAZE.clone() },
+    uSky: { value: clouds },
     uDisc: { value: 14 },
     uSat: { value: 1 },
     uFog: { value: scene.fog instanceof THREE.FogExp2 ? scene.fog.density : 0.0006 },

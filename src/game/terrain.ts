@@ -211,10 +211,10 @@ const PAL = {
   sandWarm: new Color("#d6ba89"),
   sandWet: new Color("#a68c66"),
   seabed: new Color("#6f7358"),
-  grassA: new Color("#6d8043"),
-  grassB: new Color("#8b9650"),
-  grassDark: new Color("#4c6236"),
-  dry: new Color("#aa9f66"),
+  grassA: new Color("#707843"),
+  grassB: new Color("#949058"),
+  grassDark: new Color("#56633b"),
+  dry: new Color("#b8a46c"),
   rockA: new Color("#857b70"),
   rockB: new Color("#a89c8d"),
   rockLight: new Color("#c8bdae"),
@@ -225,10 +225,10 @@ const PAL = {
 const _mixA = new Color();
 
 /** Ground colour from position, height and slope. `out` is reused to avoid garbage. */
-export function terrainColor(x: number, z: number, h: number, out: Color, slope = 0): Color {
+export function terrainColor(x: number, z: number, h: number, out: Color, slope = 0, land?: [number, number, number]): Color {
   const n = fbm(x * 0.045 + 5, z * 0.045 - 2, 3) * 0.5 + 0.5;
   const n2 = fbm(x * 0.013 - 3, z * 0.013 + 7, 3) * 0.5 + 0.5;
-  out.copy(PAL.grassA).lerp(PAL.grassB, n2).lerp(PAL.dry, sstep(0.5, 0.82, n) * 0.6);
+  out.copy(PAL.grassA).lerp(PAL.grassB, n2).lerp(PAL.dry, sstep(0.42, 0.78, n) * 0.75);
   if (h > 26) out.lerp(PAL.grassDark, sstep(26, 90, h) * 0.4);
   const desert = sstep(640, 770, x + (n2 - 0.5) * 70);
   if (desert > 0) {
@@ -246,6 +246,11 @@ export function terrainColor(x: number, z: number, h: number, out: Color, slope 
     _mixA.lerp(PAL.sandWet, (1 - sstep(0, 11, x - waterlineX(z))) * 0.85);
     if (h < WATER_Y) _mixA.lerp(PAL.seabed, sstep(0, 4, WATER_Y - h) * 0.8);
     out.lerp(_mixA, sand);
+  }
+  if (land) {
+    land[0] = sand;
+    land[1] = rocky;
+    land[2] = Math.max(desert, sstep(0.55, 0.85, n) * 0.7);
   }
   return out;
 }

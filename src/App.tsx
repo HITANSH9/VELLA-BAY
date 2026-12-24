@@ -70,6 +70,7 @@ function useIsTouch(): boolean {
 export default function App() {
   const [phase, setPhase] = useState<Phase>("intro");
   const [ready, setReady] = useState(false);
+  const [loaded, setLoaded] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const [game, setGame] = useState<OpenWorldGame | null>(null);
   const [telemetry, setTelemetry] = useState<Telemetry>(INITIAL_TELEMETRY);
@@ -173,14 +174,14 @@ export default function App() {
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-ink font-body text-cream">
-      <GameCanvas onReady={handleReady} onError={handleError} />
+      <GameCanvas onReady={handleReady} onError={handleError} onProgress={setLoaded} />
 
       <div
         className="pointer-events-none absolute inset-0 z-10"
         style={{ background: "radial-gradient(ellipse at center, rgba(5,8,7,0) 54%, rgba(5,8,7,0.42) 100%)" }}
       />
 
-      {phase !== "playing" && <Intro ready={ready} error={error} starting={phase === "starting"} isTouch={isTouch} onStart={handleStart} />}
+      {phase !== "playing" && <Intro ready={ready} loaded={loaded} error={error} starting={phase === "starting"} isTouch={isTouch} onStart={handleStart} />}
 
       {phase === "playing" && game && (
         <>

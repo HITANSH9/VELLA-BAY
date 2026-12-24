@@ -58,7 +58,7 @@ function cloud(cards: Cards, rnd: Rng, n: number, c: THREE.Vector3, r: THREE.Vec
 
 function broadleaf(rnd: Rng): THREE.BufferGeometry {
   const c = new Cards();
-  cloud(c, rnd, 52, new THREE.Vector3(0, 5, 0), new THREE.Vector3(1.95, 1.5, 1.95), 0.78);
+  cloud(c, rnd, 64, new THREE.Vector3(0, 5, 0), new THREE.Vector3(1.95, 1.5, 1.95), 0.78);
   cloud(c, rnd, 18, new THREE.Vector3(0.9, 4.1, 0.5), new THREE.Vector3(1.15, 0.8, 1.15), 0.66);
   cloud(c, rnd, 18, new THREE.Vector3(-0.8, 4.3, -0.7), new THREE.Vector3(1.15, 0.9, 1.15), 0.66);
   return c.build();
@@ -77,8 +77,8 @@ function trunk(): THREE.BufferGeometry {
 
 function palmFronds(rnd: Rng): THREE.BufferGeometry {
   const c = new Cards(), H = 7.4, seg = 6, up = new THREE.Vector3(0, 1, 0);
-  for (let f = 0; f < 17; f++) {
-    const az = f * 2.399 + rnd() * 0.3, tier = f / 17;
+  for (let f = 0; f < 26; f++) {
+    const az = f * 2.399 + rnd() * 0.3, tier = f / 26;
     const el = 1.15 - tier * 1.75, L = 2.9 + rnd() * 0.7;
     const dir = new THREE.Vector3(Math.sin(az), 0, Math.cos(az)), side = dir.clone().cross(up);
     const pt = (t: number): THREE.Vector3 => {
@@ -90,7 +90,7 @@ function palmFronds(rnd: Rng): THREE.BufferGeometry {
       const n = b.clone().sub(a).cross(side).normalize();
       if (n.y < 0) n.negate();
       n.addScaledVector(up, 0.6).normalize();
-      const shade = tier > 0.86 ? 0.72 : 0.86 + (1 - tier) * 0.2;
+      const shade = tier > 0.86 ? 0.55 : 0.86 + (1 - tier) * 0.2;
       for (const s of [-1, 1]) {
         // Two leaflet planes folded down from the midrib.
         const off = side.clone().multiplyScalar(s * 0.52).addScaledVector(up, -0.2);
@@ -114,13 +114,14 @@ function palmTrunk(): THREE.BufferGeometry {
 
 function conifer(rnd: Rng): THREE.BufferGeometry {
   const c = new Cards();
-  for (let t = 0; t < 7; t++) {
-    const y = 1.3 + t * 0.95, L = 2.15 * (1 - t / 7.6), n = 7;
+  const tiers = 13;
+  for (let t = 0; t < tiers; t++) {
+    const k0 = t / tiers, y = 0.9 + k0 * 6.7, L = 2.05 * (1 - k0) ** 0.85 + 0.22, n = 9 - Math.floor(k0 * 4);
     for (let k = 0; k < n; k++) {
-      const a = (k / n) * Math.PI * 2 + t * 0.5 + rnd() * 0.3;
-      const d = new THREE.Vector3(Math.sin(a), 0, Math.cos(a)), s = new THREE.Vector3(d.z, 0, -d.x).multiplyScalar(L * 0.46);
-      const base = new THREE.Vector3(0, y + 0.35, 0), tip = d.clone().multiplyScalar(L).setY(y - L * 0.34);
-      c.add([base.clone().sub(s), base.clone().add(s), tip.clone().add(s), tip.clone().sub(s)], d.clone().setY(0.9).normalize(), 0.62 + t * 0.06 + rnd() * 0.12);
+      const a = (k / n) * Math.PI * 2 + t * 0.9 + rnd() * 0.4, l = L * (0.82 + rnd() * 0.3), roll = (rnd() - 0.5) * 0.7;
+      const d = new THREE.Vector3(Math.sin(a), 0, Math.cos(a)), s = new THREE.Vector3(d.z, roll, -d.x).multiplyScalar(l * 0.42);
+      const base = new THREE.Vector3(0, y + 0.3, 0), tip = d.clone().multiplyScalar(l).setY(y - l * (0.18 + rnd() * 0.24));
+      c.add([base.clone().sub(s), base.clone().add(s), tip.clone().add(s), tip.clone().sub(s)], d.clone().setY(0.9).normalize(), 0.5 + k0 * 0.42 + rnd() * 0.16);
     }
   }
   return c.build();
@@ -163,7 +164,7 @@ export function buildVegetation(parent: THREE.Object3D, art: ArtLibrary, field: 
   const tints = [0xffffff, 0xf2ffe0, 0xe6f0c8, 0xfff2c8, 0xdcecd0];
   const pools: InstancePool[] = [];
   const leaf = foliage(art.leaf, time, 2.4, 0.02);
-  const wood = art.city.trim;
+  const wood = art.bark;
 
   const half = (k: number): PoolItem[] => input.trees.filter((_, i) => i % 2 === k).map((t) => ({ ...t, rot: rnd() * 6.28, s: 0.86 + rnd() * 0.4, sy: 0.9 + rnd() * 0.4, tint: tints[Math.floor(rnd() * tints.length)] }));
   const bark = trunk();
@@ -182,7 +183,7 @@ export function buildVegetation(parent: THREE.Object3D, art: ArtLibrary, field: 
 
   // Hillside forest and scrub.
   const pines: PoolItem[] = [];
-  for (let k = 0; k < 5200 && pines.length < 1500; k++) {
+  for (let k = 0; k < 7600 && pines.length < 2300; k++) {
     const x = -1050 + rnd() * 2250, z = -1000 + rnd() * 2150;
     if (x > -470 && x < 690 && z > -290 && z < 600) continue;
     const h = terrainHeight(x, z);

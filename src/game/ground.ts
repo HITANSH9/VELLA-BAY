@@ -50,10 +50,10 @@ export function buildTerrain(material: THREE.Material, low: boolean): THREE.Mesh
     ...RING_JUNCTIONS.west.map((z): Hole => [-379, z - HR, BOARDWALK.x0, z + HR]),
   ];
   const nx = xs.length, nz = zs.length;
-  const pos = new Float32Array(nx * nz * 3), uv = new Float32Array(nx * nz * 2), col = new Float32Array(nx * nz * 3);
+  const pos = new Float32Array(nx * nz * 3), uv = new Float32Array(nx * nz * 2), col = new Float32Array(nx * nz * 3), land = new Float32Array(nx * nz * 3);
   const h = new Float32Array(nx * nz);
   for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) h[j * nx + i] = terrainHeight(xs[i], zs[j]);
-  const c = new THREE.Color();
+  const c = new THREE.Color(), mix: [number, number, number] = [0, 0, 0];
   for (let j = 0; j < nz; j++) {
     for (let i = 0; i < nx; i++) {
       const n = j * nx + i, x = xs[i], z = zs[j];
@@ -62,7 +62,8 @@ export function buildTerrain(material: THREE.Material, low: boolean): THREE.Mesh
       const sz = (h[j1 * nx + i] - h[j0 * nx + i]) / (zs[j1] - zs[j0]);
       pos.set([x, h[n], z], n * 3);
       uv.set([x / 7, -z / 7], n * 2);
-      terrainColor(x, z, h[n], c, Math.hypot(sx, sz));
+      terrainColor(x, z, h[n], c, Math.hypot(sx, sz), mix);
+      land.set(mix, n * 3);
       col.set([c.r, c.g, c.b], n * 3);
     }
   }
@@ -79,6 +80,7 @@ export function buildTerrain(material: THREE.Material, low: boolean): THREE.Mesh
   g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
   g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
   g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  g.setAttribute("aLand", new THREE.BufferAttribute(land, 3));
   g.setIndex(index);
   g.computeVertexNormals();
   const mesh = new THREE.Mesh(g, material);

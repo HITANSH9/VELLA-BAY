@@ -1,5 +1,7 @@
 interface IntroProps {
   ready: boolean;
+  /** Share of the art loaded so far, 0..1. */
+  loaded: number;
   error: string | null;
   starting: boolean;
   isTouch: boolean;
@@ -15,7 +17,7 @@ const KEYS: Array<[string, string]> = [
 ];
 
 /** Title screen over the live city. */
-export default function Intro({ ready, error, starting, isTouch, onStart }: IntroProps) {
+export default function Intro({ ready, loaded, error, starting, isTouch, onStart }: IntroProps) {
   return (
     <section
       aria-label="Vela Bay"
@@ -43,7 +45,7 @@ export default function Intro({ ready, error, starting, isTouch, onStart }: Intr
           className="animate-fade-up mt-[3.5vh] min-h-[56px] shrink-0 min-w-[13rem] self-start rounded-lg bg-gold px-9 font-display text-[26px] uppercase leading-none tracking-[0.02em] text-ink transition-colors hover:bg-[#ffb95c] focus-visible:outline-offset-4 disabled:bg-cream/20 disabled:text-cream"
           style={{ animationDelay: "160ms" }}
         >
-          {ready ? "Play" : "Loading"}
+          {ready ? "Play" : loaded < 1 ? `Loading ${Math.floor(loaded * 100)}%` : "Building city"}
         </button>
       )}
 

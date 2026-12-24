@@ -66,10 +66,10 @@ const ENGINES: Record<EngineKind, EngineSpec> = {
   },
 };
 
-const UNDER_HOOD: Record<CarType, EngineKind> = { sedan: "four", taxi: "four", hatch: "four", suv: "six", pickup: "eight", van: "diesel", sports: "sport" };
+const UNDER_HOOD: Record<CarType, EngineKind> = { sedan: "four", taxi: "four", hatch: "four", suv: "six", pickup: "eight", van: "diesel", sports: "sport", muscle: "eight" };
 
 /** The two notes of each car's horn. */
-const HORNS: Record<CarType, readonly [number, number]> = { sedan: [408, 512], taxi: [392, 494], hatch: [446, 560], suv: [362, 455], pickup: [322, 406], van: [336, 422], sports: [464, 583] };
+const HORNS: Record<CarType, readonly [number, number]> = { sedan: [408, 512], taxi: [392, 494], hatch: [446, 560], suv: [362, 455], pickup: [322, 406], van: [336, 422], sports: [464, 583], muscle: [349, 440] };
 
 interface Loops {
   /** One loop per band, pulling and coasting. */
@@ -574,7 +574,7 @@ export class CarSound {
 
   /** Off the throttle at high revs: a sports car spits and crackles. */
   private overrun(dt: number, o: NonNullable<CarSound["own"]>, load: number, r: number, s: DriveState): void {
-    const rowdy = o.type === "sports" ? 1 : o.type === "pickup" ? 0.45 : 0;
+    const rowdy = o.type === "sports" || o.type === "muscle" ? 1 : o.type === "pickup" ? 0.45 : 0;
     if (s.pedal > 0.6 && r > 0.42) this.lift = 0.75;
     else this.lift = Math.max(0, this.lift - dt);
     if (!rowdy || !this.master || load > 0.3 || this.lift <= 0 || r < 0.3 || (this.popT -= dt) > 0) return;

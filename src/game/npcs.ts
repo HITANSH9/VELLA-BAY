@@ -1,6 +1,6 @@
 import * as THREE from "three";
 import type { ColliderGrid } from "./collision";
-import { Crowd, capTone, makeLook, type Look, type Prop } from "./crowd";
+import { Crowd, makeLook, type Look, type Prop } from "./crowd";
 import { Pose, cadence, stride } from "./gait";
 import { BLOCK_KINDS, CITY, PIER, RING, RING_JUNCTIONS, SPAWN, WALK_OFF, isPark, isRoadAt, SEATS, SHOP, VENUES, shopAt, venueWorld } from "./layout";
 import { EATERIES } from "./food";
@@ -420,13 +420,13 @@ export class NpcSystem {
     const kind = cop ? "suit" : role === "jogger" || role === "workout" ? "sport" : role === "commuter" ? "suit" : role === "sunbather" ? "swim" : "casual";
     const look = makeLook(this.rnd, kind);
     if (cop) {
-      // Vela PD: dark navy jacket, service cap.
-      look.top = "#22324f"; look.bottom = "#182338"; look.sleeves = true; look.hair = "cap"; look.hairTone = "#182640"; look.shoe = "#121416";
-      if (swat) {
-        look.top = "#14181b"; look.bottom = "#1b2024"; look.hairTone = "#0c0e10"; look.shoe = "#0c0d0e";
-      }
-      look.bare = false; look.skirt = false; look.slim = false; look.bulk = swat ? 1.16 : 1.04; look.height = swat ? 1.02 : 0.99; look.skin = this.pick(["#e2b08a", "#c98f66", "#a9714a", "#7f5236"]);
-    } else if (look.hair === "cap") look.hairTone = capTone(this.rnd);
+      // Vela PD: dark navy.
+      look.body = this.rnd() < 0.5 ? "m1" : "m2";
+      look.top = swat ? "#14181b" : "#22324f";
+      look.bottom = swat ? "#1b2024" : "#182338";
+      look.bulk = swat ? 1.16 : 1.04;
+      look.height = swat ? 1.02 : 0.99;
+    }
     const a: Agent = {
       role, label, state, home: state, prop, look, x, y, z, yaw, pace: 1.1 + this.rnd() * 0.35, v: 0, node: -1, path: [], tx: x, tz: z,
       lane: (this.rnd() - 0.5) * 1.5, crossing: false, timer: 5 + this.rnd() * 14, phase: this.rnd() * 6.28, seed: Math.floor(this.rnd() * 1000),
@@ -521,6 +521,7 @@ export class NpcSystem {
         n.post = i;
         n.timer = 0;
         n.brave = false;
+        n.look.body = food ? "f2" : "m1";
         n.look.top = food ? food.uniform : "#d99a34";
         n.look.bottom = food ? "#2a2d30" : "#4a3524";
         this.hiring[i] = 45;

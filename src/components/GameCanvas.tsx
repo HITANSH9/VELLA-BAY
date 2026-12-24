@@ -4,18 +4,22 @@ import type { OpenWorldGame } from "@/game/engine";
 interface GameCanvasProps {
   onReady: (game: OpenWorldGame) => void;
   onError: (message: string) => void;
+  /** How much of the art has arrived, 0..1. */
+  onProgress: (k: number) => void;
 }
 
 /**
  * Mounts the full-screen WebGL host and boots the game once. Callback identity
  * is kept in refs so re-renders never rebuild the world.
  */
-export default function GameCanvas({ onReady, onError }: GameCanvasProps) {
+export default function GameCanvas({ onReady, onError, onProgress }: GameCanvasProps) {
   const hostRef = useRef<HTMLDivElement | null>(null);
   const onReadyRef = useRef(onReady);
   const onErrorRef = useRef(onError);
+  const onProgressRef = useRef(onProgress);
   onReadyRef.current = onReady;
   onErrorRef.current = onError;
+  onProgressRef.current = onProgress;
 
   useEffect(() => {
     const host = hostRef.current;
@@ -37,6 +41,10 @@ export default function GameCanvas({ onReady, onError }: GameCanvasProps) {
           Promise.all([document.fonts.load("48px Anton"), document.fonts.load("800 32px Manrope")]),
           new Promise((resolve) => window.setTimeout(resolve, 2000)),
         ]).catch(() => undefined);
+        const { loadAssets } = await import("@/game/assets");
+        await loadAssets((k) => {
+          if (!cancelled) onProgressRef.current(k);
+        });
         if (cancelled) return;
         game = new mod.OpenWorldGame(host);
         booted = true;

@@ -1,9 +1,10 @@
 import * as THREE from "three";
+import { picture } from "./assets";
 import { mulberry32 } from "./terrain";
 
 /**
- * Procedural PBR surfaces. Every sheet is painted at runtime into four layers
- * (colour, height → normal map, roughness/metalness, glow); nothing is downloaded.
+ * PBR surfaces. Photographed brick, plaster, tarmac and grass are laid down first; windows, joints, paint and
+ * dirt go on top. Each sheet has four layers (colour, height → normal map, roughness/metalness, glow).
  */
 
 type Ctx = CanvasRenderingContext2D;
@@ -75,6 +76,48 @@ class Sheet {
       this.e.fillStyle = s.e;
       this.e.fillRect(x, y, w, h);
     }
+  }
+
+  /**
+   * Cover the sheet with a photographed surface, `across` copies wide, shifted to an average colour so tinted
+   * buildings keep their colour. `relief` is how far its bumps swing around `h`.
+   */
+  photo(name: string, across: number, o: { to: string; contrast?: number; h?: number; relief?: number; r?: number }): void {
+    const { to, contrast = 1, h = 130, relief = 40, r = 0.86 } = o, size = this.W / across;
+    const lay = (ctx: Ctx, file: string, edit: (d: Uint8ClampedArray) => void): void => {
+      const k = ctx.canvas.width / this.W, n = Math.max(8, Math.round(size * k));
+      const g = ctx2d(n, n);
+      g.imageSmoothingQuality = "high";
+      g.drawImage(picture(`surfaces/${file}.webp`), 0, 0, n, n);
+      const d = g.getImageData(0, 0, n, n);
+      edit(d.data);
+      g.putImageData(d, 0, 0);
+      for (let y = 0; y < this.H; y += size) for (let x = 0; x < this.W - 0.5; x += size) ctx.drawImage(g.canvas, x, y, size + 0.5 / k, size + 0.5 / k);
+    };
+    const mean = (d: Uint8ClampedArray, c: number): number => {
+      let t = 0;
+      for (let i = c; i < d.length; i += 4) t += d[i];
+      return t / (d.length / 4);
+    };
+    const hex = parseInt(to.slice(1), 16), goal = [hex >> 16, (hex >> 8) & 255, hex & 255];
+    lay(this.a, name, (d) => {
+      for (let c = 0; c < 3; c++) {
+        const m = mean(d, c), k = (goal[c] / Math.max(m, 1)) * contrast;
+        for (let i = c; i < d.length; i += 4) d[i] = goal[c] + (d[i] - m) * k;
+      }
+    });
+    lay(this.h, `${name}-d`, (d) => {
+      const m = mean(d, 0);
+      for (let i = 0; i < d.length; i += 4) d[i] = d[i + 1] = d[i + 2] = h + ((d[i] - m) / 128) * relief;
+    });
+    lay(this.m, `${name}-d`, (d) => {
+      const m = mean(d, 1);
+      for (let i = 0; i < d.length; i += 4) {
+        d[i + 1] = Math.min(255, r * 255 + (d[i + 1] - m) * 0.8);
+        d[i] = 255;
+        d[i + 2] = 0;
+      }
+    });
   }
 
   /** Per-pixel grain: keeps large flat areas from looking like plastic. */
@@ -184,24 +227,6 @@ export const FACADES: Record<FacadeStyle, { bay: number; floor: number; cols: nu
   shed: { bay: 3.2, floor: 4, cols: 4, rows: 4, wall: "#a3aaa8" },
 };
 
-function brickwork(s: Sheet, base: string, mortar: string, rnd: Rng, rows = 128, cols = 48): void {
-  const rh = s.H / rows, cw = s.W / cols;
-  s.rect(0, 0, s.W, s.H, { a: mortar, h: 98, r: 0.95, m: 0 });
-  const tones = Array.from({ length: 16 }, () => shade(base, 0.8 + rnd() * 0.36));
-  for (let r = 0; r < rows; r++) {
-    const row = Array.from({ length: cols }, () => Math.floor(rnd() * 16));
-    for (let c = -1; c < cols; c++) {
-      const x = c * cw + (r % 2 ? cw / 2 : 0);
-      if (x + cw <= 0) continue;
-      const t = row[(c + cols) % cols];
-      s.a.fillStyle = tones[t];
-      s.a.fillRect(x + 0.9, r * rh + 0.9, cw - 1.8, rh - 1.8);
-      s.h.fillStyle = gray(136 + t * 1.6);
-      s.h.fillRect(x + 1, r * rh + 1, cw - 2, rh - 2);
-    }
-  }
-}
-
 /** Glass is painted as a mirror tint; blinds, curtains and lamps sit behind it. */
 function pane(s: Sheet, rnd: Rng, x: number, y: number, w: number, h: number, lit: boolean): void {
   const k = 0.78 + rnd() * 0.34;
@@ -286,7 +311,9 @@ function windowAt(s: Sheet, rnd: Rng, o: WindowSpec): void {
 
 interface MasonrySpec {
   wall: string;
-  mortar: string;
+  photo: string;
+  /** Copies of the photo across the 12.8 m sheet. */
+  across: number;
   frame: string;
   stone: string;
   paired?: boolean;
@@ -295,9 +322,8 @@ interface MasonrySpec {
 
 function paintBrick(q: number, rnd: Rng, o: MasonrySpec): Sheet {
   const s = new Sheet(1024, 1024, q, true);
-  brickwork(s, o.wall, o.mortar, rnd);
-  s.grain(rnd, 0.16, 0.08);
-  s.blotches(rnd, 22, 60, 220, ["rgba(30,18,12,0.12)", "rgba(255,226,196,0.07)"]);
+  s.photo(o.photo, o.across, { to: o.wall, contrast: 1.15, h: 136, relief: 46 });
+  s.blotches(rnd, 22, 60, 220, ["rgba(30,18,12,0.2)", "rgba(255,226,196,0.1)"]);
   for (let r = 0; r < 4; r++) {
     s.rect(0, r * 256 + 240, 1024, 11, { a: shade(o.wall, 0.72), h: 166 });
     for (let c = 0; c < 4; c++) {
@@ -324,8 +350,7 @@ function paintBrick(q: number, rnd: Rng, o: MasonrySpec): Sheet {
 
 function paintStone(q: number, rnd: Rng): Sheet {
   const s = new Sheet(1024, 1024, q, true);
-  brickwork(s, FACADES.stone.wall, "#a59a86", rnd, 32, 16);
-  s.grain(rnd, 0.14, 0.07);
+  s.photo("ashlar", 4, { to: FACADES.stone.wall, contrast: 0.8, h: 136, relief: 40 });
   s.blotches(rnd, 24, 60, 240, ["rgba(60,48,36,0.1)", "rgba(255,248,230,0.1)"]);
   for (let c = 0; c < 4; c++) {
     // Fluted pilaster between the bays.
@@ -347,8 +372,8 @@ function paintStone(q: number, rnd: Rng): Sheet {
 
 function paintStucco(q: number, rnd: Rng, deco: boolean): Sheet {
   const s = new Sheet(1024, 1024, q, true);
-  s.rect(0, 0, 1024, 1024, { a: deco ? FACADES.deco.wall : FACADES.stucco.wall, h: 130, r: 0.92 });
-  s.grain(rnd, 0.1, 0.12);
+  s.photo("plaster", 4, { to: deco ? FACADES.deco.wall : FACADES.stucco.wall, contrast: 2, h: 130, relief: 26, r: 0.9 });
+  s.grain(rnd, 0.06, 0.03);
   s.blotches(rnd, 30, 50, 230, ["rgba(110,84,58,0.09)", "rgba(255,255,255,0.12)"]);
   for (let r = 0; r < 4; r++) {
     const y = r * 256;
@@ -380,8 +405,7 @@ function paintStucco(q: number, rnd: Rng, deco: boolean): Sheet {
 
 function paintConcrete(q: number, rnd: Rng): Sheet {
   const s = new Sheet(1024, 1024, q, true);
-  s.rect(0, 0, 1024, 1024, { a: FACADES.concrete.wall, h: 150, r: 0.88 });
-  s.grain(rnd, 0.14, 0.1);
+  s.photo("concrete", 3, { to: FACADES.concrete.wall, contrast: 1.2, h: 150, relief: 24, r: 0.86 });
   s.blotches(rnd, 34, 50, 240, ["rgba(50,46,40,0.12)", "rgba(255,255,255,0.09)"]);
   for (let r = 0; r < 4; r++) {
     const y = r * 256;
@@ -640,7 +664,7 @@ function paintAds(q: number): Ctx {
 /* ------------------------------------------------------------------ */
 
 function asphalt(s: Sheet, rnd: Rng): void {
-  s.rect(0, 0, s.W, s.H, { a: "#4a4b4d", h: 128, r: 0.9 });
+  s.photo("asphalt", 4, { to: "#4d4d4e", contrast: 1.5, h: 128, relief: 34, r: 0.88 });
   s.blotches(rnd, 40, 40, 200, ["rgba(18,18,20,0.2)", "rgba(150,146,138,0.1)", "rgba(30,28,26,0.16)"]);
   for (let i = 0; i < 4; i++) {
     const w = 90 + rnd() * 160, h = 70 + rnd() * 200, x = rnd() * (s.W - w), y = rnd() * Math.max(1, s.H - h);
@@ -668,7 +692,7 @@ function asphalt(s: Sheet, rnd: Rng): void {
     s.a.stroke();
     s.h.stroke();
   }
-  s.grain(rnd, 0.5, 0.26);
+  s.grain(rnd, 0.34, 0.12);
 }
 
 const WHITE_PAINT = "#dfdcd2";
@@ -738,10 +762,12 @@ function paintRing(q: number, rnd: Rng): Sheet {
 
 function paintPaving(q: number, rnd: Rng): Sheet {
   const s = new Sheet(1024, 1024, q);
-  s.rect(0, 0, 1024, 1024, { a: "#6f6a62", h: 88, r: 0.95 });
+  s.photo("slab", 2, { to: "#aaa59b", contrast: 0.75, h: 142, relief: 16, r: 0.88 });
   for (let r = 0; r < 4; r++) {
     for (let c = 0; c < 4; c++) {
-      s.rect(c * 256 + 3, r * 256 + 3, 250, 250, { a: shade("#b4aea3", 0.93 + rnd() * 0.12), h: 142 + rnd() * 8, r: 0.88 });
+      const x = c * 256, y = r * 256;
+      s.rect(x, y, 256, 256, { a: rnd() < 0.5 ? `rgba(40,34,28,${rnd() * 0.12})` : `rgba(255,250,240,${rnd() * 0.1})` });
+      for (const [w, h] of [[256, 5], [5, 256]]) s.rect(x, y, w, h, { a: "rgba(52,47,41,0.75)", h: 92, r: 0.95 });
     }
   }
   s.blotches(rnd, 40, 20, 150, ["rgba(70,60,50,0.12)", "rgba(255,250,240,0.1)", "rgba(40,36,32,0.1)"]);
@@ -757,21 +783,8 @@ function paintPaving(q: number, rnd: Rng): Sheet {
 
 function paintLawn(q: number, rnd: Rng): Sheet {
   const s = new Sheet(1024, 1024, q);
-  s.rect(0, 0, 1024, 1024, { a: "#5d7338", h: 110, r: 1 });
-  s.blotches(rnd, 46, 50, 190, ["rgba(134,146,72,0.3)", "rgba(44,66,28,0.34)", "rgba(150,134,84,0.2)"]);
-  const greens = ["#4f682e", "#6d8740", "#7f9850", "#5f7a38", "#8b9c58", "#46602a"];
-  for (let i = 0; i < 9000; i++) {
-    const x = rnd() * 1024, y = rnd() * 1024, l = 6 + rnd() * 12;
-    s.a.strokeStyle = pick(rnd, greens);
-    s.a.lineWidth = 1.4 + rnd();
-    s.a.globalAlpha = 0.75;
-    s.a.beginPath();
-    s.a.moveTo(x, y);
-    s.a.lineTo(x + (rnd() - 0.5) * 9, y - l);
-    s.a.stroke();
-  }
-  s.a.globalAlpha = 1;
-  s.grain(rnd, 0.25, 0.55);
+  s.photo("grass", 4, { to: "#5f7438", contrast: 1.05, h: 110, relief: 70, r: 0.96 });
+  s.blotches(rnd, 46, 50, 190, ["rgba(134,146,72,0.18)", "rgba(44,66,28,0.24)", "rgba(150,134,84,0.16)"]);
   return s;
 }
 
@@ -792,21 +805,9 @@ function paintPlanks(q: number, rnd: Rng): Sheet {
   return s;
 }
 
-/** Near-white organic detail, multiplied over the terrain's vertex colours. */
-function paintSoil(q: number, rnd: Rng): Sheet {
-  const s = new Sheet(512, 512, q);
-  s.rect(0, 0, 512, 512, { a: "#dcd8d0", h: 128, r: 1 });
-  for (let i = 0; i < 1500; i++) {
-    const v = rnd() < 0.5;
-    s.rect(rnd() * 512, rnd() * 512, 1 + rnd() * 3, 1 + rnd() * 3, { a: v ? "rgba(70,62,50,0.3)" : "rgba(255,255,255,0.4)", h: v ? 100 : 158 });
-  }
-  s.grain(rnd, 0.4, 0.34);
-  return s;
-}
-
 function paintRoof(q: number, rnd: Rng): Sheet {
   const s = new Sheet(512, 512, q);
-  s.rect(0, 0, 512, 512, { a: "#b7b1a6", h: 128, r: 0.96 });
+  s.photo("gravel", 2, { to: "#b7b1a6", contrast: 1.2, h: 128, relief: 50, r: 0.95 });
   s.blotches(rnd, 26, 30, 140, ["rgba(60,54,48,0.2)", "rgba(255,255,255,0.12)"]);
   for (const x of [0, 170, 341]) s.rect(x, 0, 5, 512, { a: "rgba(60,56,50,0.42)", h: 160 });
   s.grain(rnd, 0.42, 0.36);
@@ -816,11 +817,85 @@ function paintRoof(q: number, rnd: Rng): Sheet {
 /** Smooth painted / dressed stone, near white; tinted by vertex colour. */
 function paintTrim(q: number, rnd: Rng): Sheet {
   const s = new Sheet(512, 512, q);
-  s.rect(0, 0, 512, 512, { a: "#e6e3dc", h: 128, r: 0.8 });
+  s.photo("smooth", 1, { to: "#e6e3dc", contrast: 1.3, h: 128, relief: 20, r: 0.8 });
   s.blotches(rnd, 20, 30, 150, ["rgba(90,78,64,0.12)", "rgba(255,255,255,0.12)"]);
   s.streaks(rnd, 16, 0.12);
-  s.grain(rnd, 0.18, 0.14);
+  s.grain(rnd, 0.1, 0.06);
   return s;
+}
+
+/** Tree bark, near white; tinted by vertex colour. */
+function paintBark(q: number): Sheet {
+  const s = new Sheet(512, 512, q);
+  s.photo("bark", 1, { to: "#d8d2c8", contrast: 1.7, h: 128, relief: 90, r: 0.95 });
+  return s;
+}
+
+/* ------------------------------------------------------------------ */
+/*  Open country                                                       */
+/* ------------------------------------------------------------------ */
+
+/** Photographed grass, sand, dry earth and rock, blended by the weights the terrain carries and tinted by its colours. */
+function countryMaterial(aniso: number): THREE.MeshStandardMaterial {
+  const layer = (name: string): { map: THREE.Texture; mean: THREE.Vector3 } => {
+    const map = new THREE.Texture(picture(`surfaces/${name}.webp`) as HTMLImageElement);
+    map.colorSpace = THREE.SRGBColorSpace;
+    map.wrapS = map.wrapT = THREE.RepeatWrapping;
+    map.anisotropy = aniso;
+    map.needsUpdate = true;
+    const g = ctx2d(16, 16);
+    g.imageSmoothingQuality = "high";
+    g.drawImage(picture(`surfaces/${name}.webp`), 0, 0, 16, 16);
+    const d = g.getImageData(0, 0, 16, 16).data, c = new THREE.Color(), m = new THREE.Vector3();
+    for (let i = 0; i < d.length; i += 4) {
+      c.setRGB(d[i] / 255, d[i + 1] / 255, d[i + 2] / 255, THREE.SRGBColorSpace);
+      m.add(new THREE.Vector3(c.r, c.g, c.b).multiplyScalar(4 / d.length));
+    }
+    return { map, mean: m };
+  };
+  const names = ["hillGrass", "sand", "dry", "rock"], layers = names.map(layer);
+  const mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0 });
+  mat.onBeforeCompile = (s) => {
+    layers.forEach((l, i) => {
+      s.uniforms[`uLand${i}`] = { value: l.map };
+      s.uniforms[`uMean${i}`] = { value: l.mean };
+    });
+    s.vertexShader = s.vertexShader
+      .replace("#include <common>", "#include <common>\nattribute vec3 aLand; varying vec3 vLand; varying vec3 vSpot;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLand = aLand; vSpot = position;");
+    s.fragmentShader = s.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying vec3 vLand; varying vec3 vSpot; float landLum;
+        ${names.map((_, i) => `uniform sampler2D uLand${i}; uniform vec3 uMean${i};`).join("\n")}
+        // Near detail, a turned larger copy against visible repeats, and a very large one for patches on the hills.
+        vec3 land(sampler2D t, vec3 mean, vec2 p, float size, float far) {
+          vec3 a = texture2D(t, p / size).rgb, b = texture2D(t, mat2(0.8, 0.6, -0.6, 0.8) * p / (size * 5.3)).rgb, c = texture2D(t, mat2(0.6, -0.8, 0.8, 0.6) * p / (size * 27.0)).rgb;
+          return mix(a, b, 0.35 + 0.4 * far) / mean * mix(vec3(1.0), c / mean, 0.55);
+        }`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        {
+          float far = smoothstep(20.0, 260.0, vViewPosition.z);
+          vec3 w = clamp(vLand, 0.0, 1.0);
+          vec3 flank = abs(normalize(cross(dFdx(vSpot), dFdy(vSpot))));
+          vec2 cliff = flank.x > flank.z ? vSpot.zy : vSpot.xy;
+          vec3 k = land(uLand0, uMean0, vSpot.xz, 3.4, far);
+          k = mix(k, land(uLand2, uMean2, vSpot.xz, 4.0, far), w.z);
+          k = mix(k, land(uLand1, uMean1, vSpot.xz, 3.0, far), w.x);
+          float worn = dot(k, vec3(0.333));
+          k = mix(k, land(uLand3, uMean3, mix(vSpot.xz, cliff, step(flank.y, 0.72)), 7.0, far), smoothstep(0.2, 0.8, w.y + (worn - 1.0) * 0.35));
+          landLum = dot(k, vec3(0.333));
+          diffuseColor.rgb *= mix(k, vec3(landLum), 0.62);
+        }`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+        {
+          // Bumps from the photo's own light and dark.
+          vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition), r1 = cross(py, normal), r2 = cross(normal, px);
+          float det = dot(px, r1) * faceDirection, near = 0.05 * smoothstep(70.0, 8.0, vViewPosition.z);
+          normal = normalize(abs(det) * normal - sign(det) * near * (dFdx(landLum) * r1 + dFdy(landLum) * r2));
+        }`);
+  };
+  mat.customProgramCacheKey = () => "country";
+  return mat;
 }
 
 /* ------------------------------------------------------------------ */
@@ -861,25 +936,16 @@ function leafSheet(rnd: Rng): THREE.DataTexture {
     g.quadraticCurveTo(256 + Math.cos(a) * 90, 256 + Math.sin(a) * 90 + 20, 256 + Math.cos(a) * 190, 256 + Math.sin(a) * 190);
     g.stroke();
   }
-  const greens = ["#5c7a35", "#6f8f40", "#4d6a2d", "#86a350", "#7b9746", "#3f5a26"];
-  for (let i = 0; i < 170; i++) {
-    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 205;
-    const l = 34 + rnd() * 30, w = l * 0.42;
+  const leaves = picture("surfaces/leaves.webp"), cell = leaves.width / 3;
+  for (let i = 0; i < 260; i++) {
+    const a = rnd() * Math.PI * 2, r = Math.sqrt(rnd()) * 212, l = 34 + rnd() * 24, k = Math.floor(rnd() * 9);
     g.save();
     g.translate(256 + Math.cos(a) * r, 256 + Math.sin(a) * r);
-    g.rotate(a - Math.PI / 2 + (rnd() - 0.5) * 1.7);
-    g.fillStyle = pick(rnd, greens);
-    g.beginPath();
-    g.moveTo(0, 0);
-    g.quadraticCurveTo(w, l * 0.4, 0, l);
-    g.quadraticCurveTo(-w, l * 0.4, 0, 0);
-    g.fill();
-    g.strokeStyle = "rgba(210,226,150,0.35)";
-    g.lineWidth = 1.6;
-    g.beginPath();
-    g.moveTo(0, 2);
-    g.lineTo(0, l - 4);
-    g.stroke();
+    g.rotate(a + Math.PI / 2 + (rnd() - 0.5) * 1.9);
+    // Leaves tilt away from the viewer by different amounts, and the inner ones sit in shade.
+    g.scale(0.45 + rnd() * 0.5, 1);
+    g.filter = `brightness(${(0.5 + (i / 260) * 0.4 + rnd() * 0.18).toFixed(2)}) saturate(${(0.62 + rnd() * 0.2).toFixed(2)})`;
+    g.drawImage(leaves, (k % 3) * cell, Math.floor(k / 3) * cell, cell, cell, -l / 2, -l, l, l);
     g.restore();
   }
   return cutout(g, [92, 118, 54]);
@@ -889,16 +955,16 @@ function leafSheet(rnd: Rng): THREE.DataTexture {
 function featherSheet(rnd: Rng, conifer: boolean): THREE.DataTexture {
   const W = 256, H = conifer ? 512 : 1024;
   const g = ctx2d(W, H);
-  const greens = conifer ? ["#3b5a34", "#4a6b3c", "#2f4a2b", "#577a45"] : ["#5e8a3c", "#4c7432", "#76a04a", "#416a2c"];
+  const greens = conifer ? ["#3b5a34", "#4a6b3c", "#2f4a2b", "#577a45"] : ["#5f7d3e", "#4e6b34", "#76904c", "#425f2d", "#8a9455"];
   g.lineCap = "round";
-  const step = conifer ? 8 : 15;
+  const step = conifer ? 8 : 8;
   for (let y = H - 8; y > 10; y -= step) {
     const t = 1 - y / H;
     const env = conifer ? Math.min(1, (1 - t) * 1.25) * 0.9 : Math.pow(Math.sin(Math.PI * Math.min(0.97, 0.08 + t * 0.92)), 0.55);
     for (const side of [-1, 1]) {
-      const l = 118 * env * (0.86 + rnd() * 0.16);
+      const l = 118 * env * (0.74 + rnd() * 0.28);
       g.strokeStyle = pick(rnd, greens);
-      g.lineWidth = conifer ? 5 : 8.5;
+      g.lineWidth = conifer ? 5 : 4 + rnd() * 1.6;
       g.beginPath();
       g.moveTo(W / 2, y);
       g.quadraticCurveTo(W / 2 + side * l * 0.6, y - l * 0.3, W / 2 + side * l, y - l * (conifer ? 0.45 : 0.72));
@@ -923,6 +989,7 @@ export interface ArtLibrary {
   city: Record<string, THREE.MeshStandardMaterial>;
   terrain: THREE.MeshStandardMaterial;
   pool: THREE.MeshStandardMaterial;
+  bark: THREE.MeshStandardMaterial;
   leaf: THREE.Texture;
   frond: THREE.Texture;
   bough: THREE.Texture;
@@ -930,7 +997,7 @@ export interface ArtLibrary {
 }
 
 export function buildArtLibrary(renderer: THREE.WebGLRenderer, low: boolean): ArtLibrary {
-  const q = low ? 0.5 : 1;
+  const q = low ? 0.5 : 1, fine = low ? 0.5 : 1.5;
   const aniso = low ? 2 : Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const tex = (g: Ctx, srgb: boolean): THREE.CanvasTexture => {
     const t = new THREE.CanvasTexture(g.canvas);
@@ -954,10 +1021,9 @@ export function buildArtLibrary(renderer: THREE.WebGLRenderer, low: boolean): Ar
     });
   };
   const r = (n: number): Rng => mulberry32(n);
-  const plain = new Sheet(1024, 1024, q);
-  brickwork(plain, "#c4bdb3", "#a29a8e", r(5));
+  const plain = new Sheet(1024, 1024, fine);
+  plain.photo("whiteBrick", 8, { to: "#c4bdb3", contrast: 1.1, h: 136, relief: 40 });
   plain.streaks(r(6), 60, 0.2);
-  plain.grain(r(7), 0.16, 0.08);
 
   const signs = tex(paintSigns(low ? 0.75 : 1, r(31)), true);
   const ads = tex(paintAds(low ? 0.5 : 1), true);
@@ -965,10 +1031,10 @@ export function buildArtLibrary(renderer: THREE.WebGLRenderer, low: boolean): Ar
     new THREE.MeshStandardMaterial({ map, roughness: 0.55, metalness: 0, vertexColors: true, emissiveMap: map, emissive: new THREE.Color(0xffffff), emissiveIntensity: glow });
 
   const city: Record<string, THREE.MeshStandardMaterial> = {
-    brickRed: pbr(paintBrick(q, r(11), { wall: FACADES.brickRed.wall, mortar: "#b5a18d", frame: "#e8dfcf", stone: "#cbbda4", lit: 0.05 }), 2.6),
-    brickTan: pbr(paintBrick(q, r(12), { wall: FACADES.brickTan.wall, mortar: "#8f7a5c", frame: "#3d4a40", stone: "#d9cbb0", paired: true, lit: 0.05 }), 2.6),
-    brickDark: pbr(paintBrick(q, r(13), { wall: FACADES.brickDark.wall, mortar: "#8c7a6b", frame: "#c9c0ae", stone: "#a5937c", lit: 0.05 }), 2.6),
-    stone: pbr(paintStone(q, r(14)), 2.8),
+    brickRed: pbr(paintBrick(fine, r(11), { wall: FACADES.brickRed.wall, photo: "brickRed", across: 8, frame: "#e8dfcf", stone: "#cbbda4", lit: 0.05 }), 2.6),
+    brickTan: pbr(paintBrick(fine, r(12), { wall: FACADES.brickTan.wall, photo: "brickTan", across: 8, frame: "#3d4a40", stone: "#d9cbb0", paired: true, lit: 0.05 }), 2.6),
+    brickDark: pbr(paintBrick(fine, r(13), { wall: FACADES.brickDark.wall, photo: "brickDark", across: 8, frame: "#c9c0ae", stone: "#a5937c", lit: 0.05 }), 2.6),
+    stone: pbr(paintStone(fine, r(14)), 2.8),
     stucco: pbr(paintStucco(q, r(15), false), 2.2),
     deco: pbr(paintStucco(q, r(16), true), 2.2),
     concrete: pbr(paintConcrete(q, r(17)), 2.6),
@@ -982,19 +1048,20 @@ export function buildArtLibrary(renderer: THREE.WebGLRenderer, low: boolean): Ar
     trim: pbr(paintTrim(q, r(22)), 1.4),
     roof: pbr(paintRoof(q, r(23)), 1.6),
     metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.46, metalness: 0.62 }),
-    street: pbr(paintStreet(q, r(24)), 1.5),
-    streetEnd: pbr(paintStreetEnd(q, r(25), true), 1.5),
-    streetStop: pbr(paintStreetEnd(q, r(26), false), 1.5),
-    ring: pbr(paintRing(q, r(27)), 1.5),
-    asphalt: pbr((() => { const s = new Sheet(1024, 1024, q); asphalt(s, r(28)); return s; })(), 1.5),
-    paving: pbr(paintPaving(q, r(29)), 1.7),
-    lawn: pbr(paintLawn(q, r(30)), 2.4),
+    street: pbr(paintStreet(fine, r(24)), 1.5),
+    streetEnd: pbr(paintStreetEnd(fine, r(25), true), 1.5),
+    streetStop: pbr(paintStreetEnd(fine, r(26), false), 1.5),
+    ring: pbr(paintRing(fine, r(27)), 1.5),
+    asphalt: pbr((() => { const s = new Sheet(1024, 1024, fine); asphalt(s, r(28)); return s; })(), 1.5),
+    paving: pbr(paintPaving(fine, r(29)), 1.7),
+    lawn: pbr(paintLawn(fine, r(30)), 2.4),
     plank: pbr(paintPlanks(q, r(32)), 2.2),
   };
   return {
     city,
-    terrain: pbr(paintSoil(q, r(33)), 1.8),
+    terrain: countryMaterial(aniso),
     pool: new THREE.MeshStandardMaterial({ color: 0x3f9aa6, roughness: 0.05, metalness: 0.35 }),
+    bark: pbr(paintBark(q), 2.4),
     leaf: leafSheet(r(34)),
     frond: featherSheet(r(35), false),
     bough: featherSheet(r(36), true),

@@ -1,87 +1,26 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
-import { Flesh, sculptHead, type Ring } from "./character";
-import { rgb, WHITE, type RGB } from "./geo";
+import { BONES, body, BodyBatches, restJoint, type Body, type BoneName } from "./people";
 import { FOREARM, Pose, SHIN, THIGH, UPPER_ARM } from "./gait";
 
-/** Instanced bodies for the whole crowd: two-part limbs, faces, hair, outfits, health bars. */
+/** The whole crowd: realistic bodies with dyed clothes, whatever they carry, health bars and contact shadows. */
 
 export interface Look {
-  skin: string;
-  top: string;
-  sleeves: boolean;
-  bottom: string;
-  bare: boolean;
-  skirt: boolean;
-  hair: "short" | "long" | "cap" | "bald";
-  hairTone: string;
-  shoe: string;
+  body: string;
+  /** Dye for the top and the trousers; null keeps the cloth as it was made. */
+  top: string | null;
+  bottom: string | null;
   height: number;
   bulk: number;
-  slim: boolean;
 }
 
 export type Prop = "none" | "phone" | "coffee" | "bag" | "case" | "camera" | "boombox" | "mat" | "gun" | "rifle" | "smoke";
-
-const W0 = [0, 0, 0] as const;
-const r = (y: number, rx: number, rz: number, x = 0, z = 0, c: RGB = WHITE, p = 2.3): Ring => ({ x, y, z, rx, rz, p, c, w: W0 });
-const part = (fn: (f: Flesh) => void): THREE.BufferGeometry => {
-  const f = new Flesh();
-  fn(f);
-  return f.build(false);
-};
-const D: RGB = [0.72, 0.72, 0.72];
-
-const GEO = {
-  pelvis: () => part((f) => f.tube([r(-0.12, 0.1, 0.09), r(-0.07, 0.148, 0.112), r(0.02, 0.146, 0.108), r(0.08, 0.138, 0.1, 0, 0, D)], 14)),
-  torso: () => part((f) => f.tube([r(-0.06, 0.148, 0.108, 0, 0, D), r(0.02, 0.151, 0.11), r(0.14, 0.158, 0.113), r(0.27, 0.178, 0.12), r(0.36, 0.182, 0.115), r(0.415, 0.158, 0.1), r(0.455, 0.09, 0.075), r(0.475, 0.06, 0.062, 0, 0, D)], 16)),
-  slim: () => part((f) => {
-    f.tube([r(-0.06, 0.142, 0.104, 0, 0, D), r(0.02, 0.134, 0.1), r(0.12, 0.122, 0.092), r(0.25, 0.146, 0.106), r(0.36, 0.154, 0.1), r(0.41, 0.136, 0.088), r(0.45, 0.08, 0.068), r(0.472, 0.055, 0.058, 0, 0, D)], 16);
-    for (const s of [-1, 1]) f.blob(s * 0.058, 0.26, 0.07, 0.056, 0.055, 0.058, WHITE, 0, 10);
-  }),
-  skirt: () => part((f) => f.tube([r(-0.4, 0.225, 0.19, 0, 0.01), r(-0.2, 0.19, 0.155), r(-0.04, 0.155, 0.12), r(0.08, 0.134, 0.1, 0, 0, D)], 16)),
-  arm: () => part((f) => f.tube([r(-UPPER_ARM - 0.015, 0.041, 0.043), r(-0.16, 0.047, 0.049), r(-0.05, 0.055, 0.056), r(0.01, 0.052, 0.054, -0.0), r(0.04, 0.032, 0.036)], 10)),
-  fore: () => part((f) => f.tube([r(-FOREARM, 0.026, 0.029), r(-0.16, 0.036, 0.038), r(-0.06, 0.042, 0.043), r(0.012, 0.04, 0.042)], 10)),
-  hand: () => part((f) => {
-    f.blob(0, -FOREARM - 0.045, 0.003, 0.02, 0.048, 0.036, WHITE, 0, 8);
-    f.blob(0, -FOREARM - 0.105, 0.006, 0.0165, 0.044, 0.032, WHITE, 0, 8);
-    f.blob(0, -FOREARM - 0.05, 0.038, 0.009, 0.028, 0.01, WHITE, 0, 6);
-  }),
-  thigh: () => part((f) => f.tube([r(-THIGH - 0.02, 0.054, 0.058), r(-0.24, 0.066, 0.072), r(-0.08, 0.077, 0.088), r(0.03, 0.07, 0.084)], 12)),
-  shin: () => part((f) => f.tube([r(-SHIN - 0.005, 0.036, 0.041), r(-0.28, 0.043, 0.047), r(-0.12, 0.052, 0.057, 0, -0.008), r(0.02, 0.053, 0.057)], 12)),
-  shoe: () => part((f) => {
-    f.blob(0, -0.042, -0.022, 0.04, 0.05, 0.05, WHITE, 0, 10);
-    f.blob(0, -0.055, 0.078, 0.043, 0.034, 0.1, WHITE, 0, 10);
-    f.blob(0, -0.079, 0.045, 0.046, 0.013, 0.135, [1.5, 1.5, 1.5], 0, 10);
-  }),
-  head: () => part((f) => {
-    f.tube([r(-0.05, 0.05, 0.051, 0, -0.006), r(0.06, 0.047, 0.05)], 10);
-    sculptHead(f, new Flesh(), 0.128, WHITE, 0, 1, 18);
-  }),
-  eyes: () => part((f) => sculptHead(new Flesh(), f, 0.128, WHITE, 0, 1, 8)),
-  short: () => part((f) => f.blob(0, 0.136, -0.004, 0.084, 0.123, 0.107, WHITE, 0, 18, (d) => {
-    if (d.y < (d.z > 0 ? 0.5 : 0.02 - Math.max(0, -d.z) * 0.42)) d.multiplyScalar(0.84);
-  })),
-  long: () => part((f) => {
-    f.blob(0, 0.137, -0.006, 0.088, 0.125, 0.111, WHITE, 0, 18, (d) => {
-      if (d.z > 0.25 && d.y < 0.52) d.multiplyScalar(0.84);
-    });
-    f.tube([r(-0.12, 0.05, 0.02, 0, -0.08), r(-0.04, 0.085, 0.036, 0, -0.076), r(0.08, 0.09, 0.05, 0, -0.058), r(0.16, 0.08, 0.05, 0, -0.05)], 12);
-  }),
-  cap: () => part((f) => {
-    f.blob(0, 0.15, -0.004, 0.086, 0.112, 0.108, WHITE, 0, 16, (d) => {
-      if (d.y < 0.16) d.multiplyScalar(0.86);
-    });
-    f.blob(0, 0.168, 0.12, 0.066, 0.007, 0.062, D, 0, 12);
-  }),
-};
-type PartName = keyof typeof GEO;
-const PAIRED: ReadonlySet<PartName> = new Set(["arm", "fore", "hand", "thigh", "shin", "shoe"]);
 
 const MAX = 150;
 const _q0 = new THREE.Quaternion(), _qh = new THREE.Quaternion(), _qt = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _e = new THREE.Euler();
 const _h = new THREE.Vector3(), _t = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _s = new THREE.Vector3(), _m = new THREE.Matrix4(), _c = new THREE.Color();
 // Kept apart from the above, which still hold the body while an arm is drawn.
+const _rest = new THREE.Matrix4(), _top = new THREE.Color(), _leg = new THREE.Color();
 const _way = new THREE.Vector3(), _root = new THREE.Vector3();
 const _sphere = new THREE.Sphere(new THREE.Vector3(), 1.4), _frustum = new THREE.Frustum(), _pv = new THREE.Matrix4();
 
@@ -94,7 +33,7 @@ const PROP_TONE: Record<Prop, readonly string[]> = {
 
 export class Crowd {
   readonly group = new THREE.Group();
-  private readonly parts = {} as Record<PartName, { mesh: THREE.InstancedMesh; n: number }>;
+  private readonly bodies = new BodyBatches(this.group);
   private readonly props: THREE.InstancedMesh;
   private readonly bars: THREE.InstancedMesh;
   private readonly blobs: THREE.InstancedMesh;
@@ -106,8 +45,6 @@ export class Crowd {
   constructor(scene: THREE.Scene) {
     this.group.name = "crowd";
     scene.add(this.group);
-    const cloth = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82 });
-    const skin = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55 });
     const add = (g: THREE.BufferGeometry, m: THREE.Material, n: number, cast = true): THREE.InstancedMesh => {
       const i = new THREE.InstancedMesh(g, m, n);
       i.frustumCulled = false;
@@ -118,10 +55,6 @@ export class Crowd {
       this.group.add(i);
       return i;
     };
-    for (const k of Object.keys(GEO) as PartName[]) {
-      const isSkin = k === "head" || k === "hand" || k === "eyes";
-      this.parts[k] = { mesh: add(GEO[k](), isSkin ? skin : cloth, MAX * (PAIRED.has(k) ? 2 : 1), k !== "eyes"), n: 0 };
-    }
     this.props = add(new RoundedBoxGeometry(1, 1, 1, 2, 0.12), new THREE.MeshStandardMaterial({ roughness: 0.5 }), MAX + 60);
     this.bars = add(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ toneMapped: false, depthTest: false, transparent: true, fog: false }), 80, false);
     this.bars.renderOrder = 30;
@@ -139,15 +72,14 @@ export class Crowd {
   begin(camera: THREE.PerspectiveCamera): void {
     this.camera = camera;
     _frustum.setFromProjectionMatrix(_pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-    for (const p of Object.values(this.parts)) p.n = 0;
+    this.bodies.begin();
     this.nProp = this.nBar = this.nBlob = 0;
   }
 
-  private put(k: PartName, p: THREE.Vector3, q: THREE.Quaternion, w: number, h: number, tone: string): void {
-    const e = this.parts[k];
-    if (e.n >= e.mesh.instanceMatrix.count) return;
-    e.mesh.setMatrixAt(e.n, _m.compose(p, q, _s.set(w, h, w)));
-    e.mesh.setColorAt(e.n++, _c.set(tone));
+  /** Put a joint of the current body at `p`, turned by `q`. */
+  private joint(b: Body, k: BoneName, p: THREE.Vector3, q: THREE.Quaternion, w: number, h: number): void {
+    const [x, y, z] = restJoint(b, k);
+    this.bodies.bone(BONES.indexOf(k), _m.compose(p, q, _s.set(w, h, w)).multiply(_rest.makeTranslation(-x, -y, -z)));
   }
 
   /**
@@ -171,18 +103,26 @@ export class Crowd {
     } else _h.applyQuaternion(_q0).add(_b.set(x, y + lift, z));
 
     _qh.copy(_q0).multiply(_qa.setFromEuler(_e.set(p.hipPitch, p.hipYaw, p.hipRoll, "XYZ")));
-    this.put("pelvis", _h, _qh, B, S, look.skirt ? look.top : look.bottom);
-    if (look.skirt) this.put("skirt", _h, _qh, B, S, look.bottom);
-    _qt.copy(_qh).multiply(_qa.setFromEuler(_e.set(p.spinePitch, p.spineYaw, p.spineRoll, "XYZ")));
-    _t.set(0, 0.06 * S, 0).applyQuaternion(_qh).add(_h);
-    this.put(look.slim ? "slim" : "torso", _t, _qt, B, S, look.top);
+    const b = body(look.body), { armX, armZ, thighX } = b.meta;
+    // Nobody can tell a coarse body from a fine one beyond a few metres.
+    if (!this.bodies.add(b, d < 11 ? 0 : d < 34 ? 1 : 2, dye(b, 0, look.top, _top), dye(b, 1, look.bottom, _leg))) return false;
+    this.joint(b, "hips", _h, _qh, B, S);
+    // The bend of the back is shared by waist and chest.
+    _qb.setFromEuler(_e.set(p.spinePitch * 0.5, p.spineYaw * 0.5, p.spineRoll * 0.5, "XYZ"));
+    _t.set(0, 0.12 * S, 0).applyQuaternion(_qh).add(_h);
+    _qt.copy(_qh).multiply(_qb);
+    this.joint(b, "spine", _t, _qt, B, S);
+    _t.add(_a.set(0, 0.18 * S, 0).applyQuaternion(_qt));
+    _qt.multiply(_qb);
+    this.joint(b, "chest", _t, _qt, B, S);
 
-    _a.set(0, 0.485 * S, 0).applyQuaternion(_qt).add(_t);
-    _qb.copy(_qt).multiply(_qa.setFromEuler(_e.set(p.headPitch, p.headYaw, 0, "XYZ")));
-    this.put("head", _a, _qb, S, S, look.skin);
-    if (d < 60) this.put("eyes", _a, _qb, S, S, "#ffffff");
-    if (look.hair !== "bald") this.put(look.hair, _a, _qb, S, S, look.hairTone);
-    const headY = _a.y + 0.36 * S, hx = _a.x, hz = _a.z;
+    _a.set(0, 0.235 * S, 0).applyQuaternion(_qt).add(_t);
+    _qa.setFromEuler(_e.set(p.headPitch * 0.4, p.headYaw * 0.4, 0, "XYZ")).premultiply(_qt);
+    this.joint(b, "neck", _a, _qa, S, S);
+    _a.add(_b.set(0, 0.055 * S, 0).applyQuaternion(_qa));
+    _qb.setFromEuler(_e.set(p.headPitch * 0.6, p.headYaw * 0.6, 0, "XYZ")).premultiply(_qa);
+    this.joint(b, "head", _a, _qb, S, S);
+    const headY = _a.y + 0.33 * S, hx = _a.x, hz = _a.z;
     if (prop === "smoke") {
       this.mouth.set(-0.012, 0.06, 0.118).multiplyScalar(S).applyQuaternion(_qb).add(_a);
       this.face.set(-0.12, -0.16, 1).normalize().applyQuaternion(_qb);
@@ -190,14 +130,15 @@ export class Crowd {
 
     for (const k of [0, 1]) {
       const s = k ? -1 : 1;
-      _a.set(s * (look.slim ? 0.163 : 0.192) * B, 0.4 * S, 0).applyQuaternion(_qt).add(_t);
+      const L = k ? "R" : "L";
+      _a.set(s * armX * B, 0.17 * S, armZ * B).applyQuaternion(_qt).add(_t);
       _qa.setFromEuler(_e.set(-p.arm[k], 0, s * p.armOut[k], "XYZ")).premultiply(_qt);
       if (p.twist[k] !== 0) _qa.multiply(_qb.setFromEuler(_e.set(0, -s * p.twist[k], 0, "XYZ")));
-      this.put("arm", _a, _qa, B, S, look.top);
+      this.joint(b, `arm${L}`, _a, _qa, B, S);
       _b.set(0, -UPPER_ARM * S, 0).applyQuaternion(_qa).add(_a);
       _qb.setFromEuler(_e.set(-p.elbow[k], 0, 0, "XYZ")).premultiply(_qa);
-      this.put("fore", _b, _qb, B, S, look.sleeves ? look.top : look.skin);
-      this.put("hand", _b, _qb, S, S, look.skin);
+      this.joint(b, `fore${L}`, _b, _qb, B, S);
+      this.joint(b, `hand${L}`, _a.set(0, -FOREARM * S, 0).applyQuaternion(_qb).add(_b), _qb, S, S);
       if (k === 1 && prop === "smoke") this.cigarette(_b, _qb, S, p.drag, d);
       else if (k === 1 && prop !== "none" && prop !== "boombox" && prop !== "mat") {
         const hang = prop === "bag" || prop === "case" ? 0.27 : 0.1;
@@ -205,15 +146,15 @@ export class Crowd {
         if (hang > 0.2) _a.y -= hang * 0.75;
         this.prop(prop, _a, hang > 0.2 ? _q0 : _qb, seed);
       }
-      _a.set(s * 0.092 * B, -0.03 * S, 0).applyQuaternion(_qh).add(_h);
+      _a.set(s * thighX * B, -0.03 * S, 0).applyQuaternion(_qh).add(_h);
       _qa.setFromEuler(_e.set(-p.hip[k], 0, s * p.hipOut[k], "XYZ")).premultiply(_qh);
-      this.put("thigh", _a, _qa, B, S, look.skirt ? look.skin : look.bottom);
+      this.joint(b, `thigh${L}`, _a, _qa, B, S);
       _b.set(0, -THIGH * S, 0).applyQuaternion(_qa).add(_a);
       _qb.setFromEuler(_e.set(p.knee[k], 0, 0, "XYZ")).premultiply(_qa);
-      this.put("shin", _b, _qb, B, S, look.bare ? look.skin : look.bottom);
+      this.joint(b, `shin${L}`, _b, _qb, B, S);
       _a.set(0, -SHIN * S, 0).applyQuaternion(_qb).add(_b);
       _qa.setFromEuler(_e.set(p.foot[k], 0, 0, "XYZ")).premultiply(_qb);
-      this.put("shoe", _a, _qa, S, S, look.shoe);
+      this.joint(b, `foot${L}`, _a, _qa, S, S);
     }
     if (d < 90) {
       const w = lie ? 1.1 : 0.8;
@@ -279,7 +220,7 @@ export class Crowd {
       m.instanceMatrix.needsUpdate = true;
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     };
-    for (const p of Object.values(this.parts)) done(p.mesh, p.n);
+    this.bodies.end();
     done(this.props, this.nProp);
     done(this.bars, this.nBar);
     done(this.blobs, this.nBlob);
@@ -290,35 +231,51 @@ export class Crowd {
 /*  Outfits                                                            */
 /* ------------------------------------------------------------------ */
 
-const SKIN = ["#f0c8aa", "#e2b08a", "#c98f66", "#a9714a", "#7f5236", "#5a3824"];
-const HAIR = ["#17120f", "#2e2018", "#503523", "#8a5c37", "#c69a58", "#7a2f22", "#b9b4ac"];
-const TOPS = ["#e9e2d3", "#c8512f", "#2a6f70", "#3c5878", "#d49a3b", "#b65058", "#66804f", "#51486a", "#8aa2b2", "#262b30", "#d8b9a0"];
-const SPORT = ["#ef6a42", "#27a59b", "#f0b034", "#f1eee6", "#3f70ad", "#d94f72", "#1f2428"];
-const SUITS = ["#23292f", "#343b44", "#4a4239", "#2b3a40", "#7c7f80"];
-const LEGS = ["#2c405a", "#33383d", "#594f43", "#bfae93", "#23272b", "#3d5160", "#74634f"];
-const SHOES = ["#e9e4d8", "#202326", "#b9482f", "#caa04a", "#33606a", "#5a3f2c"];
-
-export function makeLook(rnd: () => number, kind: "casual" | "sport" | "suit" | "swim"): Look {
-  const pick = <T,>(l: readonly T[]): T => l[Math.floor(rnd() * l.length)];
-  const slim = rnd() < 0.5;
-  const skirt = kind === "casual" && slim && rnd() < 0.34;
-  const shorts = kind === "swim" || (kind === "sport" && rnd() < 0.7) || (kind === "casual" && rnd() < 0.24);
-  const skin = pick(SKIN);
-  return {
-    skin,
-    top: kind === "swim" && !slim ? skin : pick(kind === "sport" ? SPORT : kind === "suit" ? SUITS : kind === "swim" ? SPORT : TOPS),
-    sleeves: kind === "suit" || (kind === "casual" && rnd() < 0.45),
-    bottom: kind === "suit" ? pick(SUITS) : kind === "swim" ? pick(SPORT) : pick(LEGS),
-    bare: shorts || skirt,
-    skirt,
-    hair: slim ? (rnd() < 0.72 ? "long" : rnd() < 0.5 ? "short" : "cap") : rnd() < 0.66 ? "short" : rnd() < 0.6 ? "cap" : "bald",
-    hairTone: pick(HAIR),
-    shoe: kind === "swim" ? skin : pick(SHOES),
-    height: (slim ? 0.93 : 0.985) + (rnd() - 0.5) * 0.09,
-    bulk: slim ? 0.94 + rnd() * 0.12 : 0.95 + rnd() * 0.22,
-    slim,
-  };
+/** Baked cloth is stored at half brightness, so a dye may lighten it as well as darken it. */
+function dye(b: Body, part: 0 | 1, tone: string | null, out: THREE.Color): THREE.Color {
+  const made = b.meta.tints[part];
+  if (!made) return out.setRGB(1, 1, 1);
+  return tone ? out.set(tone).multiplyScalar(1.9) : out.setRGB(made[0], made[1], made[2]);
 }
 
-export const capTone = (rnd: () => number): string => TOPS[Math.floor(rnd() * TOPS.length)];
-export { rgb };
+const TEES = ["#dcd7cc", "#1f2327", "#7c8a92", "#8c3a2c", "#2c4a5e", "#5b6b4a", "#c2a05a", "#3a3f52", "#a8b3b5", "#6e2f3a", "#355f5c"];
+const SHIRTS = ["#d9dde0", "#8fa3b8", "#3d4c66", "#5e4636", "#6f7d6a", "#a78c78", "#2b2f36", "#8a5a52"];
+const SPORT = ["#22262b", "#d8d6cf", "#b8432e", "#2f6d86", "#4a5160", "#7a8f3e", "#a33f5c"];
+const DENIM = ["#4a5f7d", "#2e3a4c", "#6f86a0", "#23272d", "#7d8186"];
+const CHINOS = ["#a8977a", "#5c5a4c", "#3a3d44", "#7b6a55", "#c3b99f", "#2f3640"];
+const SUITS = ["#23272d", "#2d3546", "#4a4d52", "#5b5145", "#1a1c20", "#6d7277"];
+const DRESSES = ["#7a2230", "#1d2024", "#24485a", "#b99a55", "#56415f", "#8c4b3a"];
+const SWIM = ["#2a6f86", "#c4503a", "#20304a", "#d0a040", "#3f7a58", "#b04a72"];
+
+interface Wear {
+  body: string;
+  /** How often this one turns up. */
+  n: number;
+  top?: readonly string[];
+  leg?: readonly string[];
+}
+const CLOSET: Record<"casual" | "sport" | "suit" | "swim", readonly Wear[]> = {
+  casual: [
+    { body: "m1", n: 1.2, top: SHIRTS, leg: DENIM }, { body: "m2", n: 1.2, top: TEES, leg: DENIM }, { body: "m3", n: 1, top: TEES, leg: DENIM },
+    { body: "m4", n: 0.6, leg: CHINOS }, { body: "m5", n: 0.6, leg: CHINOS }, { body: "m9", n: 0.5, top: TEES, leg: CHINOS }, { body: "m10", n: 0.35 }, { body: "m11", n: 0.9, top: TEES, leg: DENIM },
+    { body: "f2", n: 1.1, top: TEES, leg: DENIM }, { body: "f3", n: 1.3, top: TEES, leg: DENIM }, { body: "f4", n: 1, top: SHIRTS, leg: CHINOS }, { body: "f6", n: 0.45, top: DRESSES }, { body: "f8", n: 0.8, top: TEES, leg: DENIM }, { body: "f9", n: 0.6 },
+  ],
+  sport: [{ body: "f1", n: 1.4, top: SPORT, leg: SPORT }, { body: "m9", n: 1.3, top: SPORT, leg: SPORT }, { body: "m8", n: 0.4, leg: SPORT }, { body: "f8", n: 0.5, top: SPORT, leg: SPORT }],
+  suit: [{ body: "m6", n: 1, top: SUITS, leg: SUITS }, { body: "m7", n: 1, top: SUITS, leg: SUITS }, { body: "f5", n: 1.1, top: SUITS, leg: SUITS }, { body: "f4", n: 0.7, top: SHIRTS, leg: SUITS }],
+  swim: [{ body: "m8", n: 1, leg: SWIM }, { body: "f7", n: 1.1, top: SWIM, leg: SWIM }],
+};
+
+export function makeLook(rnd: () => number, kind: keyof typeof CLOSET): Look {
+  const list = CLOSET[kind];
+  let k = rnd() * list.reduce((n, w) => n + w.n, 0), w = list[0];
+  for (const e of list) {
+    w = e;
+    k -= e.n;
+    if (k <= 0) break;
+  }
+  const pick = (l?: readonly string[]): string | null => (l && rnd() < 0.8 ? l[Math.floor(rnd() * l.length)] : null);
+  const top = pick(w.top), woman = w.body.startsWith("f");
+  // A suit or a swimsuit is one cloth; anything else is mixed freely.
+  const whole = kind === "swim" || (kind === "suit" && w.top === w.leg);
+  return { body: w.body, top, bottom: whole && w.top ? top : pick(w.leg), height: (woman ? 0.93 : 0.99) + (rnd() - 0.5) * 0.08, bulk: 0.95 + rnd() * (woman ? 0.1 : 0.16) };
+}
