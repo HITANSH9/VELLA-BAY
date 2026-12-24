@@ -891,7 +891,10 @@ function countryMaterial(aniso: number): THREE.MeshStandardMaterial {
           // Bumps from the photo's own light and dark.
           vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition), r1 = cross(py, normal), r2 = cross(normal, px);
           float det = dot(px, r1) * faceDirection, near = 0.05 * smoothstep(70.0, 8.0, vViewPosition.z);
-          normal = normalize(abs(det) * normal - sign(det) * near * (dFdx(landLum) * r1 + dFdy(landLum) * r2));
+          // A limit on the tilt keeps single grains from turning black.
+          vec3 tilt = near * (dFdx(landLum) * r1 + dFdy(landLum) * r2) / (abs(det) + 1e-9);
+          tilt *= 0.55 / (0.55 + length(tilt));
+          normal = normalize(normal - sign(det) * tilt);
         }`);
   };
   mat.customProgramCacheKey = () => "country";
@@ -984,6 +987,40 @@ function featherSheet(rnd: Rng, conifer: boolean): THREE.DataTexture {
 /*  Library                                                            */
 /* ------------------------------------------------------------------ */
 
+/** Clock for the ripples; the world moves it on. */
+export const poolTime = { value: 0 };
+
+/** Shallow clear water: a tiled floor seen through moving ripples, with sunlight playing over it. */
+function poolMaterial(): THREE.MeshStandardMaterial {
+  const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.06, metalness: 0 });
+  mat.onBeforeCompile = (s) => {
+    s.uniforms.uPool = poolTime;
+    s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vPool;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvPool = (modelMatrix * vec4(position, 1.0)).xyz;");
+    s.fragmentShader = s.fragmentShader
+      .replace("#include <common>", `#include <common>
+        varying vec3 vPool; uniform float uPool;
+        vec2 ripple(vec2 p) {
+          vec2 g = vec2(0.0), d = vec2(0.8, 0.6); float f = 2.1, a = 0.05;
+          for (int i = 0; i < 6; i++) { g += d * a * cos(dot(p, d) * f + uPool * (1.0 + f * 0.45) + float(i) * 1.7); d = mat2(0.36, 0.93, -0.93, 0.36) * d; f *= 1.5; a *= 0.86; }
+          return g;
+        }`)
+      .replace("#include <map_fragment>", `
+        vec2 wv = ripple(vPool.xz);
+        vec3 eye = normalize(cameraPosition - vPool);
+        vec2 floorAt = vPool.xz - eye.xz / max(eye.y, 0.3) * 0.35 + wv * 0.55;
+        vec2 cell = floorAt / 0.3, px = fwidth(cell) + 0.001, e = abs(fract(cell) - 0.5);
+        vec2 joint = smoothstep(vec2(0.46) - px, vec2(0.46) + px, e) * clamp(1.0 - px * 1.6, 0.0, 1.0);
+        float tone = fract(sin(dot(floor(cell), vec2(12.99, 78.23))) * 43758.5);
+        vec3 bed = mix(vec3(0.10, 0.29, 0.32), vec3(0.17, 0.39, 0.41), mix(0.5, tone, clamp(1.0 - px.x, 0.0, 1.0)));
+        bed = mix(bed, vec3(0.34, 0.47, 0.46), max(joint.x, joint.y) * 0.55);
+        vec2 q = floorAt * 2.4 + wv * 3.0;
+        float play = 1.0 - abs(sin(q.x + sin(q.y * 1.3 + uPool * 0.7) * 1.4)) * 0.5 - abs(sin(q.y * 1.1 + sin(q.x * 0.9 - uPool * 0.6) * 1.5)) * 0.5;
+        diffuseColor.rgb = bed * (0.85 + pow(play, 3.0) * 1.1);`)
+      .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nnormal = normalize((viewMatrix * vec4(normalize(vec3(-wv.x, 1.0, -wv.y)), 0.0)).xyz);");
+  };
+  return mat;
+}
+
 export interface ArtLibrary {
   /** Materials for the static city mesh, keyed by the names used in ChunkedGeo. */
   city: Record<string, THREE.MeshStandardMaterial>;
@@ -1060,7 +1097,7 @@ export function buildArtLibrary(renderer: THREE.WebGLRenderer, low: boolean): Ar
   return {
     city,
     terrain: countryMaterial(aniso),
-    pool: new THREE.MeshStandardMaterial({ color: 0x3f9aa6, roughness: 0.05, metalness: 0.35 }),
+    pool: poolMaterial(),
     bark: pbr(paintBark(q), 2.4),
     leaf: leafSheet(r(34)),
     frond: featherSheet(r(35), false),

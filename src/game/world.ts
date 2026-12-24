@@ -13,7 +13,7 @@ import type { InstancePool, PoolItem } from "./pools";
 import { PropField, buildProps } from "./props";
 import { advanceSignals } from "./signals";
 import { coastX, mulberry32, terrainHeight, padY } from "./terrain";
-import { buildArtLibrary, makeSignMaterial, type SignOptions } from "./textures";
+import { buildArtLibrary, makeSignMaterial, poolTime, type SignOptions } from "./textures";
 import { buildVegetation } from "./vegetation";
 
 export interface ParkingSpot {
@@ -433,6 +433,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
       street.update(dt, focus.x, focus.z);
       shops.update(focus.x, focus.z);
       eateries.update(focus.x, focus.z);
+      poolTime.value = time;
       for (const p of pools) p.refresh(focus.x, focus.z, wide ? 2.2 : 1);
     },
   };

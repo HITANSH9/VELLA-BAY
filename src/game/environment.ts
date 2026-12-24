@@ -79,8 +79,11 @@ const seaFrag = /* glsl */ `
       dir = mat2(0.36, 0.93, -0.93, 0.36) * dir; f *= 1.52; a *= 0.86;
     }
     vec3 N = normalize(vec3(-g.x, 1.0, -g.y));
-    float fr = 0.02 + 0.98 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
-    vec3 R = reflect(-V, N); R.y = abs(R.y);
+    float fr = 0.02 + 0.7 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
+    vec3 R = reflect(-V, N);
+    // Far waves tilt towards the viewer, so the sea mirrors sky well above the bright horizon.
+    R.y = abs(R.y) + 0.16 + 0.1 * smoothstep(20.0, 300.0, dist);
+    R = normalize(R);
     float d = (-445.0 + 22.0 * sin(vW.z * 0.011 + 0.4) + 9.0 * sin(vW.z * 0.031 + 1.1)) - vW.x;
     vec3 body = mix(vec3(0.17, 0.42, 0.40), vec3(0.012, 0.085, 0.13), smoothstep(-4.0, 70.0, d));
     body += vec3(0.02, 0.07, 0.06) * max(dot(N, uSun), 0.0);
