@@ -31,10 +31,34 @@ export function setMapFootprints(list: readonly Collider[]): void {
   base = null;
 }
 
+let reduced: { from: HTMLCanvasElement; canvas: HTMLCanvasElement } | null = null;
+/** The chart at the size it will be shown: shrinking the full one every frame is heavy work for a phone. */
+export function getMapFor(scale: number): HTMLCanvasElement {
+  const full = getBaseMap();
+  if (scale * MAP_EXTENT * 2 > PX * 0.4) return full;
+  if (reduced?.from !== full) {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = PX * 0.4;
+    const g = canvas.getContext("2d");
+    if (!g) return full;
+    g.imageSmoothingQuality = "high";
+    g.drawImage(full, 0, 0, canvas.width, canvas.height);
+    canvas.addEventListener("contextrestored", () => {
+      if (reduced?.canvas === canvas) reduced = null;
+    });
+    reduced = { from: full, canvas };
+  }
+  return reduced.canvas;
+}
+
 export function getBaseMap(): HTMLCanvasElement {
   if (base) return base;
   const canvas = document.createElement("canvas");
   canvas.width = canvas.height = PX;
+  // A phone short of memory can throw the picture away. Paint it again the next time it is needed.
+  canvas.addEventListener("contextrestored", () => {
+    if (base === canvas) base = null;
+  });
   const g = canvas.getContext("2d") as CanvasRenderingContext2D;
 
   /* ---------- land and sea, smoothed up from a small grid ---------- */
@@ -127,7 +151,7 @@ type Project = (x: number, z: number) => [number, number];
 
 /** [text, x, z, size, smallest zoom at which it appears] */
 const LABELS: ReadonlyArray<readonly [string, number, number, number, number]> = [
-  ["DOWNTOWN", 0, -14, 19, 0], ["LAUREL HEIGHTS", -220, -70, 13, 0], ["CIVIC QUARTER", -220, 205, 13, 0.6], ["EASTSIDE", 220, 0, 14, 0], ["EASTGATE", 440, 20, 14, 0],
+  ["DOWNTOWN", 0, -14, 19, 0], ["LAUREL HEIGHTS", -220, -70, 13, 0], ["CIVIC QUARTER", -220, 192, 13, 0.6], ["EASTSIDE", 220, 0, 14, 0], ["EASTGATE", 440, 20, 14, 0],
   ["SOUTHBANK", -20, 372, 15, 0], ["MARINA DISTRICT", 440, 372, 13, 0], ["VESPER BEACH", -430, 60, 14, 0], ["CRESTLINE HILLS", -120, -520, 15, 0], ["MESA VERDE", 790, 120, 15, 0], ["SUNSET FLATS", 130, 690, 15, 0],
   ["PIER 21", -486, 186, 12, 0], ["LAUREL PARK", -165, 76, 11, 0.9], ["PALM GROVE", 165, 186, 11, 0.9], ["MARINA GREEN", 275, 296, 11, 0.9], ["VELA ARENA", 165, 95, 11, 0.9],
   ["HOSPITAL", 385, -138, 11, 0.9], ["MERCADO", 385, 80, 11, 0.9], ["VELA TOWER", -77, -37, 10, 1.1], ["THE VESPER", -299, -15, 10, 1.1], ["HOTEL SOLANA", -299, 205, 10, 1.1], ["DUNES INN", -299, 425, 10, 1.1],
@@ -298,7 +322,7 @@ export function drawPistol(g: CanvasRenderingContext2D, x: number, y: number, s:
   g.fillStyle = "#ffc873";
   g.fill("evenodd");
   g.restore();
-  if (label) caption(g, label, x, y + s + 9 * dpr, dpr, "#ffd894");
+  if (label) caption(g, label, x, y - s - 8 * dpr, dpr, "#ffd894");
 }
 
 /** Fork and knife in a 24 x 24 box: the restaurant mark on both maps and in the legends. */

@@ -1,377 +1,177 @@
-import MealIcon from "@/components/MealIcon";
-import PistolIcon from "@/components/PistolIcon";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
+import MealIcon from "@/components/MealIcon";
+import WeaponArt from "@/components/WeaponArt";
 import type { OpenWorldGame, Telemetry } from "@/game/engine";
-import { HERO } from "@/game/layout";
-import { SLOTS, WEAPONS } from "@/game/weapons";
+import { WEAPONS } from "@/game/weapons";
 import CombatOverlay from "./CombatOverlay";
+import { clock, distance, money, vital } from "./format";
 import Minimap from "./Minimap";
 
 interface HudProps {
   game: OpenWorldGame;
   telemetry: Telemetry;
   isTouch: boolean;
-  onOpenHelp: () => void;
+  onOpenMenu: () => void;
   onOpenMap: () => void;
 }
 
-function Kbd({ children }: { children: ReactNode }) {
-  return <kbd className="keycap">{children}</kbd>;
-}
+const TONE = { chill: "text-[#8ce6da]", hype: "text-gold", startled: "text-[#ff9a78]" } as const;
 
-function HintItem({ keys, label }: { keys: string[]; label: string }) {
+function Bar({ value, color, label, className = "" }: { value: number; color: string; label: string; className?: string }) {
   return (
-    <span className="flex items-center gap-1.5 whitespace-nowrap">
-      <span className="flex items-center gap-1">
-        {keys.map((key) => (
-          <Kbd key={key}>{key}</Kbd>
-        ))}
-      </span>
-      <span>{label}</span>
-    </span>
+    <div className={`h-[7px] overflow-hidden rounded-[2px] bg-ink/75 ${className}`} role="img" aria-label={`${label} ${value}%`}>
+      <div className="h-full transition-[width] duration-200" style={{ width: `${value}%`, background: color }} />
+    </div>
   );
 }
 
-const clock = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-
-function formatDistance(m: number): string {
-  return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
+function Prompt({ k, children }: { k: string; children: ReactNode }) {
+  return (
+    <div className="plate flex items-center gap-2.5 whitespace-nowrap rounded-lg py-2 pl-2.5 pr-3.5 text-[15px] font-semibold">
+      <kbd className="keycap">{k}</kbd>
+      {children}
+    </div>
+  );
 }
 
-export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }: HudProps) {
-  const [toastOpen, setToastOpen] = useState(true);
-  const [now, setNow] = useState(() => performance.now());
-  useEffect(() => {
-    const id = window.setTimeout(() => setToastOpen(false), 7600);
-    return () => window.clearTimeout(id);
-  }, []);
-  useEffect(() => {
-    setNow(performance.now());
-  }, [telemetry]);
+const ON_FOOT = (armed: boolean): Array<[string, string]> => [
+  ["Move", "WASD"],
+  ["Sprint", "Shift"],
+  [armed ? "Fire" : "Punch", "Left click"],
+  [armed ? "Aim" : "Block", "Right click"],
+  ["Weapons", "Hold Alt"],
+  ["Map", "M"],
+  ["Pause and controls", "P"],
+];
+const DRIVING: Array<[string, string]> = [
+  ["Drive and steer", "WASD"],
+  ["Handbrake", "Space"],
+  ["Look back", "C"],
+  ["Horn", "H"],
+  ["Get out", "E"],
+];
 
-  const inCar = telemetry.mode === "car";
-  const speedMax = inCar ? 95 : 16;
-  const speedPct = Math.min(100, Math.max(0, (telemetry.speedMph / speedMax) * 100));
-  const speedText = String(telemetry.speedMph).padStart(2, "0");
-  const health = telemetry.vehicleHealth ?? 100;
-  const healthColor = health > 60 ? "#76e2a8" : health > 30 ? "#f3a23c" : "#ef5a3c";
-  const arrivedVisible = telemetry.arrivedAt > 0 && now - telemetry.arrivedAt < 3400;
-  const weak = !telemetry.down && telemetry.playerHp < 35;
-  const lowMag = telemetry.armed && telemetry.mag <= Math.ceil(WEAPONS[telemetry.weapon].mag * 0.25);
-
+/** Keys worth knowing. Shown the first time on foot and the first time in a car, then gone. */
+function Hints({ rows }: { rows: Array<[string, string]> }) {
   return (
-    <section
-      aria-label="In-game display"
-      className="animate-hud-in pointer-events-none absolute inset-0 z-20 select-none font-body text-cream"
-    >
-      {/* ---------------- crash flash ---------------- */}
-      {telemetry.crashCount > 0 && <div key={telemetry.crashCount} className="crash-flash pointer-events-none absolute inset-0" />}
-
-      {/* ---------------- hurt vignette ---------------- */}
-      {telemetry.healthFlash > 0 && (
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{ background: "radial-gradient(ellipse at center, rgba(160,20,10,0) 40%, rgba(172,24,12,0.64) 100%)", opacity: Math.min(1, telemetry.healthFlash * 1.1) }}
-        />
-      )}
-
-      {weak && (
-        <div
-          className="low-health pointer-events-none absolute inset-0"
-          style={{ background: "radial-gradient(ellipse at center, rgba(120,10,4,0) 46%, rgba(130,12,6,0.6) 100%)", opacity: 0.35 + (35 - telemetry.playerHp) / 55 }}
-        />
-      )}
-
-      {/* ---------------- wanted stars ---------------- */}
-      {telemetry.wanted > 0 && !telemetry.down && (
-        <div className="absolute left-1/2 top-[4.6rem] flex -translate-x-1/2 items-center gap-0.5 rounded-full panel px-3.5 py-1.5 shadow-[0_18px_50px_-24px_rgba(0,0,0,0.8)]" role="status" aria-label={`Wanted level ${telemetry.wanted} of 5`}>
-          {[1, 2, 3, 4, 5].map((n) => (
-            <svg key={n} viewBox="0 0 24 24" className={`h-5 w-5 drop-shadow-[0_2px_5px_rgba(0,0,0,0.8)] transition-colors duration-300 sm:h-6 sm:w-6 ${n <= telemetry.wanted ? `text-gold ${telemetry.evading ? "evading" : ""}` : "text-cream/20"}`} fill="currentColor" aria-hidden="true">
-              <path d="M12 2.4l2.9 6.1 6.7.9-4.9 4.6 1.2 6.7L12 17.6l-5.9 3.1 1.2-6.7L2.4 9.4l6.7-.9z" />
-            </svg>
-          ))}
-          <span className="ml-2 hidden text-[9px] font-extrabold uppercase tracking-[0.2em] text-cream/70 sm:inline">{telemetry.evading ? "Losing them" : "Vela PD"}</span>
-        </div>
-      )}
-
-      {/* ---------------- crosshair, hit markers, damage direction ---------------- */}
-      {!telemetry.down && <CombatOverlay game={game} />}
-
-      {/* ---------------- burning car, pickups, empty guns ---------------- */}
-      {!telemetry.down && (telemetry.burning || telemetry.notice) && (
-        <div className="absolute left-1/2 top-[62%] -translate-x-1/2" role="status">
-          {telemetry.burning ? (
-            <div className="animate-pulse rounded-full border border-coral/70 bg-[#3a120c]/85 px-5 py-2.5 text-[12px] font-extrabold uppercase tracking-[0.16em] text-cream">
-              Car on fire — {isTouch ? "tap exit" : "press E"} to bail out
-            </div>
-          ) : (
-            <div className="animate-hud-in whitespace-nowrap rounded-full panel px-4 py-2 text-[11px] font-extrabold uppercase tracking-[0.14em] text-gold">{telemetry.notice}</div>
-          )}
-        </div>
-      )}
-
-      {/* ---------------- vitals ---------------- */}
-      {!telemetry.down && (
-        <div className={`absolute left-4 w-[132px] sm:left-6 sm:w-[178px] ${isTouch ? "top-[4.3rem]" : "top-[4.6rem] sm:top-[5rem]"}`}>
-          <div className="flex items-center justify-between text-[8.5px] font-extrabold uppercase tracking-[0.18em]">
-            <span className="text-cream/55">Condition</span>
-            <span className={telemetry.playerHp > 50 ? "text-cream/85" : "text-coral"}>{telemetry.playerHp}</span>
-          </div>
-          <div className="mt-1 h-[5px] overflow-hidden rounded-full bg-ink/60 ring-1 ring-cream/15">
-            <div className="h-full rounded-full transition-[width] duration-200" style={{ width: `${telemetry.playerHp}%`, background: telemetry.playerHp > 55 ? "#6fd6a0" : telemetry.playerHp > 25 ? "#f3a23c" : "#ef5a3c" }} />
-          </div>
-          {telemetry.armour > 0 && (
-            <div className="mt-1 h-[5px] overflow-hidden rounded-full bg-ink/60 ring-1 ring-cream/15" role="img" aria-label={`Armour ${telemetry.armour}`}>
-              <div className="h-full rounded-full bg-[#7fb8e6] transition-[width] duration-200" style={{ width: `${telemetry.armour}%` }} />
-            </div>
-          )}
-          <div className="mt-1.5 font-display text-[21px] leading-none tracking-[0.03em] tabular-nums text-[#9be08f] text-shadow-soft">${telemetry.cash.toLocaleString("en-US")}</div>
-          {(telemetry.fed > 0 || telemetry.energy > 0) && (
-            <div className={`mt-1.5 flex gap-1.5 text-[11px] font-bold tabular-nums ${isTouch ? "flex-col items-start" : ""}`}>
-              {telemetry.fed > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-ink/60 px-2 py-1 text-[#ffb3a1]" title="Well fed: you recover faster">
-                  <MealIcon className="h-3 w-3" />
-                  {clock(telemetry.fed)}
-                </span>
-              )}
-              {telemetry.energy > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-ink/60 px-2 py-1 text-[#8fe3f0]" title="Energy: you move faster">
-                  <svg viewBox="0 0 24 24" className="h-3 w-3" fill="currentColor" aria-hidden="true"><path d="M14 1L4 14h6.5L9 23l11-13.5h-7z" /></svg>
-                  {clock(telemetry.energy)}
-                </span>
-              )}
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ---------------- weapon, ammo and reload ---------------- */}
-      {!telemetry.down && (isTouch ? (
-        <div className="pointer-events-auto absolute left-1/2 top-[7.9rem] flex -translate-x-1/2 items-center gap-2 rounded-full panel px-3.5 py-1.5">
-          <button type="button" onClick={() => game.cycleWeapon()} aria-label="Switch weapon" className="text-[9.5px] font-extrabold uppercase tracking-[0.16em] text-gold">
-            {telemetry.weaponName}
-          </button>
-          <span className={`text-[10.5px] font-bold tabular-nums ${lowMag ? "text-coral" : "text-cream/85"}`}>{telemetry.armed ? `${telemetry.mag}/${telemetry.reserve}` : "Melee"}</span>
-        </div>
-      ) : (
-        <div className="absolute bottom-[15.4rem] left-4 w-[178px] sm:bottom-[17.4rem] sm:left-6 sm:w-[214px]">
-          <div className="overflow-hidden rounded-2xl panel px-3.5 pb-3 pt-2.5 sm:px-4 sm:pb-3.5 sm:pt-3">
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="truncate text-[12px] font-extrabold uppercase tracking-[0.12em] text-cream/90">{telemetry.weaponName}</span>
-              {telemetry.armed ? (
-                <span className="shrink-0 text-[11.5px] font-bold tabular-nums text-cream/80">
-                  <span className={lowMag ? "text-coral" : ""}>{telemetry.mag}</span>
-                  <span className="text-cream/40"> / {telemetry.reserve}</span>
-                </span>
-              ) : (
-                <span className="shrink-0 text-[9px] font-bold uppercase tracking-[0.16em] text-cream/45">Melee</span>
-              )}
-            </div>
-            {telemetry.reload > 0 && (
-              <div className="mt-1.5 h-[3px] overflow-hidden rounded-full bg-cream/12">
-                <div className="h-full rounded-full bg-gold transition-[width] duration-100" style={{ width: `${Math.round(telemetry.reload * 100)}%` }} />
-              </div>
-            )}
-            <div className="mt-2 flex items-center gap-1">
-              {SLOTS.map((id, i) => telemetry.owned.includes(id) && (
-                <span key={id} className={`flex-1 rounded-md px-0.5 py-1 text-center text-[8px] font-extrabold uppercase tracking-[0.06em] ${telemetry.weapon === id ? "bg-gold text-ink" : "bg-cream/10 text-cream/55"}`}>
-                  {i + 1} {WEAPONS[id].name.split(" ")[0]}
-                </span>
-              ))}
-            </div>
-          </div>
+    <dl className="hints hud-text grid grid-cols-[auto_auto] items-center justify-end gap-x-3 gap-y-1.5 text-[14px] font-semibold">
+      {rows.map(([what, key]) => (
+        <div key={what} className="contents">
+          <dt className="text-right">{what}</dt>
+          <dd><kbd className="keycap">{key}</kbd></dd>
         </div>
       ))}
+    </dl>
+  );
+}
 
-      {/* ---------------- downed overlay ---------------- */}
-      {telemetry.down && (
-        <div className="pointer-events-auto absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-[#2a0704]/72 px-6 text-center backdrop-blur-[2px]">
-          <div className="eyebrow text-coral">{{ police: "Vela PD wins this round", fight: "Beaten by a local", blast: "Caught in the blast" }[telemetry.downBy]}</div>
-          <div className="font-display text-[46px] uppercase leading-none text-cream sm:text-[64px]">You went down</div>
-          <p className="max-w-md text-[12.5px] leading-relaxed text-cream/75">Patched up at Santa Vela Hospital. You&apos;ll wake up on Ocean Avenue with the guns, rounds and cash you had on you.</p>
-        </div>
+export default function Hud({ game, telemetry: t, isTouch, onOpenMenu, onOpenMap }: HudProps) {
+  const [now, setNow] = useState(() => performance.now());
+  const [drove, setDrove] = useState(0);
+  useEffect(() => setNow(performance.now()), [t]);
+
+  const inCar = t.mode === "car";
+  useEffect(() => {
+    if (inCar) setDrove((n) => n + 1);
+  }, [inCar]);
+
+  const health = t.vehicleHealth ?? 100;
+  const arrived = t.arrivedAt > 0 && now - t.arrivedAt < 3400;
+  const weak = !t.down && t.playerHp < 35;
+  const lowMag = t.armed && t.mag <= Math.ceil(WEAPONS[t.weapon].mag * 0.25);
+  const message = t.burning ? `Your car is on fire. ${isTouch ? "Tap Get out" : "Press E"}!` : t.notice ?? (arrived ? "You have arrived" : null);
+
+  return (
+    <section aria-label="In-game display" className="animate-hud-in pointer-events-none absolute inset-0 z-20 select-none font-body text-cream">
+      {/* ---------------- damage washes ---------------- */}
+      {t.crashCount > 0 && <div key={t.crashCount} className="crash-flash absolute inset-0" />}
+      {t.healthFlash > 0 && (
+        <div className="absolute inset-0" style={{ background: "radial-gradient(ellipse at center, rgba(160,20,10,0) 40%, rgba(172,24,12,0.64) 100%)", opacity: Math.min(1, t.healthFlash * 1.1) }} />
       )}
-
-      {/* ---------------- brand ---------------- */}
-      <div className="absolute left-4 top-4 flex items-center gap-2.5 sm:left-6 sm:top-6 sm:gap-3">
-        <div className="grid h-9 w-9 place-items-center rounded-xl bg-gold font-display text-xl leading-none text-ink shadow-[0_10px_26px_-10px_rgba(243,162,60,0.9)] sm:h-10 sm:w-10 sm:text-2xl">
-          V
-        </div>
-        <div>
-          <div className="font-display text-lg leading-none tracking-[0.08em] text-shadow-soft sm:text-xl">VELA BAY</div>
-          <div className="mt-1 max-w-[160px] truncate text-[9px] font-bold uppercase tracking-[0.22em] text-cream/65 sm:max-w-none sm:text-[10px] sm:tracking-[0.24em]">
-            {isTouch ? telemetry.location : `${HERO.name} · ${inCar ? "At the wheel" : "Free roam"}`}
-          </div>
-        </div>
-      </div>
-
-      {/* ---------------- compact speed chip (touch devices) ---------------- */}
-      {isTouch && inCar && (
-        <div className="absolute right-[7.4rem] top-4 flex items-baseline gap-1.5 rounded-full panel px-3.5 py-2 sm:hidden">
-          <span className="font-display text-[19px] leading-none tracking-[0.02em] text-cream">{telemetry.speedMph}</span>
-          <span className="text-[8.5px] font-extrabold uppercase tracking-[0.18em] text-cream/55">mph</span>
-        </div>
+      {weak && (
+        <div className="low-health absolute inset-0" style={{ background: "radial-gradient(ellipse at center, rgba(120,10,4,0) 46%, rgba(130,12,6,0.6) 100%)", opacity: 0.35 + (35 - t.playerHp) / 55 }} />
       )}
+      {!t.down && <CombatOverlay game={game} />}
 
-      {/* ---------------- top right ---------------- */}
-      <div className="absolute right-4 top-4 flex items-center gap-2 sm:right-6 sm:top-6">
-        <div className="hidden items-center gap-2 rounded-full panel px-3.5 py-2.5 text-[9.5px] font-bold uppercase tracking-[0.2em] text-cream/70 lg:flex">
-          <span className="h-1.5 w-1.5 rounded-full bg-gold" />
-          Late sun · 17:20
-        </div>
-        {!isTouch && (
-          <button
-            type="button"
-            onClick={() => game.requestMouseLook()}
-            disabled={telemetry.mouseLook}
-            aria-label={
-              telemetry.mouseLook
-                ? "Mouse look is on. Press Escape to free the cursor."
-                : "Capture the mouse so moving it looks around"
-            }
-            title={
-              telemetry.mouseLook
-                ? "Mouse look is on — move the mouse to look, Esc releases it"
-                : "Click the world to capture the mouse and look around freely"
-            }
-            className={`pointer-events-auto inline-flex items-center gap-2 rounded-full border px-3 py-2 text-[10px] font-bold uppercase tracking-[0.18em] transition-colors duration-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold sm:px-3.5 sm:py-2.5 ${
-              telemetry.mouseLook
-                ? "border-gold/60 bg-gold/20 text-gold"
-                : "border-cream/15 bg-ink/60 text-cream/80 backdrop-blur-md hover:bg-white/10 hover:text-cream"
-            }`}
-          >
-            <svg viewBox="0 0 16 22" className="h-4 w-3" fill="none" aria-hidden="true">
-              <rect x="1" y="1" width="14" height="20" rx="7" stroke="currentColor" strokeWidth="1.6" />
-              <path d="M8 1.8v5.4" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
-            <span className="hidden sm:inline">{telemetry.mouseLook ? "Mouse look" : "Look"}</span>
-          </button>
-        )}
-        <button
-          type="button"
-          onClick={onOpenMap}
-          aria-label="Open world map"
-          className="pointer-events-auto inline-flex items-center gap-2 rounded-full panel px-3 py-2 text-[10px] font-bold uppercase tracking-[0.18em] text-cream/80 transition-colors duration-200 hover:bg-white/10 hover:text-cream focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold sm:px-3.5 sm:py-2.5"
-        >
-          <kbd className="keycap">M</kbd>
-          <span>Map</span>
-        </button>
-        <button
-          type="button"
-          onClick={onOpenHelp}
-          aria-label="Open controls and pause"
-          className="pointer-events-auto inline-flex items-center gap-2 rounded-full panel px-3 py-2 text-[10px] font-bold uppercase tracking-[0.18em] text-cream/80 transition-colors duration-200 hover:bg-white/10 hover:text-cream focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold sm:px-3.5 sm:py-2.5"
-        >
-          <kbd className="keycap">?</kbd>
-          <span className="hidden sm:inline">Controls</span>
-        </button>
-      </div>
-
-      {/* ---------------- welcome toast / arrival toast ---------------- */}
-      {(toastOpen || arrivedVisible) && telemetry.wanted === 0 && !telemetry.down && (
-        <div className="absolute left-1/2 top-[4.7rem] w-[calc(100vw-2.5rem)] max-w-[560px] -translate-x-1/2 sm:w-auto sm:max-w-[600px]">
-          <div className="panel flex items-start gap-3 rounded-2xl px-4 py-3 text-left shadow-[0_18px_50px_-24px_rgba(0,0,0,0.8)] sm:items-center sm:rounded-full sm:px-5">
-            <span className="relative mt-1.5 flex h-2 w-2 shrink-0 sm:mt-0">
-              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-gold opacity-70" />
-              <span className="relative inline-flex h-2 w-2 rounded-full bg-gold" />
-            </span>
-            {arrivedVisible ? (
-              <p className="text-[11.5px] font-semibold leading-snug text-cream/90">
-                <span className="font-extrabold uppercase tracking-[0.16em] text-[#c58cff]">Destination reached.</span> You have arrived — set a
-                new waypoint on the map whenever you like.
-              </p>
-            ) : (
-              <p className="text-[11.5px] font-semibold leading-snug text-cream/90">
-                <span className="font-extrabold uppercase tracking-[0.16em] text-gold">Welcome to Vela Bay.</span>{" "}
-                {isTouch
-                  ? "The orange Kestrel GT is right beside you — tap DRIVE to take the wheel, and tap MAP to set a destination."
-                  : "The orange Kestrel GT is parked beside you — press E to take the wheel. Click the view once, then just move the mouse to look around; Esc gives the cursor back. M opens the map."}
-              </p>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ---------------- people hit ---------------- */}
-      <div className="absolute right-4 top-[5.2rem] flex w-[240px] flex-col items-end gap-1.5 sm:right-6" aria-live="polite">
-        {telemetry.feed.map((f) => (
-          <div key={f.id} className={`animate-hud-in w-full rounded-xl border px-3 py-2 backdrop-blur-md ${f.kind === "out" ? "border-coral/60 bg-[#3a120c]/80" : "border-cream/15 bg-ink/70"}`}>
-            <div className="flex items-baseline justify-between gap-2">
-              <span className="truncate text-[11px] font-bold text-cream/95">{f.label}</span>
-              <span className={`shrink-0 text-[10px] font-extrabold uppercase tracking-[0.12em] ${f.kind === "out" ? "text-coral" : "text-gold"}`}>{f.kind === "out" ? (f.head ? "Headshot" : "Eliminated") : `-${f.damage} HP`}</span>
-            </div>
-            <div className="mt-1.5 h-1 overflow-hidden rounded-full bg-cream/15">
-              <div className="h-full rounded-full" style={{ width: `${f.hp}%`, background: f.hp > 55 ? "#5fd08e" : f.hp > 25 ? "#f3a23c" : "#ef5a3c" }} />
-            </div>
-          </div>
-        ))}
-      </div>
-
-      {/* ---------------- NPC dialogue ---------------- */}
-      {telemetry.dialogue && (
-        <div className="animate-hud-in absolute bottom-[19.5rem] left-1/2 w-[calc(100vw-2rem)] max-w-[520px] -translate-x-1/2 sm:bottom-[8.8rem]">
-          <div className="panel rounded-2xl px-4 py-3 shadow-[0_18px_50px_-22px_rgba(0,0,0,0.88)]">
-            <div className="flex items-center justify-between gap-2 text-[9.5px] font-extrabold uppercase tracking-[0.18em]">
-              <span
-                className={
-                  telemetry.dialogue.tone === "startled" ? "text-coral" : telemetry.dialogue.tone === "hype" ? "text-gold" : "text-[#76e2d6]"
-                }
-              >
-                {telemetry.dialogue.speaker}
-              </span>
-              <span className="text-cream/45">{telemetry.dialogue.activity}</span>
-            </div>
-            <p className="mt-1 text-[12.5px] font-medium leading-snug text-cream/95">&ldquo;{telemetry.dialogue.text}&rdquo;</p>
-          </div>
-        </div>
-      )}
-
-      {/* ---------------- meal in hand ---------------- */}
-      {telemetry.eating && (
-        <div className={`absolute left-1/2 w-[190px] -translate-x-1/2 rounded-2xl panel px-4 py-2.5 ${isTouch ? "bottom-[25.5rem]" : "bottom-[5.4rem]"}`} role="status">
-          <div className="truncate text-center text-[12px] font-semibold text-cream/90">{telemetry.eating.drink ? "Drinking" : "Eating"} · {telemetry.eating.name}</div>
-          <div className="mt-2 h-1 overflow-hidden rounded-full bg-cream/12">
-            <div className="h-full rounded-full bg-[#ff8f78] transition-[width] duration-150 ease-linear" style={{ width: `${Math.round(telemetry.eating.done * 100)}%` }} />
-          </div>
-        </div>
-      )}
-
-      {/* ---------------- interaction prompts (desktop) ---------------- */}
-      {!telemetry.eating && (telemetry.prompt || telemetry.npcPrompt) && !inCar && (
-        <div className="absolute bottom-[5.4rem] left-1/2 hidden -translate-x-1/2 items-center gap-2.5 sm:flex">
-          {telemetry.prompt && (
-            <div className="flex items-center gap-2.5 rounded-full panel px-4 py-2 shadow-[0_18px_50px_-24px_rgba(0,0,0,0.8)]">
-              <Kbd>E</Kbd>
-              <span className="text-[12px] font-semibold tracking-wide text-cream/90">{telemetry.prompt}</span>
-            </div>
-          )}
-          {telemetry.npcPrompt && (
-            <div className="flex items-center gap-2.5 rounded-full panel px-4 py-2 shadow-[0_18px_50px_-24px_rgba(0,0,0,0.8)]">
-              <Kbd>G</Kbd>
-              <span className="text-[12px] font-semibold tracking-wide text-cream/90">{telemetry.npcPrompt}</span>
-            </div>
-          )}
-        </div>
-      )}
-
-      {/* ---------------- drift badge ---------------- */}
-      {inCar && telemetry.drifting && (
-        <div className="absolute bottom-[7.6rem] right-4 flex items-baseline gap-2 rounded-full border border-gold/50 bg-ink/70 px-4 py-2 sm:bottom-[11.6rem] sm:right-6">
-          <span className="font-display text-[20px] leading-none tracking-[0.12em] text-gold">DRIFT</span>
-          <span className="text-[11px] font-extrabold tabular-nums text-cream/80">{telemetry.driftTime.toFixed(1)}s</span>
-        </div>
-      )}
-
-      {/* ---------------- minimap (non-touch) ---------------- */}
+      {/* ---------------- top left: the way into the menus while the cursor is free ---------------- */}
       {!isTouch && (
-        <div className="absolute bottom-4 left-4 w-[132px] sm:bottom-6 sm:left-6 sm:w-[178px]">
-          <div className="mb-2 flex items-end justify-between gap-2">
-            <div className="min-w-0">
-              <div className="eyebrow truncate text-[9px] text-cream/70">{telemetry.street ?? "Off road"}</div>
-              <div className="truncate font-display text-[15px] leading-tight tracking-[0.035em] text-shadow-soft sm:text-[17px]">{telemetry.location}</div>
+        <div className={`absolute left-6 top-6 transition-opacity duration-300 ${t.mouseLook ? "invisible opacity-0" : "opacity-100"}`}>
+          <div className="flex gap-2">
+            <button type="button" onClick={onOpenMenu} className="plate pointer-events-auto flex items-center gap-2.5 rounded-lg py-2 pl-2.5 pr-3.5 text-[14px] font-semibold transition-colors hover:bg-ink">
+              <kbd className="keycap">P</kbd>Pause
+            </button>
+            <button type="button" onClick={onOpenMap} className="plate pointer-events-auto flex items-center gap-2.5 rounded-lg py-2 pl-2.5 pr-3.5 text-[14px] font-semibold transition-colors hover:bg-ink">
+              <kbd className="keycap">M</kbd>Map
+            </button>
+          </div>
+          <p className="hud-text mt-3 text-[14px] font-semibold">Click the view to look around with the mouse.</p>
+        </div>
+      )}
+
+      {/* ---------------- top right: money and what is in hand ---------------- */}
+      <div className={`absolute flex flex-col items-end ${isTouch ? "right-[4.4rem] top-3" : "right-6 top-5"}`}>
+        <div className={`hud-text font-display leading-none tabular-nums text-[#9be08f] ${isTouch ? "text-[24px]" : "text-[34px]"}`}>{money(t.cash)}</div>
+        {t.wanted > 0 && !t.down && (
+          <div className="mt-2 flex" role="status" aria-label={`Wanted level ${t.wanted} of 5`}>
+            {[1, 2, 3, 4, 5].map((n) => (
+              <svg key={n} viewBox="0 0 24 24" className={`hud-art h-6 w-6 ${n <= t.wanted ? `text-cream ${t.evading ? "evading" : ""}` : "text-ink/50"}`} fill="currentColor" aria-hidden="true">
+                <path d="M12 2.4l2.9 6.1 6.7.9-4.9 4.6 1.2 6.7L12 17.6l-5.9 3.1 1.2-6.7L2.4 9.4l6.7-.9z" />
+              </svg>
+            ))}
+          </div>
+        )}
+        {!t.down && !inCar && t.armed && (
+          <div className={`flex items-center gap-3 ${isTouch ? "mt-1.5" : "mt-3"}`}>
+            <WeaponArt id={t.weapon} className={`hud-art w-auto ${isTouch ? "h-6" : "h-9"}`} />
+            <div className="hud-text min-w-[3.6rem] text-right font-display leading-none tabular-nums" aria-label={`${t.weaponName}, ${t.mag} loaded, ${t.reserve} spare`}>
+              <span className={`${isTouch ? "text-[21px]" : "text-[28px]"} ${lowMag ? "text-[#ff7d5c]" : ""}`}>{t.mag}</span>
+              <span className={`ml-1.5 text-cream/80 ${isTouch ? "text-[14px]" : "text-[17px]"}`}>{t.reserve}</span>
             </div>
           </div>
+        )}
+        {!t.down && !inCar && t.reload > 0 && (
+          <div className="mt-2 h-1 w-28 overflow-hidden rounded-[2px] bg-ink/75" role="img" aria-label="Reloading">
+            <div className="h-full bg-gold transition-[width] duration-100" style={{ width: `${Math.round(t.reload * 100)}%` }} />
+          </div>
+        )}
+        {isTouch && inCar && (
+          <div className="hud-text mt-1 flex items-baseline gap-1.5">
+            <span className="font-display text-[38px] leading-none tabular-nums">{t.speedMph}</span>
+            <span className="text-[13px] font-semibold">mph</span>
+          </div>
+        )}
+        {isTouch && inCar && health < 100 && <Bar value={health} color={vital(health)} label="Car condition" className="mt-1.5 w-20" />}
+
+        {/* who was hit, newest last */}
+        <div className="mt-4 flex w-[200px] flex-col gap-2" aria-live="polite">
+          {t.feed.slice(isTouch ? -2 : -4).map((f) => (
+            <div key={f.id} className="animate-hud-in">
+              <div className="hud-text flex items-baseline justify-end gap-2 text-[13px] font-semibold">
+                <span className="truncate">{f.label}</span>
+                <span className={`shrink-0 font-extrabold ${f.kind === "out" ? "text-[#ff7d5c]" : "text-gold"}`}>{f.kind === "out" ? (f.head ? "Headshot" : "Down") : `-${f.damage}`}</span>
+              </div>
+              {f.kind !== "out" && <Bar value={f.hp} color={vital(f.hp)} label="Their health" className="ml-auto mt-1 !h-1 w-24" />}
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {isTouch && (
+        <button type="button" onClick={onOpenMenu} aria-label="Pause" className="touch-btn pointer-events-auto absolute right-3 top-3 grid h-11 w-11 place-items-center rounded-full">
+          <svg viewBox="0 0 16 16" className="h-4 w-4" fill="currentColor" aria-hidden="true"><path d="M3.5 2h3v12h-3zM9.5 2h3v12h-3z" /></svg>
+        </button>
+      )}
+
+      {/* ---------------- minimap with health and armour under it ---------------- */}
+      {!t.down && (
+        <div className={`absolute ${isTouch ? "left-3 top-3 w-[124px]" : "bottom-6 left-6 w-[236px]"}`}>
+          {!isTouch && (
+            <div className="hud-text mb-2 truncate text-[15px] font-bold leading-tight">
+              {t.location}
+              <span className="font-semibold text-cream/85">{t.street ? `, ${t.street}` : ""}</span>
+            </div>
+          )}
           <button
             type="button"
             onPointerDown={(e) => {
@@ -380,138 +180,99 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
               onOpenMap();
             }}
             onClick={onOpenMap}
-            tabIndex={-1}
+            tabIndex={isTouch ? 0 : -1}
             aria-label="Open the full map"
-            title="Open the whole map (M)"
-            className="pointer-events-auto relative block h-[132px] w-[132px] overflow-hidden rounded-2xl border border-cream/20 bg-ink/70 shadow-[0_18px_44px_-18px_rgba(0,0,0,0.85)] transition-transform duration-200 hover:scale-[1.02] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold sm:h-[178px] sm:w-[178px]"
+            className={`pointer-events-auto relative block w-full overflow-hidden rounded-[10px] shadow-[0_0_0_2px_rgba(9,13,12,0.75)] ${isTouch ? "h-[92px]" : "h-[156px]"}`}
           >
             <Minimap game={game} />
-            <span className="pointer-events-none absolute right-1.5 top-1.5 rounded-md bg-ink/75 px-1.5 py-1 text-[9px] font-extrabold uppercase leading-none text-cream/90">M</span>
-            <div className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-black/40" />
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-9 bg-gradient-to-t from-ink/70 to-transparent" />
-            {telemetry.waypoint && (
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center justify-between px-2.5 pb-1.5 text-[9px] font-extrabold uppercase tracking-[0.14em]">
-                <span className="text-[#c58cff]">GPS</span>
-                <span className="text-cream/90">{formatDistance(telemetry.waypoint.distance)}</span>
-              </div>
-            )}
+            {t.waypoint && <span className={`plate absolute bottom-1.5 left-1/2 -translate-x-1/2 rounded-md px-2 py-0.5 font-bold tabular-nums ${isTouch ? "text-[11px]" : "text-[13px]"}`}>{distance(t.waypoint.distance)}</span>}
           </button>
-          <div className="mt-2 hidden items-center gap-2.5 text-[9px] font-bold uppercase tracking-[0.16em] text-cream/50 sm:flex sm:w-max">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-gold" />
-              You
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#e8602c]" />
-              Traffic
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#0f8f84]" />
-              Locals
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <PistolIcon className="h-2.5 w-3.5 text-gold" />
-              Guns
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <MealIcon className="h-3 w-3 text-[#ff8f78]" />
-              Food
-            </span>
+          <div className="mt-[7px] flex gap-1">
+            <Bar value={t.playerHp} color={vital(t.playerHp)} label="Health" className="flex-[2]" />
+            {t.armour > 0 && <Bar value={t.armour} color="#7fb8e6" label="Armour" className="flex-1" />}
           </div>
-        </div>
-      )}
-
-      {/* ---------------- waypoint chip (touch) ---------------- */}
-      {isTouch && telemetry.waypoint && (
-        <div className="absolute left-4 top-[4.1rem] flex items-center gap-2 rounded-full panel px-3 py-1.5 text-[9.5px] font-extrabold uppercase tracking-[0.16em]">
-          <span className="text-[#c58cff]">GPS</span>
-          <span className="text-cream/90">{formatDistance(telemetry.waypoint.distance)}</span>
-          <span className="text-cream/50">· {telemetry.waypoint.label}</span>
-        </div>
-      )}
-
-      {/* ---------------- speedometer (non-touch) ---------------- */}
-      {!isTouch && (
-        <div className="absolute bottom-4 right-4 w-[186px] overflow-hidden rounded-2xl panel px-4 pb-4 pt-3 shadow-[0_18px_44px_-18px_rgba(0,0,0,0.85)] sm:bottom-6 sm:right-6 sm:w-[214px] sm:px-5 sm:pb-5 sm:pt-4">
-          <div className="flex items-center justify-between gap-2">
-            <span className="eyebrow text-[9px] text-cream/50">Velocity</span>
-            <span
-              className={`rounded-full border px-2 py-0.5 text-[8.5px] font-extrabold uppercase tracking-[0.16em] ${
-                inCar ? "border-gold/40 bg-gold/12 text-gold" : "border-cream/15 bg-cream/5 text-cream/60"
-              }`}
-            >
-              {inCar ? (health <= 0 ? "Wrecked" : "Drive") : "On foot"}
-            </span>
-          </div>
-          <div className="mt-1 flex items-end gap-2">
-            <div className="font-display text-[62px] leading-[0.84] tracking-[-0.01em] text-shadow-soft sm:text-[70px]">{speedText}</div>
-            <div className="pb-1.5 text-[10px] font-extrabold uppercase tracking-[0.22em] text-cream/50">mph</div>
-          </div>
-          <div className="mt-3 h-[3px] w-full overflow-hidden rounded-full bg-cream/12">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-coral via-gold to-[#ffe0a3] transition-[width] duration-150 ease-out"
-              style={{ width: `${speedPct}%` }}
-            />
-          </div>
-          <div className="mt-2.5 flex items-center justify-between gap-2">
-            <span className="truncate text-[10px] font-bold uppercase tracking-[0.18em] text-cream/70">{telemetry.vehicleName ?? HERO.name}</span>
-            <span className="shrink-0 text-[9px] font-bold uppercase tracking-[0.18em] text-cream/35">{inCar ? "Vela Bay" : "On foot"}</span>
-          </div>
-          {inCar && (
-            <div className="mt-2.5 flex items-center justify-between text-[8.5px] font-extrabold uppercase tracking-[0.18em] text-cream/45">
-              <span>Front wheels</span>
-              <span className="flex items-center gap-2" aria-label={`Front wheels turned ${Math.round(telemetry.wheels)} degrees`}>
-                {[0, 1].map((k) => (
-                  <span key={k} className="block h-[15px] w-[6px] rounded-[2px] bg-gold" style={{ transform: `rotate(${telemetry.wheels.toFixed(1)}deg)` }} />
-                ))}
-                <span className="w-7 text-right tabular-nums text-cream/80">{Math.abs(Math.round(telemetry.wheels))}°</span>
-              </span>
-            </div>
-          )}
-          {inCar && (
-            <div className="mt-2.5">
-              <div className="flex items-center justify-between text-[8.5px] font-extrabold uppercase tracking-[0.18em] text-cream/45">
-                <span>Condition</span>
-                <span style={{ color: healthColor }}>{health}%</span>
-              </div>
-              <div className="mt-1 h-[3px] w-full overflow-hidden rounded-full bg-cream/12">
-                <div className="h-full rounded-full transition-[width] duration-300" style={{ width: `${health}%`, background: healthColor }} />
-              </div>
+          {(t.fed > 0 || t.energy > 0) && (
+            <div className={`hud-text flex text-[14px] font-bold tabular-nums ${isTouch ? "mt-1.5 gap-3" : "absolute bottom-0 left-full ml-4 flex-col gap-1.5"}`}>
+              {t.fed > 0 && (
+                <span className="flex items-center gap-1.5 text-[#ffb9a8]" title="Well fed: you recover faster">
+                  <MealIcon className="hud-art h-4 w-4" />{clock(t.fed)}
+                </span>
+              )}
+              {t.energy > 0 && (
+                <span className="flex items-center gap-1.5 text-[#9be8f4]" title="Energy: you move faster">
+                  <svg viewBox="0 0 24 24" className="hud-art h-4 w-4" fill="currentColor" aria-hidden="true"><path d="M14 1L4 14h6.5L9 23l11-13.5h-7z" /></svg>{clock(t.energy)}
+                </span>
+              )}
             </div>
           )}
         </div>
       )}
 
-      {/* ---------------- bottom hints (wide desktop) ---------------- */}
-      {!isTouch && (
-        <div className="absolute bottom-6 left-1/2 hidden -translate-x-1/2 items-center gap-x-4 rounded-full panel px-4 py-2.5 text-[9.5px] font-bold uppercase tracking-[0.16em] text-cream/60 xl:flex">
+      {/* ---------------- bottom right: the car, or keys to begin with ---------------- */}
+      {!isTouch && !t.down && (
+        <div className="absolute bottom-6 right-6 flex flex-col items-end">
           {inCar ? (
             <>
-              <HintItem keys={["W", "S"]} label="Throttle" />
-              <HintItem keys={["A", "D"]} label="Steer" />
-              <HintItem keys={["Space"]} label="Handbrake / drift" />
-              <HintItem keys={["C"]} label="Look back" />
-              <HintItem keys={["H"]} label="Horn" />
-              <HintItem keys={["M"]} label="Map" />
-              <HintItem keys={["E"]} label="Exit" />
+              {drove === 1 && <div className="mb-7"><Hints rows={DRIVING} /></div>}
+              {t.drifting && <div className="hud-text mb-1 font-display text-[24px] leading-none tracking-[0.02em] tabular-nums text-gold">Drift {t.driftTime.toFixed(1)}s</div>}
+              <div className="hud-text flex items-baseline gap-2">
+                <span className="font-display text-[76px] leading-[0.95] tabular-nums">{t.speedMph}</span>
+                <span className="text-[17px] font-bold">mph</span>
+              </div>
+              <div className="hud-text mt-1 text-[15px] font-bold">{health <= 0 ? `${t.vehicleName}, wrecked` : t.vehicleName}</div>
+              <div className="relative mt-2 h-[7px] w-[190px] rounded-[2px] bg-ink/75" role="img" aria-label={`Car condition ${health}%`}>
+                <div className="h-full rounded-[2px] transition-[width] duration-300" style={{ width: `${health}%`, background: vital(health) }} />
+              </div>
+              {/* Where the front wheels point */}
+              <div className="relative mt-1.5 h-[3px] w-[190px] rounded-full bg-ink/60" role="img" aria-label={`Front wheels turned ${Math.round(t.wheels)} degrees`}>
+                <span className="absolute -top-[2px] left-1/2 h-[7px] w-5 rounded-[2px] bg-cream transition-transform duration-100" style={{ transform: `translateX(calc(-50% + ${Math.max(-85, Math.min(85, t.wheels * 2.6)).toFixed(0)}px))` }} />
+              </div>
             </>
-          ) : (
-            <>
-              <HintItem keys={["W", "A", "S", "D"]} label="Move" />
-              <HintItem keys={["Shift"]} label="Sprint" />
-              <HintItem keys={["LMB"]} label={telemetry.armed ? "Fire" : "Punch"} />
-              <HintItem keys={["RMB"]} label={telemetry.armed ? "Aim" : "Block"} />
-              {telemetry.armed && <HintItem keys={["R"]} label="Reload" />}
-              <HintItem keys={["Alt"]} label="Hold for guns" />
-              <HintItem keys={["Q"]} label="Last" />
-              <HintItem keys={["E"]} label="Drive" />
-              <HintItem keys={["M"]} label="Map" />
-            </>
-          )}
+          ) : drove === 0 && <Hints rows={ON_FOOT(t.armed)} />}
         </div>
       )}
 
-      <div className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-28 bg-gradient-to-b from-ink/55 to-transparent" />
+      {/* ---------------- middle: messages, subtitles, prompts ---------------- */}
+      {!t.down && message && (
+        <div className="absolute left-1/2 top-[62%] -translate-x-1/2" role="status">
+          <div className={`animate-hud-in whitespace-nowrap rounded-lg px-4 py-2 text-[15px] font-bold ${t.burning ? "bg-[#c2341a] text-[#fff8ec]" : "plate"}`}>{message}</div>
+        </div>
+      )}
+
+      {t.dialogue && (
+        <p className={`absolute left-1/2 -translate-x-1/2 text-balance text-center font-semibold ${isTouch ? "text-[14px] leading-[1.7] landscape:top-3 landscape:w-[calc(100vw-27rem)] portrait:top-[10.5rem] portrait:w-[calc(100vw-1.5rem)]" : "bottom-[6.6rem] w-[min(620px,calc(100vw-34rem))] text-[17px] leading-[1.75]"}`} aria-live="polite">
+          <span className="subtitle">
+            <span className={`font-extrabold ${TONE[t.dialogue.tone]}`}>{t.dialogue.speaker}</span>
+            <span className="ml-2.5">{t.dialogue.text}</span>
+          </span>
+        </p>
+      )}
+
+      {!t.down && t.eating && (
+        <div className={`plate absolute left-1/2 w-[210px] -translate-x-1/2 rounded-lg px-4 py-2.5 ${isTouch ? "landscape:bottom-5 portrait:top-[15rem]" : "bottom-6"}`} role="status">
+          <div className="truncate text-center text-[14px] font-semibold">{t.eating.name}</div>
+          <div className="mt-2 h-1 overflow-hidden rounded-[2px] bg-cream/20">
+            <div className="h-full bg-[#ff8f78] transition-[width] duration-150 ease-linear" style={{ width: `${Math.round(t.eating.done * 100)}%` }} />
+          </div>
+        </div>
+      )}
+
+      {!isTouch && !t.down && !t.eating && !inCar && (t.prompt || t.npcPrompt) && (
+        <div className="absolute bottom-6 left-1/2 flex -translate-x-1/2 gap-2">
+          {t.prompt && <Prompt k="E">{t.prompt}</Prompt>}
+          {t.npcPrompt && <Prompt k="G">Talk</Prompt>}
+        </div>
+      )}
+
+      {/* ---------------- downed ---------------- */}
+      {t.down && (
+        <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#1d0503]/75 px-6 text-center">
+          <div className="font-display text-[56px] uppercase leading-none sm:text-[92px]">You went down</div>
+          <p className="mt-4 max-w-md text-[16px] font-semibold leading-relaxed text-cream/85">
+            {{ police: "Vela PD got you.", fight: "You lost the fight.", blast: "You were caught in the blast." }[t.downBy]} You wake up on Ocean Avenue with everything you had on you.
+          </p>
+        </div>
+      )}
     </section>
   );
 }

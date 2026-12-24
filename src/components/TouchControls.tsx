@@ -13,7 +13,7 @@ interface HoldButtonProps {
   onHold: (held: boolean) => void;
   /** Thumb movement in pixels while the button is held. */
   onDrag?: (dx: number, dy: number) => void;
-  tone?: "default" | "active";
+  big?: boolean;
 }
 
 /** Keep a held pointer even when the thumb slides off. Browsers may refuse; the control still works. */
@@ -25,7 +25,7 @@ function capture(el: Element, id: number): void {
   }
 }
 
-function HoldButton({ label, hint, onHold, onDrag, tone = "default" }: HoldButtonProps) {
+function HoldButton({ label, hint, onHold, onDrag, big = false }: HoldButtonProps) {
   const activePointer = useRef<number | null>(null);
   const last = useRef({ x: 0, y: 0 });
   const stop = () => {
@@ -38,9 +38,7 @@ function HoldButton({ label, hint, onHold, onDrag, tone = "default" }: HoldButto
     <button
       type="button"
       aria-label={hint}
-      className={`touch-btn pointer-events-auto flex h-[66px] w-[66px] select-none flex-col items-center justify-center gap-0.5 rounded-full text-cream shadow-[0_12px_28px_-14px_rgba(0,0,0,0.9)] transition-transform duration-100 active:scale-95 ${
-        tone === "active" ? "border-gold/50 text-gold" : ""
-      }`}
+      className={`touch-btn pointer-events-auto grid select-none place-items-center rounded-full font-bold text-cream transition-transform duration-100 active:scale-95 active:bg-cream/35 ${big ? "h-[76px] w-[76px] text-[16px]" : "h-[60px] w-[60px] text-[13px]"}`}
       onPointerDown={(e) => {
         e.preventDefault();
         activePointer.current = e.pointerId;
@@ -58,7 +56,16 @@ function HoldButton({ label, hint, onHold, onDrag, tone = "default" }: HoldButto
       onLostPointerCapture={stop}
       onContextMenu={(e) => e.preventDefault()}
     >
-      <span className="text-[9px] font-extrabold uppercase leading-none tracking-[0.14em]">{label}</span>
+      {label}
+    </button>
+  );
+}
+
+/** Something to do right here: get in, order, talk. */
+function Pill({ label, onTap, main = false }: { label: string; onTap: () => void; main?: boolean }) {
+  return (
+    <button type="button" onClick={onTap} className={`pointer-events-auto h-12 max-w-[60vw] select-none truncate rounded-full px-5 text-[15px] font-bold transition-transform duration-100 active:scale-95 ${main ? "bg-gold text-ink" : "plate"}`}>
+      {label}
     </button>
   );
 }
@@ -110,9 +117,9 @@ function SwapButton({ game }: { game: OpenWorldGame }) {
         if (e.key === "Enter") game.cycleWeapon();
       }}
       onContextMenu={(e) => e.preventDefault()}
-      className="touch-btn pointer-events-auto flex h-[56px] w-[56px] select-none items-center justify-center rounded-full text-[9px] font-extrabold uppercase tracking-[0.14em] text-gold shadow-[0_12px_28px_-14px_rgba(0,0,0,0.9)] transition-transform duration-100 active:scale-95"
+      className="touch-btn pointer-events-auto grid h-[60px] w-[60px] select-none place-items-center rounded-full text-[13px] font-bold text-cream transition-transform duration-100 active:scale-95 active:bg-cream/35"
     >
-      <span className="font-extrabold uppercase leading-none text-[9px] tracking-[0.14em]">SWAP</span>
+      Swap
     </button>
   );
 }
@@ -166,7 +173,8 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
     };
   }, [game]);
 
-  const inCar = telemetry.mode === "car";
+  const inCar = telemetry.mode === "car", fists = telemetry.weapon === "fists";
+  const canReload = telemetry.armed && telemetry.mag < WEAPONS[telemetry.weapon].mag && telemetry.reserve > 0;
 
   return (
     <div
@@ -178,7 +186,7 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
         ref={baseRef}
         role="group"
         aria-label="Movement joystick"
-        className="joystick-base pointer-events-auto relative h-[128px] w-[128px] shrink-0 rounded-full shadow-[0_18px_44px_-18px_rgba(0,0,0,0.9)]"
+        className="joystick-base pointer-events-auto relative h-[128px] w-[128px] shrink-0 rounded-full"
         style={{ touchAction: "none" }}
         onPointerDown={(e) => {
           e.preventDefault();
@@ -201,120 +209,34 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
         }}
       >
         <div className="pointer-events-none absolute inset-0 grid place-items-center">
-          <span className="absolute left-1/2 top-2 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-cream/35" />
-          <span className="absolute bottom-2 left-1/2 h-1.5 w-1.5 -translate-x-1/2 rounded-full bg-cream/35" />
-          <span className="absolute left-2 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-cream/35" />
-          <span className="absolute right-2 top-1/2 h-1.5 w-1.5 -translate-y-1/2 rounded-full bg-cream/35" />
           <div
-            className="grid h-[52px] w-[52px] place-items-center rounded-full border border-cream/35 bg-gradient-to-b from-cream/25 to-cream/5 font-display text-[11px] tracking-[0.16em] text-cream/75 shadow-[0_8px_18px_rgba(0,0,0,0.45)]"
+            className="h-[56px] w-[56px] rounded-full bg-cream/75"
             style={{ transform: `translate(${knob.x}px, ${knob.y}px)` }}
-          >
-            MOVE
-          </div>
+          />
         </div>
       </div>
 
-      {/* ---------- action cluster ---------- */}
-      <div className="pointer-events-auto flex min-w-0 flex-wrap-reverse items-end justify-end gap-2 sm:gap-3">
-        <div className="flex flex-col items-center gap-2.5">
-          {!inCar && (
-            <>
-              <HoldButton
-                label="RUN"
-                hint="Hold to sprint"
-                onHold={(held) => game.setTouchSprint(held)}
-                tone="active"
-              />
-              <button
-                type="button"
-                aria-label="Jump"
-                onClick={() => game.triggerJump()}
-                onPointerDown={(e) => e.preventDefault()}
-                className="touch-btn pointer-events-auto flex h-[66px] w-[66px] select-none items-center justify-center rounded-full text-[9px] font-extrabold uppercase tracking-[0.14em] text-cream shadow-[0_12px_28px_-14px_rgba(0,0,0,0.9)] transition-transform duration-100 active:scale-95"
-              >
-                <span className="font-extrabold uppercase leading-none text-[9px] tracking-[0.14em]">JUMP</span>
-              </button>
-            </>
-          )}
-          {inCar && (
-            <>
-              <button
-                type="button"
-                aria-label="Honk horn"
-                onClick={() => game.triggerHorn()}
-                onPointerDown={(e) => e.preventDefault()}
-                className="touch-btn pointer-events-auto flex h-[56px] w-[56px] select-none items-center justify-center rounded-full text-[9px] font-extrabold uppercase tracking-[0.14em] text-cream shadow-[0_12px_28px_-14px_rgba(0,0,0,0.9)] transition-transform duration-100 active:scale-95"
-              >
-                HORN
-              </button>
-              <HoldButton
-                label="BRAKE"
-                hint="Hold for handbrake"
-                onHold={(held) => game.setTouchBrake(held)}
-                tone="active"
-              />
-            </>
-          )}
+      {/* ---------- actions: what is at hand on top, the thumb buttons below ---------- */}
+      <div className="flex min-w-0 flex-col items-end gap-3">
+        <div className="flex flex-col items-end gap-2 landscape:flex-row landscape:items-center">
+          {!inCar && !telemetry.down && telemetry.npcPrompt && <Pill label="Talk" onTap={() => game.triggerGreet()} />}
+          {!telemetry.down && (inCar || telemetry.prompt) && <Pill main label={inCar ? "Get out" : telemetry.prompt ?? ""} onTap={() => game.triggerInteract()} />}
         </div>
-
-        {!inCar && !telemetry.down && (
-          <div className="flex flex-col items-center gap-2.5">
+        {inCar ? (
+          <div className="flex items-end gap-3">
+            <HoldButton label="Horn" hint="Honk the horn" onHold={(held) => held && game.triggerHorn()} />
+            <HoldButton big label="Brake" hint="Hold for the handbrake" onHold={(held) => game.setTouchBrake(held)} />
+          </div>
+        ) : !telemetry.down && (
+          <div className="grid grid-cols-[60px_60px_76px] items-end justify-items-end gap-2.5">
+            {canReload ? <HoldButton label="Reload" hint="Reload" onHold={(held) => held && game.triggerReload()} /> : <span />}
             <SwapButton game={game} />
-            {telemetry.armed && telemetry.mag < WEAPONS[telemetry.weapon].mag && telemetry.reserve > 0 && (
-              <button
-                type="button"
-                aria-label="Reload"
-                onClick={() => game.triggerReload()}
-                onPointerDown={(e) => e.preventDefault()}
-                className="touch-btn pointer-events-auto flex h-[48px] w-[56px] select-none items-center justify-center rounded-full text-[8.5px] font-extrabold uppercase tracking-[0.1em] text-cream transition-transform duration-100 active:scale-95"
-              >
-                <span className="font-extrabold uppercase leading-none text-[8.5px] tracking-[0.06em]">RELOAD</span>
-              </button>
-            )}
-            <HoldButton
-              label={telemetry.weapon === "fists" ? "BLOCK" : "AIM"}
-              hint={telemetry.weapon === "fists" ? "Hold to block punches" : "Hold to aim"}
-              onHold={(held) => game.setAimHeld(held)}
-              onDrag={(dx, dy) => game.dragLook(dx, dy)}
-            />
-            <HoldButton
-              label={telemetry.weapon === "fists" ? "PUNCH" : "FIRE"}
-              hint="Hold to fire or swing, drag to look"
-              onHold={(held) => game.setFireHeld(held)}
-              onDrag={(dx, dy) => game.dragLook(dx, dy)}
-              tone="active"
-            />
+            <HoldButton label={fists ? "Block" : "Aim"} hint={fists ? "Hold to block punches" : "Hold to aim"} onHold={(held) => game.setAimHeld(held)} onDrag={(dx, dy) => game.dragLook(dx, dy)} />
+            <HoldButton label="Jump" hint="Jump" onHold={(held) => held && game.triggerJump()} />
+            <HoldButton label="Run" hint="Hold to sprint" onHold={(held) => game.setTouchSprint(held)} />
+            <HoldButton big label={fists ? "Punch" : "Fire"} hint="Hold to fire or swing, drag to look" onHold={(held) => game.setFireHeld(held)} onDrag={(dx, dy) => game.dragLook(dx, dy)} />
           </div>
         )}
-
-        {!inCar && telemetry.npcPrompt && (
-          <button
-            type="button"
-            aria-label={telemetry.npcPrompt}
-            onClick={() => game.triggerGreet()}
-            onPointerDown={(e) => e.preventDefault()}
-            className="touch-btn pointer-events-auto flex h-[64px] w-[64px] select-none items-center justify-center rounded-full border-[#74e4d6]/50 text-[9px] font-extrabold uppercase tracking-[0.14em] text-[#74e4d6] shadow-[0_12px_28px_-14px_rgba(0,0,0,0.9)] transition-transform duration-100 active:scale-95"
-          >
-            TALK
-          </button>
-        )}
-
-        <button
-          type="button"
-          aria-label={inCar ? "Exit vehicle" : telemetry.prompt ?? "Move closer to a car to drive"}
-          disabled={!inCar && !telemetry.prompt}
-          onClick={() => game.triggerInteract()}
-          onPointerDown={(e) => {
-            if (!inCar && !telemetry.prompt) e.preventDefault();
-          }}
-          className={`pointer-events-auto grid h-[72px] w-[72px] sm:h-[88px] sm:w-[88px] select-none place-items-center rounded-full border text-center text-[11px] font-extrabold uppercase leading-tight tracking-[0.14em] shadow-[0_18px_40px_-16px_rgba(0,0,0,0.9)] transition-transform duration-100 active:scale-95 ${
-            inCar || telemetry.prompt
-              ? "border-[#ffd27a] bg-gold text-ink"
-              : "border-cream/15 bg-cream/10 text-cream/40"
-          }`}
-        >
-          {inCar ? "EXIT" : telemetry.prompt?.startsWith("Shop") ? "SHOP" : telemetry.prompt?.startsWith("Order") ? "ORDER" : "DRIVE"}
-        </button>
       </div>
     </div>
   );

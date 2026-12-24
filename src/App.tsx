@@ -3,8 +3,8 @@ import Armory from "@/components/Armory";
 import Diner from "@/components/Diner";
 import GameCanvas from "@/components/GameCanvas";
 import Hud from "@/components/Hud";
-import HelpModal from "@/components/HelpModal";
 import Intro from "@/components/Intro";
+import PauseMenu from "@/components/PauseMenu";
 import TouchControls from "@/components/TouchControls";
 import WeaponWheel from "@/components/WeaponWheel";
 import WorldMap from "@/components/WorldMap";
@@ -73,7 +73,7 @@ export default function App() {
   const [error, setError] = useState<string | null>(null);
   const [game, setGame] = useState<OpenWorldGame | null>(null);
   const [telemetry, setTelemetry] = useState<Telemetry>(INITIAL_TELEMETRY);
-  const [helpOpen, setHelpOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const gameRef = useRef<OpenWorldGame | null>(null);
   const isTouch = useIsTouch();
@@ -109,8 +109,8 @@ export default function App() {
 
   /* The simulation pauses while any overlay is open. */
   useEffect(() => {
-    gameRef.current?.setPaused(helpOpen || mapOpen || telemetry.shopping !== null);
-  }, [helpOpen, mapOpen, telemetry.shopping]);
+    gameRef.current?.setPaused(menuOpen || mapOpen || telemetry.shopping !== null);
+  }, [menuOpen, mapOpen, telemetry.shopping]);
 
   const handleStart = useCallback(async (): Promise<void> => {
     const instance = gameRef.current;
@@ -128,16 +128,16 @@ export default function App() {
     }
   }, [phase]);
 
-  const openHelp = useCallback((): void => {
+  const openMenu = useCallback((): void => {
     if (phase !== "playing") return;
     setMapOpen(false);
-    setHelpOpen(true);
+    setMenuOpen(true);
   }, [phase]);
 
-  const closeHelp = useCallback((): void => setHelpOpen(false), []);
+  const closeMenu = useCallback((): void => setMenuOpen(false), []);
   const openMap = useCallback((): void => {
     if (phase !== "playing") return;
-    setHelpOpen(false);
+    setMenuOpen(false);
     setMapOpen(true);
   }, [phase]);
   const closeMap = useCallback((): void => setMapOpen(false), []);
@@ -148,7 +148,7 @@ export default function App() {
     setTelemetry(instance.getTelemetry());
   }, []);
 
-  /* Keyboard: M toggles the map, Esc closes overlays. */
+  /* Keyboard: M toggles the map, P or Esc the pause menu; Esc also closes whatever is open. */
   useEffect(() => {
     if (phase !== "playing") return;
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -158,17 +158,18 @@ export default function App() {
         closeShop();
       } else if (event.code === "KeyM" && !event.repeat) {
         event.preventDefault();
-        setHelpOpen(false);
+        setMenuOpen(false);
         setMapOpen((open) => !open);
-      } else if (event.key === "Escape") {
-        if (mapOpen || helpOpen) event.preventDefault();
+      } else if ((event.key === "Escape" || event.code === "KeyP" || event.key === "?") && !event.repeat) {
+        // The first Esc only frees the mouse: the browser keeps that one to itself.
+        event.preventDefault();
         setMapOpen(false);
-        setHelpOpen(false);
+        setMenuOpen(!mapOpen && !menuOpen);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phase, mapOpen, helpOpen, telemetry.shopping, closeShop]);
+  }, [phase, mapOpen, menuOpen, telemetry.shopping, closeShop]);
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-ink font-body text-cream">
@@ -179,18 +180,23 @@ export default function App() {
         style={{ background: "radial-gradient(ellipse at center, rgba(5,8,7,0) 54%, rgba(5,8,7,0.42) 100%)" }}
       />
 
-      {phase !== "playing" && <Intro ready={ready} error={error} starting={phase === "starting"} onStart={handleStart} />}
+      {phase !== "playing" && <Intro ready={ready} error={error} starting={phase === "starting"} isTouch={isTouch} onStart={handleStart} />}
 
       {phase === "playing" && game && (
         <>
-          <Hud game={game} telemetry={telemetry} isTouch={isTouch} onOpenHelp={openHelp} onOpenMap={openMap} />
-          {isTouch && !mapOpen && !telemetry.shopping && <TouchControls game={game} telemetry={telemetry} />}
+          {/* Faded rather than removed, so its one-time key hints don't start over. */}
+          <div className={menuOpen || mapOpen || telemetry.shopping ? "opacity-0" : ""}>
+            <Hud game={game} telemetry={telemetry} isTouch={isTouch} onOpenMenu={openMenu} onOpenMap={openMap} />
+          </div>
+          {isTouch && !mapOpen && !menuOpen && !telemetry.shopping && <TouchControls game={game} telemetry={telemetry} />}
           {mapOpen && <WorldMap game={game} onClose={closeMap} />}
           {telemetry.shopping === "guns" && <Armory game={game} onClose={closeShop} />}
           {telemetry.shopping === "food" && <Diner game={game} onClose={closeShop} />}
           <WeaponWheel game={game} />
-          {helpOpen && <HelpModal
-            onClose={closeHelp}
+          {menuOpen && <PauseMenu
+            isTouch={isTouch}
+            onClose={closeMenu}
+            onOpenMap={openMap}
             quality={game.getQuality()}
             onQuality={(q) => game.setQuality(q)}
             sensitivity={game.getLookSensitivity()}

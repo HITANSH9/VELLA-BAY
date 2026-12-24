@@ -10,7 +10,7 @@ import { EATERIES, ENERGY_PACE, type Dish, type DishId } from "@/game/food";
 const serve = (id: DishId): THREE.Object3D => new THREE.Mesh(dishGeometry(id).clone(), dishMaterial());
 
 const minutes = (s: number): string => (s >= 60 ? `${Number((s / 60).toFixed(1))} min` : `${s} s`);
-const effect = (d: Dish): string => (d.energy > d.fed ? `Energy ${minutes(d.energy)}` : `+${d.heal} condition`);
+const effect = (d: Dish): string => (d.energy > d.fed ? `Energy ${minutes(d.energy)}` : `+${d.heal} health`);
 
 /** A restaurant's menu: pick a dish, see what it does, order it. */
 export default function Diner({ game, onClose }: { game: OpenWorldGame; onClose: () => void }) {
@@ -35,7 +35,7 @@ export default function Diner({ game, onClose }: { game: OpenWorldGame; onClose:
           </span>
           <div className="min-w-0">
             <h2 className="font-display whitespace-nowrap text-[21px] uppercase leading-none tracking-[0.05em] sm:text-[28px] lg:text-[38px]">{menu.name}</h2>
-            <p className="mt-1 truncate text-[13px] font-semibold text-cream/65">{eatery.cuisine}, {menu.area}</p>
+            <p className="mt-1 truncate text-[13px] font-semibold text-cream/75">{eatery.cuisine}, {menu.area}</p>
           </div>
         </div>
         <div className="flex items-center gap-3 sm:gap-5">
@@ -61,7 +61,7 @@ export default function Diner({ game, onClose }: { game: OpenWorldGame; onClose:
               >
                 <span className="min-w-0">
                   <span className="block truncate font-display text-[18px] leading-tight tracking-[0.03em]">{d.name}</span>
-                  <span className={`block truncate text-[12px] font-semibold ${on ? "text-ink/75" : "text-cream/60"}`}>{effect(d)}</span>
+                  <span className={`block truncate text-[12px] font-semibold ${on ? "text-ink/75" : "text-cream/75"}`}>{effect(d)}</span>
                 </span>
                 <span className="shrink-0 text-[14px] font-bold tabular-nums">${d.price}</span>
               </button>
@@ -69,7 +69,7 @@ export default function Diner({ game, onClose }: { game: OpenWorldGame; onClose:
           })}
         </nav>
 
-        <div className="relative h-[34vh] min-h-[180px] md:h-auto" style={{ background: `radial-gradient(ellipse 60% 55% at 50% 54%, color-mix(in srgb, ${accent} 26%, transparent), transparent 72%)` }}>
+        <div className="relative h-[34vh] min-h-[120px] md:h-auto" style={{ background: `radial-gradient(ellipse 60% 55% at 50% 54%, color-mix(in srgb, ${accent} 26%, transparent), transparent 72%)` }}>
           <Turntable id={pick.id} build={serve} seated accent={new THREE.Color(accent).getHex()} />
           {pick.hot && (
             <div key={pick.id} aria-hidden="true" className="steam pointer-events-none absolute left-1/2 top-[8%] h-[38%] w-[34%] -translate-x-1/2">
@@ -85,7 +85,7 @@ export default function Diner({ game, onClose }: { game: OpenWorldGame; onClose:
           </div>
           <div>
             <div className="flex items-baseline justify-between text-[13px] font-semibold">
-              <span className="text-cream/70">Condition</span>
+              <span className="text-cream/80">Health</span>
               <span className="tabular-nums">{after > menu.hp ? `${menu.hp} to ${after}` : "Already full"}</span>
             </div>
             <div className="relative mt-1.5 h-2 overflow-hidden rounded-full bg-cream/12">
@@ -97,13 +97,13 @@ export default function Diner({ game, onClose }: { game: OpenWorldGame; onClose:
             <dl className="space-y-2.5 text-[13px] font-semibold">
               {pick.fed > 0 && (
                 <div className="flex justify-between gap-4">
-                  <dt className="text-cream/70">Recover twice as fast</dt>
+                  <dt className="text-cream/80">Recover twice as fast</dt>
                   <dd className="tabular-nums">{minutes(pick.fed)}</dd>
                 </div>
               )}
               {pick.energy > 0 && (
                 <div className="flex justify-between gap-4">
-                  <dt className="text-cream/70">Move {Math.round((ENERGY_PACE - 1) * 100)}% faster</dt>
+                  <dt className="text-cream/80">Move {Math.round((ENERGY_PACE - 1) * 100)}% faster</dt>
                   <dd className="tabular-nums">{minutes(pick.energy)}</dd>
                 </div>
               )}

@@ -2,8 +2,9 @@ import MealIcon from "@/components/MealIcon";
 import PistolIcon from "@/components/PistolIcon";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { HELIPADS, MAP_EXTENT, VENUES } from "@/game/layout";
-import { drawArrow, drawLabels, drawMeal, drawPad, drawPin, drawPistol, drawRoute, getBaseMap } from "@/game/mapcanvas";
+import { drawArrow, drawLabels, drawMeal, drawPad, drawPin, drawPistol, drawRoute, getMapFor } from "@/game/mapcanvas";
 import type { OpenWorldGame } from "@/game/engine";
+import { distance } from "./format";
 
 interface WorldMapProps {
   game: OpenWorldGame;
@@ -24,10 +25,6 @@ const MAX_ZOOM = 7;
 /** Centre and size of the area shown when the map opens: the entire city, pier to ring road. */
 const WHOLE = { cx: 40, cz: 150, w: 1210, h: 850 };
 
-function formatDistance(m: number): string {
-  return m >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
-}
-
 /**
  * Full-screen pause map. Drag to pan, scroll / pinch to zoom, click to drop a
  * GPS waypoint; the shortest road route is drawn from the player to the pin.
@@ -41,7 +38,12 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
   const pinchDist = useRef(0);
   const [route, setRoute] = useState<{ distance: number; label: string } | null>(null);
   const [hoverLabel, setHoverLabel] = useState("");
-  const [zoomLabel, setZoomLabel] = useState("0.8");
+  // The game stands still while the map is up, so distances only need working out once.
+  const [places] = useState(() => {
+    const s = game.getMapSnapshot();
+    return VENUES.map((v) => ({ v, d: Math.hypot(v.x - s.x, v.z - s.z) })).sort((a, b) => a.d - b.d);
+  });
+  const [goal, setGoal] = useState<{ x: number; z: number } | null>(null);
 
   /** Fit the whole city into the frame. */
   const showAll = useCallback(() => {
@@ -49,7 +51,6 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
     if (!el) return;
     const zoom = Math.min(el.clientWidth / WHOLE.w, el.clientHeight / WHOLE.h);
     view.current = { cx: WHOLE.cx, cz: WHOLE.cz, zoom: Math.max(MIN_ZOOM * 0.6, zoom) };
-    setZoomLabel(zoom.toFixed(1));
   }, []);
   useLayoutEffect(showAll, [showAll]);
 
@@ -77,7 +78,6 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
     } else {
       v.zoom = next;
     }
-    setZoomLabel(next.toFixed(1));
   }, []);
 
   /* ---------------- render loop ---------------- */
@@ -85,7 +85,6 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
     const canvas = canvasRef.current;
     const wrap = wrapRef.current;
     if (!canvas || !wrap) return;
-    const base = getBaseMap();
     let raf = 0;
     let last = 0;
     let lastRouteKey = "";
@@ -119,7 +118,7 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
       ctx.translate(-cx, -cz);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(base, -MAP_EXTENT, -MAP_EXTENT, MAP_EXTENT * 2, MAP_EXTENT * 2);
+      ctx.drawImage(getMapFor(zoom * dpr), -MAP_EXTENT, -MAP_EXTENT, MAP_EXTENT * 2, MAP_EXTENT * 2);
 
       // Traffic as faint blips so the city reads as alive.
       ctx.fillStyle = "#e8602c";
@@ -137,7 +136,15 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
       drawLabels(ctx, toScreen, zoom, dpr);
       const mark = Math.min(1.5, Math.max(0.85, zoom ** 0.4)) * dpr;
       for (const p of Object.values(HELIPADS)) drawPad(ctx, ...toScreen(p.x, p.z), 8 * mark, zoom > 1.25 ? p.name : "", dpr);
-      for (const s of VENUES) (s.kind === "guns" ? drawPistol : drawMeal)(ctx, ...toScreen(s.x, s.z), 14 * mark, 1, zoom > 0.7 ? s.name : "", dpr);
+      const spots = VENUES.map((v) => ({ v, at: toScreen(v.x, v.z) }));
+      for (const a of spots) for (const b of spots) {
+        // A shop and a restaurant side by side: ease their marks apart until both can be read.
+        const dx = b.at[0] - a.at[0], d = Math.hypot(dx, b.at[1] - a.at[1]), room = 30 * mark;
+        if (a === b || dx < 0 || d >= room) continue;
+        a.at[0] -= (room - d) / 2;
+        b.at[0] += (room - d) / 2;
+      }
+      for (const { v, at } of spots) (v.kind === "guns" ? drawPistol : drawMeal)(ctx, ...at, 14 * mark, 1, zoom > 0.7 ? v.name : "", dpr);
       if (snap.waypoint) {
         const [wx, wy] = toScreen(snap.waypoint.x, snap.waypoint.z);
         drawPin(ctx, wx, wy, 11 * dpr, time);
@@ -148,6 +155,7 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
       const key = snap.waypoint ? `${snap.waypoint.x.toFixed(0)}_${snap.waypoint.z.toFixed(0)}_${Math.round(snap.routeLength)}` : "";
       if (key !== lastRouteKey) {
         lastRouteKey = key;
+        setGoal(snap.waypoint);
         setRoute(snap.waypoint ? { distance: snap.routeLength, label: snap.waypointLabel ?? "" } : null);
       }
     };
@@ -224,64 +232,15 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
   const centerOnPlayer = (): void => {
     const s = game.getMapSnapshot();
     view.current = { cx: s.x, cz: s.z, zoom: Math.max(2.2, view.current.zoom) };
-    setZoomLabel(view.current.zoom.toFixed(1));
   };
 
-  return (
-    <div
-      role="dialog"
-      aria-modal="true"
-      aria-label="Vela Bay world map"
-      className="absolute inset-0 z-40 flex flex-col bg-ink/92 text-cream backdrop-blur-sm"
-    >
-      {/* ---------- header ---------- */}
-      <div className="flex items-center justify-between gap-3 px-4 py-3 sm:px-6 sm:py-4">
-        <div className="flex items-center gap-3">
-          <div className="grid h-9 w-9 place-items-center rounded-xl bg-gold font-display text-xl leading-none text-ink">V</div>
-          <div>
-            <div className="font-display text-lg leading-none tracking-[0.08em]">VELA BAY · MAP</div>
-            <div className="mt-1 text-[9.5px] font-bold uppercase tracking-[0.22em] text-cream/55">
-              Click to drop a waypoint · drag to pan · scroll to zoom
-            </div>
-          </div>
-        </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={centerOnPlayer}
-            className="panel pointer-events-auto rounded-full px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.18em] text-cream/80 transition-colors hover:bg-white/10 hover:text-cream"
-          >
-            Find me
-          </button>
-          <button
-            type="button"
-            onClick={showAll}
-            className="panel pointer-events-auto rounded-full px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.18em] text-cream/80 transition-colors hover:bg-white/10 hover:text-cream"
-          >
-            Whole map
-          </button>
-          <button
-            type="button"
-            onClick={() => game.clearWaypoint()}
-            disabled={!route}
-            className="panel pointer-events-auto rounded-full px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.18em] text-cream/80 transition-colors hover:bg-white/10 hover:text-cream disabled:opacity-40"
-          >
-            Clear route
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close map"
-            className="pointer-events-auto inline-flex items-center gap-2 rounded-full bg-gold px-4 py-2 text-[10px] font-extrabold uppercase tracking-[0.18em] text-ink transition-transform hover:-translate-y-0.5"
-          >
-            <kbd className="keycap keycap-dark">Esc</kbd>
-            Close
-          </button>
-        </div>
-      </div>
+  const chosen = (v: { x: number; z: number }): boolean => !!goal && Math.hypot(goal.x - v.x, goal.z - v.z) < 14;
+  const small = "rounded-lg bg-cream/10 px-3.5 py-2.5 text-[14px] font-bold transition-colors hover:bg-cream/20";
 
+  return (
+    <div role="dialog" aria-modal="true" aria-label="Map of Vela Bay" className="absolute inset-0 z-40 flex flex-col bg-[#0a0f0d] text-cream md:flex-row-reverse landscape:max-md:flex-row-reverse">
       {/* ---------- map ---------- */}
-      <div ref={wrapRef} className="relative mx-3 mb-3 flex-1 overflow-hidden rounded-2xl border border-cream/15 shadow-[0_30px_80px_-30px_rgba(0,0,0,0.9)] sm:mx-6 sm:mb-6">
+      <div ref={wrapRef} className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         <canvas
           ref={canvasRef}
           className="map-surface block h-full w-full"
@@ -293,67 +252,58 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
           onWheel={onWheel}
           onContextMenu={(e) => e.preventDefault()}
         />
-
-        {/* zoom controls */}
-        <div className="pointer-events-auto absolute right-3 top-3 flex flex-col overflow-hidden rounded-xl border border-cream/20 bg-ink/80">
-          <button type="button" aria-label="Zoom in" onClick={() => zoomAt(1.35)} className="grid h-9 w-9 place-items-center text-lg font-bold text-cream/85 hover:bg-white/10">
-            +
+        <div className="absolute right-3 top-3 flex flex-col items-end gap-2">
+          <button type="button" onClick={onClose} aria-label="Close map" className="flex items-center gap-2.5 rounded-lg bg-gold px-4 py-2.5 text-[15px] font-extrabold text-ink hover:bg-[#ffb95c]">
+            Close<kbd className="keycap hidden md:inline-flex">M</kbd>
           </button>
-          <button type="button" aria-label="Zoom out" onClick={() => zoomAt(1 / 1.35)} className="grid h-9 w-9 place-items-center border-t border-cream/15 text-lg font-bold text-cream/85 hover:bg-white/10">
-            −
-          </button>
-        </div>
-
-        {/* legend / route card */}
-        <div className="pointer-events-none absolute bottom-3 left-3 flex max-w-[calc(100%-1.5rem)] flex-wrap items-end gap-2">
-          <div className="panel rounded-2xl px-4 py-3">
-            <div className="eyebrow text-[9px] text-cream/50">{route ? "GPS route" : "No destination"}</div>
-            {route ? (
-              <>
-                <div className="mt-0.5 font-display text-[22px] leading-none tracking-[0.03em]">{formatDistance(route.distance)}</div>
-                <div className="mt-1 text-[10.5px] font-bold uppercase tracking-[0.18em] text-[#c58cff]">{route.label}</div>
-              </>
-            ) : (
-              <div className="mt-1 max-w-[260px] text-[11.5px] leading-snug text-cream/70">
-                Tap anywhere on the map to set a waypoint. The purple line is the shortest road route.
-              </div>
-            )}
-          </div>
-          <div className="panel flex items-center gap-3 rounded-full px-3.5 py-2 text-[9px] font-bold uppercase tracking-[0.16em] text-cream/60">
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-gold" />
-              You
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-3 rounded-full bg-[#b77bff]" />
-              Route
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-1.5 w-1.5 rounded-full bg-[#e8602c]" />
-              Traffic
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <PistolIcon className="h-3 w-4 text-gold" />
-              Gun shop
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <MealIcon className="h-3.5 w-3.5 text-[#ff8f78]" />
-              Food
-            </span>
-            <span className="inline-flex items-center gap-1.5">
-              <span className="grid h-3.5 w-3.5 place-items-center rounded-full border border-cream/70 text-[8px] leading-none text-cream">H</span>
-              Helipad
-            </span>
-            <span className="hidden sm:inline">Zoom {zoomLabel}×</span>
+          <div className="plate flex flex-col overflow-hidden rounded-lg text-[22px] font-bold leading-none">
+            <button type="button" aria-label="Zoom in" onClick={() => zoomAt(1.35)} className="grid h-11 w-11 place-items-center hover:bg-cream/15">+</button>
+            <button type="button" aria-label="Zoom out" onClick={() => zoomAt(1 / 1.35)} className="grid h-11 w-11 place-items-center hover:bg-cream/15">−</button>
           </div>
         </div>
-
-        {hoverLabel && (
-          <div className="pointer-events-none absolute right-3 bottom-3 hidden rounded-full panel px-3.5 py-2 text-[10px] font-bold uppercase tracking-[0.18em] text-cream/75 sm:block">
-            {hoverLabel}
-          </div>
-        )}
+        {hoverLabel && <div className="plate pointer-events-none absolute bottom-3 right-3 hidden rounded-lg px-3 py-1.5 text-[14px] font-semibold md:block">{hoverLabel}</div>}
       </div>
+
+      {/* ---------- where to ---------- */}
+      <aside className="flex shrink-0 flex-col gap-3 px-3 py-3 md:w-[300px] md:gap-5 md:overflow-y-auto md:px-5 md:py-6 landscape:max-md:w-[250px]">
+        <h2 className="hidden font-display text-[42px] uppercase leading-none md:block">Map</h2>
+        {route ? (
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="font-display text-[26px] leading-none text-[#cfa6ff] md:text-[34px]">{distance(route.distance)}</div>
+              <div className="mt-1 truncate text-[14px] font-semibold">{route.label}</div>
+            </div>
+            <button type="button" onClick={() => game.clearWaypoint()} className={small}>Clear</button>
+          </div>
+        ) : (
+          <p className="text-[14px] font-medium leading-relaxed text-cream/85">Pick a place, or press anywhere on the map, and the route is drawn for you.</p>
+        )}
+        <ul className="no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1 md:-mx-2.5 md:flex-col md:overflow-visible md:px-0 landscape:max-md:flex-col landscape:max-md:overflow-y-auto">
+          {places.map(({ v, d }) => (
+            <li key={v.id} className="shrink-0">
+              <button
+                type="button"
+                aria-pressed={chosen(v)}
+                onClick={() => game.setWaypoint(v.x, v.z)}
+                className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors ${chosen(v) ? "bg-[#cfa6ff] text-ink" : "bg-cream/8 hover:bg-cream/15 md:bg-transparent"}`}
+              >
+                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${v.kind === "guns" ? "bg-[#14110c] text-gold ring-[1.5px] ring-inset ring-gold" : "bg-[#c2412f] text-[#fff1dc]"}`}>
+                  {v.kind === "guns" ? <PistolIcon className="h-3.5 w-5" /> : <MealIcon className="h-4 w-4" />}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] font-bold leading-tight">{v.name}</span>
+                  <span className={`block truncate text-[13px] font-medium ${chosen(v) ? "text-ink/80" : "text-cream/75"}`}>{v.area}</span>
+                </span>
+                <span className="shrink-0 text-[13px] font-semibold tabular-nums">{distance(d)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <div className="hidden gap-2 md:mt-auto md:flex">
+          <button type="button" onClick={centerOnPlayer} className={small}>Find me</button>
+          <button type="button" onClick={showAll} className={small}>Whole city</button>
+        </div>
+      </aside>
     </div>
   );
 }

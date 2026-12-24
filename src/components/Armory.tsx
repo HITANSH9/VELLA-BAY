@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import PistolIcon from "@/components/PistolIcon";
 import Turntable from "@/components/Turntable";
+import { money } from "@/components/format";
 import * as THREE from "three";
 import type { OpenWorldGame, ShopItem, ShopView } from "@/game/engine";
 import { buildGun } from "@/game/guns";
@@ -61,7 +62,7 @@ function Bar({ label, value, text }: { label: string; value: number; text: strin
   return (
     <div>
       <div className="flex items-baseline justify-between text-[12px] font-semibold">
-        <span className="text-cream/65">{label}</span>
+        <span className="text-cream/75">{label}</span>
         <span className="tabular-nums text-cream">{text}</span>
       </div>
       <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-cream/12">
@@ -71,8 +72,7 @@ function Bar({ label, value, text }: { label: string; value: number; text: strin
   );
 }
 
-const money = (n: number): string => `$${n.toLocaleString("en-US")}`;
-const GEAR = { armour: { name: "Body armour", note: "Soaks up most of every hit until it wears out." }, aid: { name: "First aid", note: "Stops the bleeding and puts you back to full condition." } } as const;
+const GEAR = { armour: { name: "Body armour", note: "Soaks up most of every hit until it wears out." }, aid: { name: "First aid", note: "Stops the bleeding and puts you back to full health." } } as const;
 
 export default function Armory({ game, onClose }: { game: OpenWorldGame; onClose: () => void }) {
   const [shop, setShop] = useState<ShopView | null>(() => game.getShop());
@@ -126,7 +126,7 @@ export default function Armory({ game, onClose }: { game: OpenWorldGame; onClose
     >
       <span className="min-w-0">
         <span className="block truncate font-display text-[19px] leading-tight tracking-[0.03em]">{name}</span>
-        <span className={`block truncate text-[12px] font-semibold ${pick === id ? "text-ink/70" : "text-cream/55"}`}>{status}</span>
+        <span className={`block truncate text-[12px] font-semibold ${pick === id ? "text-ink/70" : "text-cream/70"}`}>{status}</span>
       </span>
       <span className={`shrink-0 text-[13px] font-bold tabular-nums ${dim ? "opacity-60" : ""}`}>{price}</span>
     </button>
@@ -138,13 +138,13 @@ export default function Armory({ game, onClose }: { game: OpenWorldGame; onClose
         <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
           <PistolIcon className="h-7 w-10 shrink-0 text-gold sm:h-10 sm:w-14" />
           <div className="min-w-0">
-            <h2 className="font-display whitespace-nowrap text-[21px] uppercase leading-none tracking-[0.05em] sm:text-[38px]">{shop.name}</h2>
-            <p className="mt-1 truncate text-[13px] font-semibold text-cream/60">{shop.area}</p>
+            <h2 className="font-display whitespace-nowrap text-[21px] uppercase leading-none tracking-[0.03em] sm:text-[28px] lg:text-[38px]">{shop.name}</h2>
+            <p className="mt-1 truncate text-[13px] font-semibold text-cream/75">{shop.area}</p>
           </div>
         </div>
         <div className="flex items-center gap-3 sm:gap-5">
           <div className="text-right">
-            <div className="font-display text-[21px] leading-none tabular-nums text-[#9be08f] sm:text-[34px]">{money(shop.cash)}</div>
+            <div className="font-display text-[21px] leading-none tabular-nums text-[#9be08f] sm:text-[28px] lg:text-[34px]">{money(shop.cash)}</div>
           </div>
           <button ref={closeRef} type="button" onClick={onClose} className="inline-flex min-h-11 items-center gap-2 rounded-full border border-cream/20 bg-cream/5 px-4 text-[13px] font-bold transition-colors hover:bg-cream/12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold">
             Leave <span className="hidden sm:inline"><kbd className="keycap">Esc</kbd></span>
@@ -156,10 +156,10 @@ export default function Armory({ game, onClose }: { game: OpenWorldGame; onClose
         <nav aria-label="Stock" className="no-scrollbar flex gap-1 overflow-x-auto md:flex-col md:self-center md:overflow-visible">
           {shop.guns.map((g) => row(g.id, WEAPONS[g.id].name, g.owned ? `${g.mag + g.reserve} ${WEAPONS[g.id].shells ? "shells" : "rounds"}` : "Not owned", g.owned ? "Owned" : money(WEAPONS[g.id].price), g.owned))}
           {row("armour", GEAR.armour.name, `${shop.armour}% left`, money(game.quote("armour")?.price ?? 0).replace("$0", "Full"), shop.armour >= 100)}
-          {row("aid", GEAR.aid.name, `Condition ${shop.hp}`, money(game.quote("aid")?.price ?? 0).replace("$0", "Full"), shop.hp >= 100)}
+          {row("aid", GEAR.aid.name, `Health ${shop.hp}`, money(game.quote("aid")?.price ?? 0).replace("$0", "Full"), shop.hp >= 100)}
         </nav>
 
-        <div className="relative h-[34vh] min-h-[180px] md:h-auto" style={{ background: "radial-gradient(ellipse 60% 55% at 50% 52%, rgba(200,132,48,0.30), rgba(200,132,48,0) 72%)" }}>
+        <div className="relative h-[34vh] min-h-[120px] md:h-auto" style={{ background: "radial-gradient(ellipse 60% 55% at 50% 52%, rgba(200,132,48,0.30), rgba(200,132,48,0) 72%)" }}>
           <Turntable id={pick} build={buildStock} />
           {receipt && (
             <div key={receipt.at} role="status" className={`animate-hud-in absolute left-1/2 top-3 -translate-x-1/2 whitespace-nowrap rounded-full px-4 py-2 text-[13px] font-bold ${receipt.ok ? "bg-[#9be08f] text-ink" : "bg-coral text-ink"}`}>
@@ -212,7 +212,7 @@ export default function Armory({ game, onClose }: { game: OpenWorldGame; onClose
                 <h3 className="font-display text-[34px] leading-none tracking-[0.02em] sm:text-[42px]">{GEAR.aid.name}</h3>
                 <p className="mt-2.5 text-[14px] leading-relaxed text-cream/75">{GEAR.aid.note}</p>
               </div>
-              <Bar label="Condition" value={shop.hp / 100} text={`${shop.hp}`} />
+              <Bar label="Health" value={shop.hp / 100} text={`${shop.hp}`} />
               {buyButton("aid", "Get patched up", true)}
             </>
           )}
