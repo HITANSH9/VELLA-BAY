@@ -1,8 +1,9 @@
 import * as THREE from "three";
+import { ConvexGeometry } from "three/addons/geometries/ConvexGeometry.js";
 import { GeoBucket, rgb } from "./geo";
 import { InstancePool, type PoolItem } from "./pools";
 import type { PropField } from "./props";
-import { mulberry32, terrainHeight, terrainSteepness } from "./terrain";
+import { coastX, mulberry32, terrainColor, terrainGradient, terrainHeight, terrainSteepness } from "./terrain";
 import { HIGHWAY, SKYLINE, SUMMIT } from "./layout";
 import type { ArtLibrary } from "./textures";
 
@@ -128,6 +129,64 @@ function conifer(rnd: Rng): THREE.BufferGeometry {
   return c.build();
 }
 
+/** A broken outcrop: a few sharp-edged blocks leaning the same way, about 2 m across and rooted below y = 0. */
+function outcrop(rnd: Rng, blocks: number): THREE.BufferGeometry {
+  const pos: number[] = [], nrm: number[] = [];
+  const lean = new THREE.Matrix4().makeRotationX(0.32);
+  for (let b = 0; b < blocks; b++) {
+    const s = b === 0 ? 1 : 0.35 + rnd() * 0.4, a = rnd() * 6.28, off = b === 0 ? 0 : 0.6 + rnd() * 0.5;
+    const pts: THREE.Vector3[] = [];
+    for (let k = 0; k < 13; k++) {
+      const y = rnd() * 2 - 1, t = (k / 13) * 6.28 + rnd() * 0.5, q = Math.sqrt(1 - y * y * 0.75);
+      pts.push(new THREE.Vector3(Math.cos(t) * q * 0.95 * s, (y * 0.95 + 0.15) * s, Math.sin(t) * q * 0.7 * s).applyMatrix4(lean).add(new THREE.Vector3(Math.cos(a) * off, -0.1 * b, Math.sin(a) * off * 0.6)));
+    }
+    const g = new ConvexGeometry(pts);
+    pos.push(...(g.getAttribute("position").array as Float32Array));
+    nrm.push(...(g.getAttribute("normal").array as Float32Array));
+  }
+  const g = new THREE.BufferGeometry(), n = pos.length / 3;
+  g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute("normal", new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute("uv", new THREE.Float32BufferAttribute(new Float32Array(n * 2), 2));
+  g.setAttribute("color", new THREE.Float32BufferAttribute(new Float32Array(n * 3).fill(1), 3));
+  // All rock, as far as the ground material is concerned.
+  g.setAttribute("aLand", new THREE.Float32BufferAttribute(Array.from({ length: n * 3 }, (_, i) => (i % 3 === 1 ? 1 : 0)), 3));
+  return g;
+}
+
+/** Outcrops on the steep flanks and crests, with loose boulders below them. */
+function rocks(rnd: Rng, field: PropField, art: ArtLibrary): InstancePool[] {
+  const lists: PoolItem[][] = [[], [], [], []], col = new THREE.Color(), up = new THREE.Vector3(0, 1, 0), n = new THREE.Vector3();
+  const put = (x: number, z: number, s: number): void => {
+    if (x < coastX(z) + 4 || Math.abs(x) > 1240 || Math.abs(z) > 1240 || (HIGHWAY.near(x, z)?.d ?? 99) < HIGHWAY.half + 6 + s * 1.6 || (SKYLINE.near(x, z)?.d ?? 99) < SKYLINE.half + 3 + s * 1.6 || Math.hypot(x - SUMMIT.x, z - SUMMIT.z) < SUMMIT.r + 6 + s) return;
+    const h = terrainHeight(x, z), [gx, gz] = terrainGradient(x, z, 3);
+    if (h < 3) return;
+    n.set(-gx, 1, -gz).normalize().lerp(up, 0.45).normalize();
+    // The long side lies across the slope and the block leans out of it.
+    const q = new THREE.Quaternion().setFromUnitVectors(up, n).multiply(new THREE.Quaternion().setFromAxisAngle(up, Math.atan2(-gx, -gz) + (rnd() - 0.5) * 1.1));
+    terrainColor(x, z, h, col, 1.2).multiplyScalar(0.86 + rnd() * 0.22);
+    lists[Math.floor(rnd() * lists.length)].push({ x, y: h - s * 0.18, z, rot: 0, q, s, sy: s * (0.8 + rnd() * 0.7), tint: col.getHex() });
+    if (s > 0.6) field.add(x, z, s * 0.72, true);
+  };
+  let made = 0;
+  for (let k = 0; k < 26000 && made < 1500; k++) {
+    const x = -640 + rnd() * 1840, z = -1100 + rnd() * 2200;
+    if (x > -350 && x < 600 && z > -240 && z < 560) continue;
+    const steep = terrainSteepness(x, z);
+    if (steep < 0.5 || rnd() > steep) continue;
+    made++;
+    const s = 2 + rnd() ** 2 * 9 * Math.min(1.3, steep);
+    put(x, z, s);
+    // What has broken off lies further down.
+    const [gx, gz] = terrainGradient(x, z, 3), g = Math.hypot(gx, gz) || 1;
+    for (let c = Math.floor(rnd() * 3.4); c > 0; c--) {
+      const d = s * (1.6 + rnd() * 3), w = (rnd() - 0.5) * s * 3;
+      put(x - (gx * d - gz * w) / g, z - (gz * d + gx * w) / g, s * (0.14 + rnd() * 0.26));
+    }
+  }
+  return lists.map((items, i) => new InstancePool(`rocks${i}`, [{ geo: outcrop(rnd, 2 + i), mat: art.terrain, cast: false, tinted: true }], items, 950));
+}
+
 /** Leaf material: no back-face normal flip (cards share rounded normals) plus wind. */
 function foliage(map: THREE.Texture, time: { value: number }, height: number, amp: number): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.38, side: THREE.DoubleSide, vertexColors: true, roughness: 0.78, metalness: 0 });
@@ -201,6 +260,7 @@ export function buildVegetation(parent: THREE.Object3D, art: ArtLibrary, field: 
   pineTrunk.cyl(0, 0, 0, 0.2, 0.05, 7.4, 6, rgb("#5b4734"), false);
   pools.push(new InstancePool("bushes", [{ geo: bush.build(), mat: foliage(art.leaf, time, 0.2, 0.02), cast: false, tinted: true }], bushes, 420));
   pools.push(new InstancePool("pines", [{ geo: pineTrunk.build(), mat: wood, cast: false }, { geo: conifer(rnd), mat: foliage(art.bough, time, 1.5, 0.008), cast: false, tinted: true }], pines, 900));
+  pools.push(...rocks(mulberry32(808), field, art));
   for (const p of pools) parent.add(p.group);
   return { pools, update: (t) => { time.value = t; } };
 }

@@ -63,9 +63,14 @@ export class PropField {
   add(x: number, z: number, r: number, solid: boolean, pool: InstancePool | null = null, i = 0, tall = 1): void {
     const k = this.key(x, z);
     const p: Prop = { x, z, r, solid, pool, i, down: false, y: pool ? pool.items[i].y : 0, tall, age: 0 };
-    const list = this.cells.get(k);
-    if (list) list.push(p);
-    else this.cells.set(k, [p]);
+    // Large rocks reach into the squares around them.
+    const wide = r > 1.5 ? r : 0;
+    const keys = wide ? new Set([k, this.key(x - r, z - r), this.key(x + r, z - r), this.key(x - r, z + r), this.key(x + r, z + r)]) : [k];
+    for (const c of keys) {
+      const list = this.cells.get(c);
+      if (list) list.push(p);
+      else this.cells.set(c, [p]);
+    }
   }
 
   near(x: number, z: number, r: number, fn: (p: Prop) => void): void {

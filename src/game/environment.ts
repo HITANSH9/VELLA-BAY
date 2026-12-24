@@ -86,6 +86,7 @@ const seaFrag = /* glsl */ `
     R = normalize(R);
     float d = (-445.0 + 22.0 * sin(vW.z * 0.011 + 0.4) + 9.0 * sin(vW.z * 0.031 + 1.1)) - vW.x;
     vec3 body = mix(vec3(0.17, 0.42, 0.40), vec3(0.012, 0.085, 0.13), smoothstep(-4.0, 70.0, d));
+    body = mix(vec3(0.03, 0.13, 0.13), body, smoothstep(-60.0, -14.0, d));
     body += vec3(0.02, 0.07, 0.06) * max(dot(N, uSun), 0.0);
     vec3 c = mix(body, skyBase(normalize(R), uSun, uHaze), fr);
     c += vec3(1.0, 0.86, 0.62) * pow(max(dot(R, uSun), 0.0), 420.0) * 9.0;
@@ -94,6 +95,8 @@ const seaFrag = /* glsl */ `
     float roll = fract(d * 0.045 + uTime * 0.045 + n * 0.35);
     float foam = smoothstep(0.86, 0.98, roll) * smoothstep(46.0, 8.0, d) * smoothstep(0.35, 0.62, n);
     foam += smoothstep(5.0 + n * 4.0, 0.0, d + sin(uTime * 0.7 + vW.z * 0.05) * 1.6) * 0.8 * smoothstep(0.3, 0.55, n);
+    // The canal runs inland of the waterline: still, darker water without surf.
+    foam *= smoothstep(-20.0, -8.0, d);
     c = mix(c, vec3(0.92, 0.95, 0.94), clamp(foam, 0.0, 0.9));
     c = mix(c, uHaze, 1.0 - exp(-pow(dist * uFog, 2.0)));
     gl_FragColor = vec4(c, 1.0);

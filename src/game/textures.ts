@@ -862,10 +862,10 @@ function countryMaterial(aniso: number): THREE.MeshStandardMaterial {
     });
     s.vertexShader = s.vertexShader
       .replace("#include <common>", "#include <common>\nattribute vec3 aLand; varying vec3 vLand; varying vec3 vSpot;")
-      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLand = aLand; vSpot = position;");
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvLand = aLand; vSpot = position;\n#ifdef USE_INSTANCING\nvSpot = (instanceMatrix * vec4(position, 1.0)).xyz;\n#endif");
     s.fragmentShader = s.fragmentShader
       .replace("#include <common>", `#include <common>
-        varying vec3 vLand; varying vec3 vSpot; float landLum;
+        varying vec3 vLand; varying vec3 vSpot; float landLum, crag;
         ${names.map((_, i) => `uniform sampler2D uLand${i}; uniform vec3 uMean${i};`).join("\n")}
         // Near detail, a turned larger copy against visible repeats, and a very large one for patches on the hills.
         vec3 land(sampler2D t, vec3 mean, vec2 p, float size, float far) {
@@ -884,6 +884,9 @@ function countryMaterial(aniso: number): THREE.MeshStandardMaterial {
           float worn = dot(k, vec3(0.333));
           k = mix(k, land(uLand3, uMean3, mix(vSpot.xz, cliff, step(flank.y, 0.72)), 7.0, far), smoothstep(0.2, 0.8, w.y + (worn - 1.0) * 0.35));
           landLum = dot(k, vec3(0.333));
+          // The same rock again at the size of boulders and of whole buttresses, as height in metres.
+          vec2 face = mix(vSpot.xz, cliff, step(flank.y, 0.72));
+          crag = smoothstep(0.25, 0.85, w.y) * (texture2D(uLand3, face / 31.0, 3.6).g / uMean3.g * 0.9 + texture2D(uLand3, mat2(0.6, -0.8, 0.8, 0.6) * face / 118.0, 3.2).g / uMean3.g * 3.0);
           diffuseColor.rgb *= mix(k, vec3(landLum), 0.62);
         }`)
       .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
@@ -894,6 +897,8 @@ function countryMaterial(aniso: number): THREE.MeshStandardMaterial {
           // A limit on the tilt keeps single grains from turning black.
           vec3 tilt = near * (dFdx(landLum) * r1 + dFdy(landLum) * r2) / (abs(det) + 1e-9);
           tilt *= 0.55 / (0.55 + length(tilt));
+          vec3 rough = (dFdx(crag) * r1 + dFdy(crag) * r2) / (abs(det) + 1e-9);
+          tilt += rough * 0.8 / (0.8 + length(rough));
           normal = normalize(normal - sign(det) * tilt);
         }`);
   };

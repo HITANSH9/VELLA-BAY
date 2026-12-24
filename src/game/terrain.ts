@@ -191,7 +191,7 @@ function buildRelief(): Float32Array {
       y = lerp(y, (Math.floor(q) + sstep(0.5, 0.95, f)) * 21, east[k] * 0.85);
     }
     // Broken rock on the crests.
-    y += sstep(20, 110, y) * 15 * (crests(x * 4.2, z * 4.2, 91) - 0.3);
+    y += sstep(12, 90, y) * 23 * (crests(x * 4.2, z * 4.2, 91) - 0.3);
     // The shoulder of the mountain that Skyline Drive climbs.
     if (x < 120 && z < -340 && z > -760) {
       let sum = 0, all = 0, near = Infinity;
@@ -285,14 +285,14 @@ function carve(h: Float32Array, n: number, far: Float32Array, lift: Float32Array
       h[k] = Math.min((h[k] + lift[k] * 9.5 + f * h[o]) / (1 + f), h[o] + STEEP * l * hard[k]);
     }
     // Loose soil creeps and rounds things off a little.
-    for (let pass = 0; pass < (round === STEPS - 1 ? 2 : 1); pass++) {
+    for (let pass = 0; pass < 1; pass++) {
       full.set(h);
       for (let k = n; k < N - n; k++) {
         if (far[k] === 0) continue;
         const i = k % n;
         if (i === 0 || i === n - 1) continue;
         const mean = (full[k - 1] + full[k + 1] + full[k - n] + full[k + n]) / 6 + (full[k - n - 1] + full[k - n + 1] + full[k + n - 1] + full[k + n + 1]) / 12;
-        h[k] += (mean - full[k]) * 0.42;
+        h[k] += (mean - full[k]) * (round === STEPS - 1 ? 0.25 : 0.42);
       }
     }
   }
