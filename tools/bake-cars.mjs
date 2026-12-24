@@ -51,7 +51,7 @@ const CARS = {
 };
 /** A lit TAXI box on the roof. */
 function roofSign(parts, hi) {
-  const w = 0.42, h = 0.15, d = 0.13, y = hi[1] - 0.09, z = -0.1, add = (a, b, c, e, n, col, k) => { for (const q of [a, b, c, a, c, e]) parts.detail.push([...q, ...n, ...col, 0.35, k]); }, L = [0.95, 0.9, 0.72], P = (x, u, v) => [x * w, y + u * h, z + v * d];
+  const w = 0.42, h = 0.15, d = 0.13, y = hi[1] - 0.035, z = -0.1, add = (a, b, c, e, n, col, k) => { for (const q of [a, b, c, a, c, e]) parts.detail.push([...q, ...n, ...col, 0.35, k]); }, L = [0.95, 0.9, 0.72], P = (x, u, v) => [x * w, y + u * h, z + v * d];
   add(P(-1, 0, 1), P(1, 0, 1), P(0.86, 1, 0.5), P(-0.86, 1, 0.5), [0, 0.3, 0.95], L, 0);
   add(P(1, 0, -1), P(-1, 0, -1), P(-0.86, 1, -0.5), P(0.86, 1, -0.5), [0, 0.3, -0.95], L, 0);
   add(P(-0.86, 1, 0.5), P(0.86, 1, 0.5), P(0.86, 1, -0.5), P(-0.86, 1, -0.5), [0, 1, 0], L, 0);
@@ -219,6 +219,23 @@ async function bake(id, car) {
   const seen = visible(tris, size), open = tris.filter((t) => car.rules.find(([re]) => re.test(t.name))?.[1] !== "glass"), through = visible(open, size), inside = new Set(open.filter((_, i) => through[i]));
   const model = hubs.find((h) => h.sx > 0 && h.sz > 0 === !car.still) ?? hubs[0], parts = { body: [], glass: [], detail: [], cabin: [], tail: [], wheel: [] }, stats = {};
   const outer = model ? model.x1 : 0, hubX = model ? (car.hubX ?? (model.x0 + model.x1) / 2) : 0;
+  // What turns: everything inside the tyre that goes all the way round. Brakes and arch linings sit on one side, so they stay with the car.
+  const rule = (t) => car.rules.find(([re]) => re.test(t.name))?.[1], hubOf = tris.map((t) => (rule(t) === "body" ? null : hubs.find((q) => t.v.every((v) => Math.hypot(v.p[1] - q.y, v.p[2] - q.z) < q.r * 1.04 && v.p[0] > q.x0 - 0.03 && v.p[0] < q.x1 + 0.04)) ?? null));
+  const lean = new Map(), turns = new Uint8Array(tris.length);
+  tris.forEach((t, i) => {
+    if (!hubOf[i]) return;
+    const [a, b, c] = t.v.map((v) => v.p), u = b.map((e, k) => e - a[k]), w = c.map((e, k) => e - a[k]), area = Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]), m = middle(t), y = m[1] - hubOf[i].y, z = m[2] - hubOf[i].z, l = Math.hypot(y, z) || 1, k = `${t.name}|${hubs.indexOf(hubOf[i])}`;
+    if (!lean.has(k)) lean.set(k, [0, 0, 0]);
+    const e = lean.get(k); e[0] += area; e[1] += (y / l) * area; e[2] += (z / l) * area;
+  });
+  if (process.env.V) console.log("lean", [...lean].filter(([k]) => k.endsWith(`|${hubs.indexOf(model)}`)).map(([k, [a, y, z]]) => `${k}=${(Math.hypot(y, z) / a).toFixed(2)}`).join(" "));
+  tris.forEach((t, i) => { if (!hubOf[i] || /calip|brembo|plaquette/i.test(t.name) || (car.brake && car.brake.test(t.name))) return; const [a, y, z] = lean.get(`${t.name}|${hubs.indexOf(hubOf[i])}`); turns[i] = Math.hypot(y, z) / a < 0.3 || car.tire.test(t.name) ? 1 : 0; });
+  // A turning wheel shows all of itself sooner or later, also what the arch hides now.
+  const round = new Uint8Array(tris.length), mine = tris.map((_, i) => i).filter((i) => turns[i] && hubOf[i] === model);
+  for (const a of model ? [0, 2.1, 4.2] : []) {
+    const c = Math.cos(a), s = Math.sin(a), R = model.r * 1.05, list = mine.map((i) => ({ v: tris[i].v.map((v) => { const y = v.p[1] - model.y, z = v.p[2] - model.z; return { p: [v.p[0] - hubX, y * c - z * s + R, y * s + z * c] }; }) }));
+    visible(list, [0.5, R * 2, R * 2, -R, R]).forEach((e, k) => { if (e) round[mine[k]] = 1; });
+  }
   tris.forEach((t, i) => {
     const mid = [0, 1, 2].map((a) => (t.v[0].p[a] + t.v[1].p[a] + t.v[2].p[a]) / 3);
     let to = car.rules.find(([re]) => re.test(t.name))?.[1], look = null;
@@ -226,11 +243,9 @@ async function bake(id, car) {
     if (car.sort) { const o = car.sort(t, mid); if (Array.isArray(o)) { look = o; to = "detail"; } else if (o) to = o; }
     to ??= "detail";
     if (to === "drop") return;
-    const h = to !== "body" && hubs.find((q) => t.v.every((v) => Math.hypot(v.p[1] - q.y, v.p[2] - q.z) < q.r * 1.04 && v.p[0] > q.x0 - 0.03 && v.p[0] < q.x1 + 0.04));
-    // Brakes stay with the car while the wheel turns round them.
-    const w = h && !/calip|brembo|plaquette/i.test(t.name);
-    if (w && h !== model) return;
-    if (!seen[i]) {
+    const w = turns[i] === 1;
+    if (w && hubOf[i] !== model) return;
+    if (w ? !round[i] : !seen[i]) {
       if (w || !inside.has(t) || mid[1] < 0.35) return;
       if (to === "detail") to = "cabin";
     }
@@ -286,7 +301,8 @@ async function bake(id, car) {
       meta.parts[kind].push({ v: c, i: ix.length, p: pack(p, 8), n: pack(nn, 8), c: pack(col, 4), x: [push(xi), xi.length] });
       line += ` ${kind}${l}:${cur.length / 3}`;
       const pose = kind === "wheel" ? hubs : [null];
-      for (const h of pose) for (let a = 0; a < cur.length; a += 3) shown[l ? "far" : "near"].push({ kind, v: [0, 1, 2].map((b) => { const e = v[cur[a + b]], k = h && h.sx < 0 ? -1 : 1; return { p: h ? [e[0] * k + h.sx * hubX, e[1] + h.y, e[2] * k + h.z] : e.slice(0, 3), n: [e[3] * k, e[4], e[5] * k], c: kind === "body" ? [0.42, 0.05, 0.04] : kind === "glass" ? [0.01, 0.014, 0.016] : kind === "tail" ? [0.5, 0.01, 0.01] : e.slice(6, 9) }; }) });
+      for (const h of pose) for (let a = 0; a < cur.length; a += 3) shown[l ? "far" : "near"].push({ kind, v: [0, 1, 2].map((b) => { const e = v[cur[a + b]], k = h && h.sx < 0 ? -1 : 1; const sy = e[1] * -0.42 - e[2] * 0.91, sz = e[1] * 0.91 - e[2] * 0.42;
+        return { p: h ? [e[0] * k + h.sx * hubX, sy + h.y, sz * k + h.z] : e.slice(0, 3), n: [e[3] * k, e[4], e[5] * k], c: kind === "body" ? [0.42, 0.05, 0.04] : kind === "glass" ? [0.01, 0.014, 0.016] : kind === "tail" ? [0.5, 0.01, 0.01] : e.slice(6, 9) }; }) });
     }
   }
   if (VIEW) await preview(path.join(VIEW, `${id}.png`), shown, [hi[0] - lo[0], hi[1], hi[2] - lo[2], lo[2], hi[2]]);
