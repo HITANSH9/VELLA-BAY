@@ -92,6 +92,11 @@ export class CameraRig {
   /** Takes over mouse movement while something on screen needs it, such as the weapon wheel. */
   divert: ((e: PointerEvent) => void) | null = null;
 
+  /** Compass direction the view faces, in the same terms as a character's yaw. Glancing back does not change it. */
+  get ahead(): number {
+    return this.az + Math.PI;
+  }
+
   get mouseLooking(): boolean {
     return this.locked;
   }

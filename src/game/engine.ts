@@ -109,6 +109,8 @@ export interface MapSnapshot {
   x: number;
   z: number;
   heading: number;
+  /** The way "forward" goes: along the car, or away from the camera on foot. Kept at the top of the minimap. */
+  ahead: number;
   mode: GameMode;
   waypoint: { x: number; z: number } | null;
   route: Array<[number, number]> | null;
@@ -2585,6 +2587,7 @@ export class OpenWorldGame {
       x: v ? v.x : this.pos.x,
       z: v ? v.z : this.pos.z,
       heading: v ? v.yaw : this.yaw,
+      ahead: v ? v.yaw : this.cam.ahead,
       mode: this.mode,
       waypoint: this.waypoint,
       route: this.route ? this.route.points : null,

@@ -59,7 +59,7 @@ const SECTIONS: Array<{ title: string; rows: Array<{ keys: string[]; label: stri
       { keys: ["Z", "X"], label: "Zoom in / out from the keyboard" },
       { keys: ["C"], label: "Look behind you" },
       { keys: ["V"], label: "Re-centre the camera behind you or your car" },
-      { keys: ["M"], label: "Whole-city map (or press the minimap); click it to set a route" },
+      { keys: ["M"], label: "Whole-city map (or press the minimap); click it to set a route. The minimap turns with you: ahead is up" },
     ],
   },
 ];

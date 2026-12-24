@@ -386,7 +386,7 @@ export default function Hud({ game, telemetry, isTouch, onOpenHelp, onOpenMap }:
             className="pointer-events-auto relative block h-[132px] w-[132px] overflow-hidden rounded-2xl border border-cream/20 bg-ink/70 shadow-[0_18px_44px_-18px_rgba(0,0,0,0.85)] transition-transform duration-200 hover:scale-[1.02] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-gold sm:h-[178px] sm:w-[178px]"
           >
             <Minimap game={game} />
-            <span className="pointer-events-none absolute right-1.5 top-1.5 rounded-md bg-ink/75 px-1.5 py-1 text-[8px] font-extrabold uppercase leading-none tracking-[0.12em] text-cream/90">Open map</span>
+            <span className="pointer-events-none absolute right-1.5 top-1.5 rounded-md bg-ink/75 px-1.5 py-1 text-[9px] font-extrabold uppercase leading-none text-cream/90">M</span>
             <div className="pointer-events-none absolute inset-0 rounded-2xl ring-1 ring-inset ring-black/40" />
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-9 bg-gradient-to-t from-ink/70 to-transparent" />
             {telemetry.waypoint && (

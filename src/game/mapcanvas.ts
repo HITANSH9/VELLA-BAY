@@ -227,6 +227,19 @@ export function drawArrow(g: CanvasRenderingContext2D, x: number, y: number, hea
   g.restore();
 }
 
+/** Compass mark for the turning minimap. */
+export function drawNorth(g: CanvasRenderingContext2D, x: number, y: number, s: number): void {
+  g.beginPath();
+  g.arc(x, y, s, 0, 7);
+  g.fillStyle = "rgba(15,20,20,0.82)";
+  g.fill();
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.font = `800 ${s * 1.35}px Manrope, Arial, sans-serif`;
+  g.fillStyle = "#fbf4e4";
+  g.fillText("N", x, y + s * 0.08);
+}
+
 /** The pistol mark, drawn in a 100 × 70 box from the top left. Also used on both maps. */
 export function pistolPath(g: CanvasRenderingContext2D): void {
   g.beginPath();
