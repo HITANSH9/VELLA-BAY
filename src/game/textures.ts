@@ -533,12 +533,53 @@ function paintShops(q: number, rnd: Rng): Sheet {
     s.rect(x, y, 512, 512, { a: "#c9bda8", h: 170, r: 0.6 });
     for (const gx of [48, 288]) {
       s.rect(x + gx - 6, y + 50, 188, 456, { a: "#2a2a28", h: 80 });
-      const g = s.a.createLinearGradient(0, y + 56, 0, y + 506);
-      g.addColorStop(0, "#8fa4ad");
-      g.addColorStop(0.45, "#5c6a70");
-      g.addColorStop(1, "#3b4447");
-      s.rect(x + gx, y + 56, 176, 450, { a: g, h: 86, r: 0.05, m: 0.78, e: "rgb(8,6,4)" });
-      for (let k = 0; k < 5; k++) s.rect(x + gx + 12 + k * 33, y + 186, 14, 5, { a: "#ffe6b8", r: 0.2, m: 0.2, e: "rgb(150,110,60)" });
+      // The hall behind the glass: warm wall, lamps, a desk or armchairs, a plant.
+      const g = s.a.createLinearGradient(0, y + 56, 0, y + 506), left = gx === 48;
+      g.addColorStop(0, "#5e4c36");
+      g.addColorStop(0.3, "#c39a63");
+      g.addColorStop(0.66, "#8d6a43");
+      g.addColorStop(0.7, "#4a3a2b");
+      g.addColorStop(1, "#6b5a47");
+      s.rect(x + gx, y + 56, 176, 450, { a: g, h: 86, r: 0.1, m: 0.3, e: "rgb(58,40,22)" });
+      for (let k = 0; k < 4; k++) s.rect(x + gx + 6 + k * 44, y + 200, 34, 150, { a: k % 2 ? "rgba(70,46,26,0.5)" : "rgba(255,220,160,0.14)", r: 0.1, m: 0.2 });
+      for (const k of [30, 122]) {
+        s.rect(x + gx + k + 10, y + 56, 2, 76, { a: "#241c14" });
+        const lamp = s.a.createRadialGradient(x + gx + k + 11, y + 146, 4, x + gx + k + 11, y + 146, 62);
+        lamp.addColorStop(0, "rgba(255,236,190,0.95)");
+        lamp.addColorStop(0.25, "rgba(255,214,150,0.5)");
+        lamp.addColorStop(1, "rgba(255,200,130,0)");
+        s.a.fillStyle = lamp;
+        s.a.fillRect(x + gx, y + 84, 176, 130);
+        s.rect(x + gx + k, y + 132, 22, 20, { a: "#fff0cd", r: 0.2, m: 0.1, e: "rgb(190,150,96)" });
+      }
+      if (left) {
+        s.rect(x + gx + 14, y + 372, 132, 86, { a: "#3d2a1c", r: 0.3, m: 0.2 });
+        s.rect(x + gx + 8, y + 362, 144, 12, { a: "#d9c7a2", r: 0.2, m: 0.2 });
+      } else {
+        for (const k of [12, 98]) {
+          s.rect(x + gx + k, y + 384, 62, 50, { a: "#2f5a58", r: 0.6, m: 0.1 });
+          s.rect(x + gx + k - 5, y + 418, 72, 34, { a: "#3a6d6a", r: 0.6, m: 0.1 });
+        }
+      }
+      s.rect(x + gx + 146, y + 410, 22, 46, { a: "#c8b79c", r: 0.5, m: 0.1 });
+      for (let k = 0; k < 9; k++) {
+        s.a.save();
+        s.a.translate(x + gx + 157, y + 410);
+        s.a.rotate((k - 4) * 0.27);
+        s.a.fillStyle = k % 2 ? "#37562f" : "#4d7440";
+        s.a.beginPath();
+        s.a.ellipse(0, -44, 7, 44, 0, 0, 7);
+        s.a.fill();
+        s.a.restore();
+      }
+      s.a.fillStyle = "rgba(226,240,250,0.13)";
+      s.a.beginPath();
+      s.a.moveTo(x + gx + 60, y + 56);
+      s.a.lineTo(x + gx + 118, y + 56);
+      s.a.lineTo(x + gx + 50, y + 506);
+      s.a.lineTo(x + gx - 0, y + 506);
+      s.a.lineTo(x + gx, y + 420);
+      s.a.fill();
       s.rect(x + gx + 84, y + 56, 8, 450, { a: "#3a3a36", h: 130, r: 0.3, m: 0.7 });
       s.rect(x + gx, y + 170, 176, 8, { a: "#3a3a36", h: 130, r: 0.3, m: 0.7 });
     }

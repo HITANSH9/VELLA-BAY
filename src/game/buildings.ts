@@ -190,7 +190,15 @@ export class Builder {
           this.wall(style, e, t0, t1, KERB, y1, [0, 0, b, 1 / f.rows], mul(tint, 0.6), mul(tint, 0.78));
         } else {
           const cell = kind === "home" ? SHOP.home : kind === "lobby" ? SHOP.lobby : kind === "shutters" ? SHOP.shutter : Math.floor(this.rnd() * SHOP.shops);
-          this.shopCell(e, t0, t1, cell, y1);
+          // Long lobbies share the pavement with a café or a boutique, and mark their own door with a canopy.
+          const shares = kind === "lobby" && n >= 6 && k % 4 === 1 && k !== door;
+          this.shopCell(e, t0, t1, shares ? (k + n) % SHOP.shops : cell, y1);
+          if (kind === "lobby" && k === door && n >= 3) {
+            const c = at(e, (t0 + t1) / 2, 1.5, 0), g = this.geo.at("trim", c[0], c[2]), long = w * 0.9;
+            g.box(c[0], KERB + 3.35, c[2], e.dx ? long : 3, 0.26, e.dx ? 3 : long, rgb("#20262a"), { bottom: true });
+            const lip = at(e, (t0 + t1) / 2, 3.02, 0);
+            g.box(lip[0], KERB + 3.42, lip[2], e.dx ? long : 0.05, 0.12, e.dx ? 0.05 : long, rgb("#ffe2ae"));
+          }
           if (kind === "shops") {
             this.sign(e, t0, t1);
             if (this.rnd() < 0.5) this.awning(e, t0, t1);
