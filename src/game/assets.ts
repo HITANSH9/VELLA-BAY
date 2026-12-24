@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { MeshoptDecoder } from "three/addons/libs/meshopt_decoder.module.js";
 
 /** Everything baked outside the browser: people, vehicles and photographed surfaces, loaded once before the city is built. */
 
@@ -48,7 +49,7 @@ export function loadAssets(progress?: (k: number) => void): Promise<void> {
         progress?.(++done / paths.length);
       }
     };
-    await Promise.all(Array.from({ length: 6 }, worker));
+    await Promise.all([MeshoptDecoder.ready, ...Array.from({ length: 6 }, worker)]);
   })().catch((e: unknown) => {
     loading = null;
     throw e;

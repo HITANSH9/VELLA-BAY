@@ -146,10 +146,11 @@ export class PostFX {
     c.addPass(new RenderPass(this.scene, this.camera));
     if (q === "high") c.addPass(new ContactPass(this.camera));
     const glow = new UnrealBloomPass(new THREE.Vector2(w * 0.5, h * 0.5), 0.2, 0.55, 1.05);
+    // The sun in a windscreen is thousands of times brighter than the street: without a ceiling it floods the picture.
     // The blur would carry a single invalid pixel across the whole picture, so none may enter it.
     const pick = glow.materialHighPassFilter, read = "vec4 texel = texture2D( tDiffuse, vUv );";
     if (!pick.fragmentShader.includes(read)) throw new Error("glow filter not found");
-    pick.fragmentShader = pick.fragmentShader.replace(read, `${read}\n if (!(texel.r + texel.g + texel.b < 60000.0) || !(texel.r + texel.g + texel.b >= 0.0)) texel = vec4(0.0, 0.0, 0.0, 1.0);`);
+    pick.fragmentShader = pick.fragmentShader.replace(read, `${read}\n if (!(texel.r + texel.g + texel.b < 60000.0) || !(texel.r + texel.g + texel.b >= 0.0)) texel = vec4(0.0, 0.0, 0.0, 1.0);\n texel.rgb *= min(1.0, 3.2 / max(max(texel.r, texel.g), max(texel.b, 1e-4)));`);
     c.addPass(glow);
     this.finish = new ShaderPass(FINISH);
     c.addPass(this.finish);

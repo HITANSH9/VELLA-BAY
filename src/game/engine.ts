@@ -411,12 +411,12 @@ export class OpenWorldGame {
     this.pos.y = groundY(this.pos.x, this.pos.z);
 
     this.fleet = new Fleet(this.scene, soft);
-    const hero = new Vehicle("porsche", "#c8430f");
+    const hero = new Vehicle("revuelto", "#d8560c");
     hero.place(SPAWN.carX, SPAWN.carZ, SPAWN.carYaw, 0);
     this.park(hero);
     for (const s of this.world.parkingSpots.slice(0, PARKED)) {
       const { model, color } = randomCar(Math.random);
-      const v = new Vehicle(model === "taxi" ? "audi" : model, model === "taxi" ? "#c9ccce" : color);
+      const v = new Vehicle(model === "taxi" ? "corolla" : model, model === "taxi" ? "#c9ccce" : color);
       v.place(s.x, s.z, s.yaw + (Math.random() - 0.5) * 0.05, groundY(s.x, s.z));
       this.park(v);
     }

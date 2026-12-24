@@ -13,40 +13,54 @@ import sharp from "sharp";
 import draco from "draco3dgltf";
 import { NodeIO } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
-import { MeshoptDecoder, MeshoptSimplifier } from "meshoptimizer";
+import { MeshoptDecoder, MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
 
 const [, , SRC, OUT, ONLY, VIEW] = process.argv;
 fs.mkdirSync(OUT, { recursive: true });
 await MeshoptSimplifier.ready;
+await MeshoptEncoder.ready;
 const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ "meshopt.decoder": MeshoptDecoder, "draco3d.decoder": await draco.createDecoderModule() });
 
 const min = (l) => l.reduce((a, b) => Math.min(a, b), 1e12), max = (l) => l.reduce((a, b) => Math.max(a, b), -1e12);
 const CHROME = [[0.72, 0.73, 0.74], 0.14, 1], BLACK = [[0.012, 0.012, 0.013], 0.45, 0], RUBBER = [[0.014, 0.014, 0.015], 0.9, 0], RIM = [[0.52, 0.53, 0.55], 0.28, 0.9], LAMP = [[0.93, 0.93, 0.9], 0.1, 0.2], AMBER = [[0.85, 0.3, 0.03], 0.25, 0], PLATE = [[0.75, 0.75, 0.7], 0.5, 0];
 /**
- * `length` in metres is the real car's. `flip` turns models that face backwards. `rules` say what each
+ * `still` takes the rear wheel, for models posed with the front ones turned. `length` in metres is the real car's. `flip` turns models that face backwards. `rules` say what each
  * material is: a part name, "drop", or a look for the trim. First match wins; the rest is trim as it comes.
  */
 const CARS = {
-  porsche: { from: "porsche", top: 1.33, length: 4.29, tire: /tire/, rules: [[/coat|sticker|refraction|wunder|material_0/, "drop"], [/^paint/, "body"], [/^glass/, "glass"], [/tire/, RUBBER], [/chromes/, CHROME]] },
-  corvette: { from: "corvette", length: 4.5, tire: /TireMaterial/, rules: [[/Shadow|Emblem|License_Plate$|White_Cover|Daylight_Cover|Lens|Blinker|Spoiler_Light|Headlight_Cover/, "drop"], [/Tail_Lights_Red/, "tail"], [/Side_Reflectors/, AMBER], [/^Car_Paint$/, "body"], [/^Windows|WindowBorder/, "glass"], [/Tire/, RUBBER], [/^material$/, [[0.1, 0.1, 0.11], 0.3, 0.9]], [/Chrome/, CHROME]] },
-  ferrari: { from: "ferrari", doubled: true, flip: true, length: 4.53, tire: /^Tires/, rules: [[/Taillight|0020_Red|DarkRed/, "tail"], [/Projector_Glass/, "drop"], [/Translucent/, "glass"], [/Body_Color/, "body"], [/Tires/, RUBBER], [/Chrome/, CHROME]] },
-  bmw: { from: "bmw", length: 4.35, tire: /TIRE/, rules: [[/EMBLEMS|Logo|LENS/, "drop"], [/PAINT/, "body"], [/WINDOWS/, "glass"], [/TAILLIGHT/, "tail"], [/HEADLIGHT/, LAMP], [/TIRE/, RUBBER], [/CHROME|MIRROR/, CHROME], [/RIM/, RIM]] },
-  mustang: { from: "mustang", length: 4.66, tire: /Tread|SideWall/, rules: [[/GlassHeadlight|GlassYellow|GlassBlue|Material.00[12]$/, "drop"], [/TailLight|EmissiveRed/, "tail"], [/^Paint/, "body"], [/^Glass$/, "glass"], [/Tread|SideWall|Rubber/, RUBBER], [/Chrome|Mirror/, CHROME], [/Emissive01/, LAMP]] },
-  challenger: { from: "challenger", length: 5.02, tire: /^Tire/, rules: [[/Light_RED|Material.015|Material.009/, "tail"], [/Carosserie/, "body"], [/Glace/, "glass"], [/Tire/, RUBBER], [/Miror|Material.006|^Material$/, CHROME]] },
-  audi: { from: "audi", doubled: true, length: 4.76, tire: /Tires/, rules: [[/HeadLightsGlass|BrakeLightsGlass|^material$|Badges/, "drop"], [/Red1|DarkRed|RedMain|_Reflectors/, "tail"], [/Ibis_White/, "body"], [/Windows$|WindowsTrims/, "glass"], [/Tires/, RUBBER], [/DRLs/, LAMP], [/Mirrors|ChromeTrims/, CHROME], [/Rims1/, RIM]] },
-  volvo: { from: "volvo", flip: true, length: 4.64, tire: /wheel_tire/, rules: [[/hl_front|hl_goback|logo/, "drop"], [/backglass/, "tail"], [/body_paint/, "body"], [/win_glass|win_frame/, "glass"], [/tire/, RUBBER], [/signalglass/, AMBER], [/plate_tex/, PLATE], [/chrome|mirror/, CHROME], [/disk/, RIM]] },
-  prius: { from: "prius", flip: true, length: 4.48, tire: /Wheel1Mtl|Wheel0021/, rules: [[/Light_glass|Badge|badge|Light0041/, "drop"], [/Brake|Reverse|Lightglass/, "tail"], [/Color/, "body"], [/Windows|Glass0031/, "glass"]] },
-  golf: { from: "golf2", length: 3.99, tire: /^tire/, rules: [[/^paint/, "body"], [/^window/, "glass"], [/seats|^interior/, BLACK], [/mirror/, CHROME]], sort: (t, m) => (t.name === "lights" && m[2] < 0 ? "tail" : null) },
-  rover: { from: "rover", doubled: true, length: 4.95, tire: /Tires/, rules: [[/^material$|TailightsGlass|Badges/, "drop"], [/_Reflectors|DarkRed|RedMain/, "tail"], [/Firenze/, "body"], [/Windows/, "glass"], [/Tires/, RUBBER], [/DRLs/, LAMP]] },
-  ram: { from: "ram", length: 5.6, tire: /^Tires/, rules: [[/plexiglass|0-fl_lens|0-fl_glass/, "drop"], [/taillight|0-red|3stop/, "tail"], [/^Base/, "body"], [/^Glass|0-glass/, "glass"], [/Tires|0-tire/, RUBBER], [/chrome|0-alu|mirror|halo/, CHROME], [/hl_lamps|bulb/, LAMP], [/orange|blinkers|fl_or/, AMBER]] },
-  sprinter: { from: "sprinter", length: 5.6, tire: /^material$/, rules: [[/Vitre/, "glass"]], sort: (t, m) => (red(t.mid) && m[2] < -2 ? "tail" : /Carrosserie/.test(t.name) && pale(t.mid) ? "body" : null) },
-  taxi: { from: "crownvic", length: 5.2, tire: /wheels_and_parts/, rules: [[/glass_window/, "glass"]], sort: (t, m) => (/main_frame|^glass$/.test(t.name) && red(t.mid) && m[2] < -2 ? "tail" : t.name === "main_frame" && ((t.mid[0] > 0.3 && t.mid[2] < t.mid[0] * 0.35) || (Math.abs(m[0]) > 0.8 && m[1] > 0.5 && m[1] < 0.93 && Math.abs(m[2]) < 1.9)) ? "body" : null) },
-  cyber: { from: "cyber", length: 5.5, tire: /Material.006/, rules: [[/^Material$/, "body"], [/Material.002/, "glass"], [/Material.005/, "tail"], [/Material.004/, LAMP]] },
-  sl300: { from: "sl300", length: 4.52, tire: /^tire/, rules: [[/Material.004/, "glass"], [/main_color/, "body"], [/^tire/, RUBBER], [/chrome/, CHROME]] },
+  revuelto: { from: "revu2", length: 4.95, tire: /^Tire$/, rules: [[/Headlight_glass|Turning_light_glass/, "drop"], [/Taillight|Tail_light/, "tail"], [/^Body$/, "body"], [/^Windows$/, "glass"], [/^Tire$/, RUBBER], [/Headlight_li|^Light$|Turning_light_/, LAMP], [/^mirror$/, CHROME]] },
+  laferrari: { from: "laferrari", length: 4.7, tire: /^tread/, rules: [[/head_lights_glasses|Logos|logo|sticker/, "drop"], [/Rear_headlights|break_lights_glasses|red_light/, "tail"], [/^Body$/, "body"], [/^Glasses$/, "glass"], [/^tread/, RUBBER], [/side_mirrors/, CHROME], [/^rim/, RIM], [/headlights|run_lights/, LAMP]] },
+  r8: { from: "r8", length: 4.43, tire: /^Metallic_2$/, rules: [[/material_9|Badge/, "drop"], [/R1Mtl|Drl2/, "tail"], [/^Metallic_3$/, "body"], [/^Translucent$/, "glass"], [/^Metallic_2$/, RUBBER], [/Drl1/, LAMP]] },
+  amggt: { from: "amggt", length: 4.73, tire: /^Tiresb/, rules: [[/glass_clear|glass_red|tiretext/, "drop"], [/backlights/, "tail"], [/^carpaint/, "body"], [/windowsglass/, "glass"], [/^Tiresb/, RUBBER], [/^Chrome_1$/, RIM], [/^Brake$/, [[0.5, 0.02, 0.015], 0.35, 0.1]], [/^blackfabric/, BLACK], [/frontlight/, LAMP], [/^mirror$/, CHROME]] },
+  supra: { from: "supra", length: 4.38, tire: /_tire/, rules: [[/glass_clear|_chrome|glass_bump|Untitled|glass_orange/, "drop"], [/glass_red|glassRed|lightingRed/, "tail"], [/_carpaint/, "body"], [/glass_dark/, "glass"], [/_tire/, RUBBER], [/reflectLed/, LAMP], [/rimB/, RIM]] },
+  nissanz: { from: "zproto", length: 4.38, tire: /Material.002/, rules: [[/Material.009|4909/, "drop"], [/Material.012/, "tail"], [/Material.001/, "body"], [/Material.005/, "glass"], [/Material.002/, RUBBER], [/Material.010/, LAMP], [/Material.008/, CHROME]] },
+  skyline: { from: "r34", length: 4.6, tire: /Material.010/, rules: [[/^Material$|Material.032/, "drop"], [/Material.009|Material.015/, "tail"], [/Material.001/, "body"], [/Material.006/, "glass"], [/Material.010/, RUBBER], [/Material.012/, RIM]] },
+  rx7: { from: "rx7", length: 4.29, tire: /Material.011/, rules: [[/Material.008|Material.002/, "drop"], [/Material.017|Material.019/, "tail"], [/Material.007/, "body"], [/Material.001/, "glass"], [/Material.011/, RUBBER], [/Material.014/, RIM]] },
+  challenger: { from: "hellcat", length: 5.02, tire: /_tire/, rules: [[/clearglass|_yellow|orangeglass/, "drop"], [/redglass/, "tail"], [/carpaint_001/, "body"], [/windowglass|darkglass/, "glass"], [/_tire/, RUBBER], [/lightglass/, LAMP], [/mirror/, CHROME]] },
+  mustang: { from: "must15", flip: true, length: 4.78, tire: /Rubber_Black/, rules: [[/GlassTransparent|Front_Glass/, "drop"], [/RedGlass/, "tail"], [/CARPAINT/, "body"], [/Window_Glass/, "glass"], [/Rubber/, RUBBER], [/^Light$/, LAMP], [/Indicator/, AMBER], [/Chrome|Mirror/, CHROME]] },
+  bmw: { from: "m5", length: 4.98, tire: /TEX.038/, rules: [[/TEX.014|TEX.016/, "drop"], [/TEX.012|TEX.010/, "tail"], [/TEX.005/, "body"], [/TEX.017/, "glass"], [/TEX.018/, CHROME]] },
+  etron: { from: "etron", still: true, skip: /Ground/, length: 4.99, tire: /^rubber/, rules: [[/HeadlightsGlass|NumberPlate/, "drop"], [/3850|BrakeLights2/, "tail"], [/^BodyMain/, "body"], [/Windows/, "glass"], [/^rubber/, RUBBER], [/LedLights/, LAMP]] },
+  corolla: { from: "corolla", length: 4.63, tire: /Pneu/, rules: [[/Vermelho/, "tail"], [/Pintura/, "body"], [/Vidros$/, "glass"], [/Pneu/, RUBBER], [/Laranja/, AMBER], [/Espelhos/, CHROME], [/_Roda$/, RIM]] },
+  taxi: { from: "corolla", length: 4.63, tire: /Pneu/, extra: roofSign, rules: [[/Vermelho/, "tail"], [/Pintura/, "body"], [/Vidros$/, "glass"], [/Pneu/, RUBBER], [/Laranja/, AMBER], [/Espelhos/, CHROME], [/_Roda$/, RIM]] },
+  cayenne: { from: "cayenne", doubled: true, skip: /edge_color|^material$/, length: 4.93, tire: /_Tires/, rules: [[/LightsGlass|Logo|Badges|Defog/, "drop"], [/_Reflectors|RedMain/, "tail"], [/Mahogany/, "body"], [/_Windows/, "glass"], [/_Tires/, RUBBER], [/DRLs/, LAMP], [/Mirrors|Chrome1/, CHROME], [/Rims1/, RIM]] },
+  gwagon: { from: "g900", length: 4.87, tire: /plastic5_1[56]/, rules: [[/ExtWindowsGlass$|ExtWindowsGlass_1/, "drop"], [/bodypaint|plastic5_8/, "body"], [/IntWindows|ExtWindowsGlass_0/, "glass"], [/plastic5_1[56]/, RUBBER]], sort: (t, m) => (red(t.mid) && m[2] < -1.9 ? "tail" : null) },
+  tesla: { from: "modely", length: 4.75, tire: /TireMtl/, rules: [[/Taillight/, "tail"], [/Paint1/, "body"], [/^Glass/, "glass"], [/TireMtl/, RUBBER], [/Headlight/, LAMP], [/Chrome/, CHROME], [/RimMtl/, RIM]] },
+  volvo: { from: "xc60", length: 4.71, tire: /Pneu/, rules: [[/Vermelho/, "tail"], [/Pintura/, "body"], [/Vidros/, "glass"], [/Pneu/, RUBBER], [/Espelhos/, CHROME], [/_Roda_1/, RIM]] },
+  f150: { from: "f150", doubled: true, hubX: 0.78, sort: (t, m) => (t.name === "Color_002" && m[2] < -2.55 && m[1] > 0.9 && m[1] < 1.36 ? "body" : null), skip: /^edge_color/, length: 5.9, tire: /Color_007$/, rules: [[/Red_Glass|0135_DarkGray_2/, "drop"], [/DarkRed|0020_Red|material_42/, "tail"], [/_ford|ford_|Ford_Body/, "body"], [/window_glass|Glass_Blue/, "glass"], [/Color_007$/, RUBBER], [/0131|chrome/, CHROME]] },
+  sprinter: { from: "van", doubled: true, lens: 0.3, length: 5.7, tire: /^Tires/, rules: [[/TailLights_Glass|Sprinter_glass|License/, "drop"], [/Color_A07|Color_A06/, "tail"], [/CarPaint|FrontColor/, "body"], [/Windows/, "glass"], [/Tires/, RUBBER], [/Color_B05/, AMBER], [/Color_M02/, CHROME]] },
 };
+/** A lit TAXI box on the roof. */
+function roofSign(parts, hi) {
+  const w = 0.42, h = 0.15, d = 0.13, y = hi[1] - 0.09, z = -0.1, add = (a, b, c, e, n, col, k) => { for (const q of [a, b, c, a, c, e]) parts.detail.push([...q, ...n, ...col, 0.35, k]); }, L = [0.95, 0.9, 0.72], P = (x, u, v) => [x * w, y + u * h, z + v * d];
+  add(P(-1, 0, 1), P(1, 0, 1), P(0.86, 1, 0.5), P(-0.86, 1, 0.5), [0, 0.3, 0.95], L, 0);
+  add(P(1, 0, -1), P(-1, 0, -1), P(-0.86, 1, -0.5), P(0.86, 1, -0.5), [0, 0.3, -0.95], L, 0);
+  add(P(-0.86, 1, 0.5), P(0.86, 1, 0.5), P(0.86, 1, -0.5), P(-0.86, 1, -0.5), [0, 1, 0], L, 0);
+  add(P(1, 0, 1), P(1, 0, -1), P(0.86, 1, -0.5), P(0.86, 1, 0.5), [0.95, 0.3, 0], L, 0);
+  add(P(-1, 0, -1), P(-1, 0, 1), P(-0.86, 1, 0.5), P(-0.86, 1, -0.5), [-0.95, 0.3, 0], L, 0);
+}
 function red(c) { return c[0] > 0.12 && c[1] < c[0] * 0.35 && c[2] < c[0] * 0.4; }
 function pale(c) { return Math.min(...c) > 0.35; }
-const BUDGET = { body: [9000, 1500], glass: [900, 180], detail: [7000, 1300], tail: [450, 80], wheel: [2600, 260] };
+const BUDGET = { body: [14000, 2200], glass: [1100, 260], detail: [11000, 1900], cabin: [3200, 0], tail: [900, 140], wheel: [3400, 420] };
 
 for (const id of ONLY && ONLY !== "all" ? ONLY.split(",") : Object.keys(CARS)) await bake(id, CARS[id]);
 
@@ -63,6 +77,7 @@ async function read(car) {
     if (!mesh) continue;
     const M = node.getWorldMatrix(), det = M[0] * (M[5] * M[10] - M[6] * M[9]) - M[4] * (M[1] * M[10] - M[2] * M[9]) + M[8] * (M[1] * M[6] - M[2] * M[5]);
     for (const p of mesh.listPrimitives()) {
+      if (car.skip?.test(p.getMaterial()?.getName() ?? "none")) continue;
       const P = p.getAttribute("POSITION"), N = p.getAttribute("NORMAL"), mat = p.getMaterial(), n = P.getCount(), ix = p.getIndices()?.getArray() ?? Uint32Array.from({ length: n }, (_, i) => i);
       const name = mat?.getName() ?? "none", base = mat?.getBaseColorFactor() ?? [1, 1, 1, 1], tex = mat?.getBaseColorTexture() ? await picture(mat.getBaseColorTexture()) : null, info = mat?.getBaseColorTextureInfo();
       const T = tex && p.getAttribute(`TEXCOORD_${info?.getTexCoord() ?? 0}`), xf = info?.getExtension("KHR_texture_transform"), v = [];
@@ -163,12 +178,16 @@ async function bake(id, car) {
   const lo = [1e12, 1e12, 1e12], hi = [-1e12, -1e12, -1e12], span = (list) => { lo.fill(1e12); hi.fill(-1e12); for (const t of list) for (const v of t.v) for (let e = 0; e < 3; e++) { lo[e] = Math.min(lo[e], v.p[e]); hi[e] = Math.max(hi[e], v.p[e]); } };
   span(tris);
   const long = hi[0] - lo[0] > hi[2] - lo[2], s = car.length / (long ? hi[0] - lo[0] : hi[2] - lo[2]), q = car.flip ? -1 : 1, done = new Set();
+  // Where two skins share a place the painted one wins.
+  const coat = (t) => car.rules.find(([re]) => re.test(t.name))?.[1] === "body";
   const turn = (p) => (long ? [-p[2] * q, p[1], p[0] * q] : [p[0] * q, p[1], p[2] * q]);
   for (const t of tris) for (const v of t.v) if (!done.has(v)) { done.add(v); v.p = turn(v.p.map((e, a) => (e - (a === 1 ? lo[1] : (lo[a] + hi[a]) / 2)) * s)); v.n = turn(v.n); }
-  if (car.doubled) tris = single(tris);
+  if (car.doubled) tris = single([...tris.filter((t) => coat(t)), ...tris.filter((t) => !coat(t))]);
   if (car.top) tris = tris.filter((t) => t.v.some((v) => v.p[1] < car.top));
   /* --- wheels: the four places where rubber meets the road --- */
   const rubber = tris.filter((t) => car.tire.test(t.name)), hubs = [];
+  const findHubs = () => {
+  hubs.length = 0;
   for (const sx of [1, -1]) for (const sz of [1, -1]) {
     const mine = rubber.filter((t) => t.v[0].p[0] * sx > 0 && t.v[0].p[2] * sz > 0 && t.v[0].p[1] < 0.95).flatMap((t) => t.v.map((v) => v.p));
     if (!mine.length) continue;
@@ -176,14 +195,29 @@ async function bake(id, car) {
     const zs = near.map((p) => p[2]), ys = near.map((p) => p[1]), xs = near.map((p) => p[0]);
     hubs.push({ sx, sz, x0: min(xs), x1: max(xs), z: (min(zs) + max(zs)) / 2, y: (low + max(ys)) / 2, r: Math.max(max(zs) - min(zs), max(ys) - low) / 2, low });
   }
+  };
+  findHubs();
+  // Some models were posed on a slope: stand them level on their four wheels.
+  for (let k = 0; k < 2 && hubs.length === 4; k++) {
+    const at = (f) => [0, 1, 2].map((e) => { const l = hubs.filter(f); return l.reduce((n, h) => n + [(h.x0 + h.x1) / 2, h.y, h.z][e], 0) / l.length; }), sub = (a, b) => a.map((e, i) => e - b[i]), unit = (a) => { const l = Math.hypot(...a); return a.map((e) => e / l); }, cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    const F = unit(sub(at((h) => h.sz > 0), at((h) => h.sz < 0))), side = unit(sub(at((h) => h.sx > 0), at((h) => h.sx < 0)));
+    if (Math.hypot(F[1], side[1]) < 0.012) break;
+    const U = unit(cross(F, side)), X = cross(U, F), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    for (const v of new Set(tris.flatMap((t) => t.v))) { v.p = [dot(v.p, X), dot(v.p, U), dot(v.p, F)]; v.n = [dot(v.n, X), dot(v.n, U), dot(v.n, F)]; }
+    findHubs();
+  }
   console.log(id, "tris", tris.length, "hubs", hubs.map((h) => `${h.sx}${h.sz} x${h.x0.toFixed(2)}..${h.x1.toFixed(2)} z${h.z.toFixed(2)} y${h.y.toFixed(2)} r${h.r.toFixed(3)}`).join(" | "));
   const front = hubs.filter((h) => h.sz > 0), rear = hubs.filter((h) => h.sz < 0), avg = (l, f) => l.reduce((a, h) => a + f(h), 0) / l.length;
   const floor = hubs.length ? avg(hubs, (h) => h.low) : 0, cx = hubs.length ? (Math.max(...hubs.map((h) => h.x1)) + Math.min(...hubs.map((h) => h.x0))) / 2 : 0, cz = hubs.length ? (avg(front, (h) => h.z) + avg(rear, (h) => h.z)) / 2 : 0;
   for (const v of new Set(tris.flatMap((t) => t.v))) v.p = [v.p[0] - cx, v.p[1] - floor, v.p[2] - cz];
   for (const h of hubs) { h.x0 -= cx; h.x1 -= cx; h.z -= cz; h.y -= floor; }
   span(tris);
-  const seen = visible(tris, [hi[0] - lo[0], hi[1], hi[2] - lo[2], lo[2], hi[2]]);
-  const model = hubs.find((h) => h.sx > 0 && h.sz > 0) ?? hubs[0], parts = { body: [], glass: [], detail: [], tail: [], wheel: [] }, stats = {};
+  const size = [hi[0] - lo[0], hi[1], hi[2] - lo[2], lo[2], hi[2]], middle = (t) => [0, 1, 2].map((a) => (t.v[0].p[a] + t.v[1].p[a] + t.v[2].p[a]) / 3);
+  // Covers of lamps are left out so the lamps themselves show; what is seen only through the windows is the cabin.
+  const pane = tris.map((t) => car.rules.find(([re]) => re.test(t.name))?.[1] === "glass"), lens = tris.map((t, i) => { const m = middle(t); return pane[i] && m[1] < hi[1] * (car.lens ?? 0.62) && (m[2] > hi[2] - size[2] * 0.15 || m[2] < lo[2] + size[2] * 0.12); });
+  tris = tris.filter((t, i) => !lens[i] && car.rules.find(([re]) => re.test(t.name))?.[1] !== "drop");
+  const seen = visible(tris, size), open = tris.filter((t) => car.rules.find(([re]) => re.test(t.name))?.[1] !== "glass"), through = visible(open, size), inside = new Set(open.filter((_, i) => through[i]));
+  const model = hubs.find((h) => h.sx > 0 && h.sz > 0 === !car.still) ?? hubs[0], parts = { body: [], glass: [], detail: [], cabin: [], tail: [], wheel: [] }, stats = {};
   const outer = model ? model.x1 : 0, hubX = model ? (car.hubX ?? (model.x0 + model.x1) / 2) : 0;
   tris.forEach((t, i) => {
     const mid = [0, 1, 2].map((a) => (t.v[0].p[a] + t.v[1].p[a] + t.v[2].p[a]) / 3);
@@ -195,7 +229,11 @@ async function bake(id, car) {
     const h = to !== "body" && hubs.find((q) => t.v.every((v) => Math.hypot(v.p[1] - q.y, v.p[2] - q.z) < q.r * 1.04 && v.p[0] > q.x0 - 0.03 && v.p[0] < q.x1 + 0.04));
     // Brakes stay with the car while the wheel turns round them.
     const w = h && !/calip|brembo|plaquette/i.test(t.name);
-    if (!seen[i] || (w && h !== model)) return;
+    if (w && h !== model) return;
+    if (!seen[i]) {
+      if (w || !inside.has(t) || mid[1] < 0.35) return;
+      if (to === "detail") to = "cabin";
+    }
     if (w && to !== "detail") to = "detail";
     const f = look ?? [null, t.r, t.m], name = w ? "wheel" : to;
     (stats[t.name] ??= [0, name])[0]++;
@@ -215,14 +253,15 @@ async function bake(id, car) {
   for (const [kind, tri] of Object.entries(parts)) {
     if (!tri.length) tri.push([0, 0.5, 0, 0, 1, 0, 0, 0, 0, 0.5, 0], [0.001, 0.5, 0, 0, 1, 0, 0, 0, 0, 0.5, 0], [0, 0.5, 0.001, 0, 1, 0, 0, 0, 0, 0.5, 0]);
     const map = new Map(), v = [], idx = new Uint32Array(tri.length);
-    tri.forEach((e, i) => { const key = e.map((c, a) => (a < 3 ? Math.round(c * 2500) : Math.round(c * 10))).join(); let at = map.get(key); if (at === undefined) { at = v.length; map.set(key, at); v.push(e); } idx[i] = at; });
+    tri.forEach((e, i) => { const key = e.map((c, a) => (a < 3 ? Math.round(c * 2500) : a < 6 ? Math.round(c * 24) : Math.round(c * 12))).join(); let at = map.get(key); if (at === undefined) { at = v.length; map.set(key, at); v.push(e); } idx[i] = at; });
     const sp = new Float32Array(v.length * 3), sa = new Float32Array(v.length * 5);
     v.forEach((e, i) => { sp.set(e.slice(0, 3), i * 3); sa.set([e[3], e[4], e[5], (e[6] + e[7] + e[8]) / 3, e[10]], i * 5); });
     let cur = idx; meta.parts[kind] = [];
     for (const [l, budget] of BUDGET[kind].entries()) {
+      if (!budget) { meta.parts[kind].push(null); continue; }
       const target = Math.round(budget * (l ? 1 : car.fine ?? 1));
       if (cur.length / 3 > target) {
-        const w = l ? [0.05, 0.05, 0.05, 0.1, 0.05] : [0.25, 0.25, 0.25, 0.3, 0.1];
+        const w = l ? [0.05, 0.05, 0.05, 0.1, 0.05] : [0.4, 0.4, 0.4, 0.3, 0.1];
         let [res] = MeshoptSimplifier.simplifyWithAttributes(cur, sp, 3, sa, 5, w, null, target * 3, l ? 0.05 : 0.01);
         // Then the smallest loose bits go, a little at a time: asked for all at once it throws away whole windows.
         for (let e = 0.0015; res.length > target * 3.3 && e < 0.05; e *= 1.35) {
@@ -233,16 +272,18 @@ async function bake(id, car) {
         if (res.length > target * 3 * 1.5) { const fine = res; for (let g = 1; g < 6; g *= 1.35) { [res] = MeshoptSimplifier.simplifySloppy(fine, sp, 3, null, Math.round(target * g) * 3, 1); if (res.length > target * 1.8) break; } }
         cur = res;
       }
-      const re = new Map(), order = [], ix = new Uint16Array(cur.length);
+      const re = new Map(), order = [];
+      let ix = new Uint32Array(cur.length);
       cur.forEach((i, a) => { let e = re.get(i); if (e === undefined) { e = order.length; re.set(i, e); order.push(i); } ix[a] = e; });
-      const c = order.length, p = new Int16Array(c * 4), nn = new Int8Array(c * 4), col = new Uint8Array(c * 4), g = (e) => Math.round(Math.max(-1, Math.min(1, e)) * 127);
+      const c = order.length, [remap] = MeshoptEncoder.reorderMesh(ix, true, true), p = new Int16Array(c * 4), nn = new Int16Array(c * 4), col = new Uint8Array(c * 4), g = (e) => Math.round(Math.max(-1, Math.min(1, e)) * 8191) * 4;
       if (c > 65535) throw new Error("too many corners");
-      order.forEach((i, a) => {
-        const e = v[i];
-        for (let b = 0; b < 3; b++) { p[a * 4 + b] = Math.round(e[b] * 9000); nn[a * 4 + b] = g(e[3 + b]); col[a * 4 + b] = Math.round(Math.sqrt(Math.min(1, e[6 + b])) * 255); }
+      order.forEach((i, from) => {
+        const e = v[i], a = remap[from];
+        for (let b = 0; b < 3; b++) { p[a * 4 + b] = Math.round(e[b] * 9000); nn[a * 4 + b] = g(e[3 + b]); col[a * 4 + b] = Math.round(Math.sqrt(Math.max(0, Math.min(1, e[6 + b]))) * 255); }
         nn[a * 4 + 3] = g(e[10]); col[a * 4 + 3] = Math.round(e[9] * 255);
       });
-      meta.parts[kind].push({ v: c, i: ix.length, p: push(p), n: push(nn), c: push(col), x: push(ix) });
+      const pack = (arr, size) => { const b = MeshoptEncoder.encodeVertexBuffer(new Uint8Array(arr.buffer), c, size); return [push(b), b.length]; }, xi = MeshoptEncoder.encodeIndexBuffer(new Uint8Array(ix.buffer), ix.length, 4);
+      meta.parts[kind].push({ v: c, i: ix.length, p: pack(p, 8), n: pack(nn, 8), c: pack(col, 4), x: [push(xi), xi.length] });
       line += ` ${kind}${l}:${cur.length / 3}`;
       const pose = kind === "wheel" ? hubs : [null];
       for (const h of pose) for (let a = 0; a < cur.length; a += 3) shown[l ? "far" : "near"].push({ kind, v: [0, 1, 2].map((b) => { const e = v[cur[a + b]], k = h && h.sx < 0 ? -1 : 1; return { p: h ? [e[0] * k + h.sx * hubX, e[1] + h.y, e[2] * k + h.z] : e.slice(0, 3), n: [e[3] * k, e[4], e[5] * k], c: kind === "body" ? [0.42, 0.05, 0.04] : kind === "glass" ? [0.01, 0.014, 0.016] : kind === "tail" ? [0.5, 0.01, 0.01] : e.slice(6, 9) }; }) });
