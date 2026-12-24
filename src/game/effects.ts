@@ -474,6 +474,13 @@ export class EffectsSystem {
     }
   }
 
+  /** Thin tobacco smoke: a thread off the tip, or a breath of it blown out. */
+  emitWisp(x: number, y: number, z: number, dx: number, dy: number, dz: number, breath: boolean): void {
+    const j = (k: number): number => (Math.random() - 0.5) * k;
+    if (breath) this.smoke.emit(x, y, z, dx * 0.85 + j(0.22), dy * 0.85 + 0.12 + j(0.14), dz * 0.85 + j(0.22), 1 + Math.random() * 0.8, 0.075 + Math.random() * 0.05, 0.86, 0.87, 0.88, 0.2);
+    else this.smoke.emit(x, y, z, j(0.07), 0.26 + Math.random() * 0.1, j(0.07), 0.9 + Math.random() * 0.6, 0.022 + Math.random() * 0.014, 0.8, 0.82, 0.85, 0.24);
+  }
+
   /**
    * Lay one stretch of rubber. Each end is [left x, left z, right x, right z, height, darkness],
    * so stretches that share an end join without gaps.

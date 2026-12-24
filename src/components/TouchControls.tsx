@@ -224,7 +224,7 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
         </div>
         {inCar ? (
           <div className="flex items-end gap-3">
-            <HoldButton label="Horn" hint="Honk the horn" onHold={(held) => held && game.triggerHorn()} />
+            <HoldButton label="Horn" hint="Honk the horn" onHold={(held) => game.setHorn(held)} />
             <HoldButton big label="Brake" hint="Hold for the handbrake" onHold={(held) => game.setTouchBrake(held)} />
           </div>
         ) : !telemetry.down && (

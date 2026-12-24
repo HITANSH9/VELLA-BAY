@@ -10,6 +10,8 @@ export interface PoolItem {
   sy?: number;
   tint?: number;
   q?: THREE.Quaternion;
+  /** Signs: which cells of the painted sheet to show (two u, v pairs). */
+  cell?: readonly number[];
 }
 
 export interface PoolPart {
@@ -90,6 +92,11 @@ export class InstancePool {
     for (const { mesh, tinted } of this.meshes) {
       mesh.setMatrixAt(slot, _m);
       if (tinted) mesh.setColorAt(slot, _c.setHex(it.tint ?? 0xffffff));
+      const sign = it.cell && (mesh.geometry.getAttribute("aSign") as THREE.InstancedBufferAttribute | undefined);
+      if (sign && it.cell) {
+        sign.setXYZW(slot, it.cell[0], it.cell[1], it.cell[2] ?? 0, it.cell[3] ?? 0);
+        sign.needsUpdate = true;
+      }
     }
   }
 }

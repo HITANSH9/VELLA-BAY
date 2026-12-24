@@ -21,7 +21,7 @@ export interface Look {
   slim: boolean;
 }
 
-export type Prop = "none" | "phone" | "coffee" | "bag" | "case" | "camera" | "boombox" | "mat" | "gun" | "rifle";
+export type Prop = "none" | "phone" | "coffee" | "bag" | "case" | "camera" | "boombox" | "mat" | "gun" | "rifle" | "smoke";
 
 const W0 = [0, 0, 0] as const;
 const r = (y: number, rx: number, rz: number, x = 0, z = 0, c: RGB = WHITE, p = 2.3): Ring => ({ x, y, z, rx, rz, p, c, w: W0 });
@@ -81,13 +81,15 @@ const PAIRED: ReadonlySet<PartName> = new Set(["arm", "fore", "hand", "thigh", "
 const MAX = 150;
 const _q0 = new THREE.Quaternion(), _qh = new THREE.Quaternion(), _qt = new THREE.Quaternion(), _qa = new THREE.Quaternion(), _qb = new THREE.Quaternion(), _e = new THREE.Euler();
 const _h = new THREE.Vector3(), _t = new THREE.Vector3(), _a = new THREE.Vector3(), _b = new THREE.Vector3(), _s = new THREE.Vector3(), _m = new THREE.Matrix4(), _c = new THREE.Color();
+// Kept apart from the above, which still hold the body while an arm is drawn.
+const _way = new THREE.Vector3(), _root = new THREE.Vector3();
 const _sphere = new THREE.Sphere(new THREE.Vector3(), 1.4), _frustum = new THREE.Frustum(), _pv = new THREE.Matrix4();
 
 const PROP_SIZE: Record<Prop, readonly [number, number, number]> = {
-  none: [0, 0, 0], gun: [0.032, 0.21, 0.07], rifle: [0.045, 0.56, 0.085], phone: [0.018, 0.15, 0.075], coffee: [0.075, 0.12, 0.075], bag: [0.12, 0.32, 0.3], case: [0.1, 0.3, 0.42], camera: [0.15, 0.1, 0.11], boombox: [0.62, 0.32, 0.2], mat: [0.7, 0.025, 1.8],
+  none: [0, 0, 0], gun: [0.032, 0.21, 0.07], rifle: [0.045, 0.56, 0.085], phone: [0.018, 0.15, 0.075], coffee: [0.075, 0.12, 0.075], bag: [0.12, 0.32, 0.3], case: [0.1, 0.3, 0.42], camera: [0.15, 0.1, 0.11], boombox: [0.62, 0.32, 0.2], mat: [0.7, 0.025, 1.8], smoke: [0.011, 0.062, 0.011],
 };
 const PROP_TONE: Record<Prop, readonly string[]> = {
-  none: ["#000000"], gun: ["#14171a"], rifle: ["#1b1e20"], phone: ["#15181b"], coffee: ["#efe7d6", "#c98a55"], bag: ["#d9532f", "#e8dcc4", "#2c8b8a", "#d8a33a"], case: ["#3a2a1e", "#23282c"], camera: ["#17191b"], boombox: ["#2a2f33"], mat: ["#2c8b8a", "#d9693f", "#7a5fa0"],
+  none: ["#000000"], gun: ["#14171a"], rifle: ["#1b1e20"], phone: ["#15181b"], coffee: ["#efe7d6", "#c98a55"], bag: ["#d9532f", "#e8dcc4", "#2c8b8a", "#d8a33a"], case: ["#3a2a1e", "#23282c"], camera: ["#17191b"], boombox: ["#2a2f33"], mat: ["#2c8b8a", "#d9693f", "#7a5fa0"], smoke: ["#f3efe6"],
 };
 
 export class Crowd {
@@ -120,7 +122,7 @@ export class Crowd {
       const isSkin = k === "head" || k === "hand" || k === "eyes";
       this.parts[k] = { mesh: add(GEO[k](), isSkin ? skin : cloth, MAX * (PAIRED.has(k) ? 2 : 1), k !== "eyes"), n: 0 };
     }
-    this.props = add(new RoundedBoxGeometry(1, 1, 1, 2, 0.12), new THREE.MeshStandardMaterial({ roughness: 0.5 }), MAX);
+    this.props = add(new RoundedBoxGeometry(1, 1, 1, 2, 0.12), new THREE.MeshStandardMaterial({ roughness: 0.5 }), MAX + 60);
     this.bars = add(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ toneMapped: false, depthTest: false, transparent: true, fog: false }), 80, false);
     this.bars.renderOrder = 30;
     const c = document.createElement("canvas");
@@ -181,17 +183,23 @@ export class Crowd {
     if (d < 60) this.put("eyes", _a, _qb, S, S, "#ffffff");
     if (look.hair !== "bald") this.put(look.hair, _a, _qb, S, S, look.hairTone);
     const headY = _a.y + 0.36 * S, hx = _a.x, hz = _a.z;
+    if (prop === "smoke") {
+      this.mouth.set(-0.012, 0.06, 0.118).multiplyScalar(S).applyQuaternion(_qb).add(_a);
+      this.face.set(-0.12, -0.16, 1).normalize().applyQuaternion(_qb);
+    }
 
     for (const k of [0, 1]) {
       const s = k ? -1 : 1;
       _a.set(s * (look.slim ? 0.163 : 0.192) * B, 0.4 * S, 0).applyQuaternion(_qt).add(_t);
       _qa.setFromEuler(_e.set(-p.arm[k], 0, s * p.armOut[k], "XYZ")).premultiply(_qt);
+      if (p.twist[k] !== 0) _qa.multiply(_qb.setFromEuler(_e.set(0, -s * p.twist[k], 0, "XYZ")));
       this.put("arm", _a, _qa, B, S, look.top);
       _b.set(0, -UPPER_ARM * S, 0).applyQuaternion(_qa).add(_a);
       _qb.setFromEuler(_e.set(-p.elbow[k], 0, 0, "XYZ")).premultiply(_qa);
       this.put("fore", _b, _qb, B, S, look.sleeves ? look.top : look.skin);
       this.put("hand", _b, _qb, S, S, look.skin);
-      if (k === 1 && prop !== "none" && prop !== "boombox" && prop !== "mat") {
+      if (k === 1 && prop === "smoke") this.cigarette(_b, _qb, S, p.drag, d);
+      else if (k === 1 && prop !== "none" && prop !== "boombox" && prop !== "mat") {
         const hang = prop === "bag" || prop === "case" ? 0.27 : 0.1;
         _a.set(0, -(FOREARM + 0.07) * S, 0.02).applyQuaternion(_qb).add(_b);
         if (hang > 0.2) _a.y -= hang * 0.75;
@@ -217,6 +225,30 @@ export class Crowd {
     return true;
   }
 
+  /** Burning tip, lips and the way they face, of the smoker drawn last. */
+  readonly ember = new THREE.Vector3();
+  readonly mouth = new THREE.Vector3();
+  readonly face = new THREE.Vector3();
+
+  /** Between two fingers, or between the lips while `drag` is 1. */
+  private cigarette(elbow: THREE.Vector3, fore: THREE.Quaternion, S: number, drag: number, d: number): void {
+    if (d > 60 || this.nProp > MAX + 56) return;
+    const way = _way.set(0.25, -0.35, 0.9).normalize().applyQuaternion(fore).lerp(this.face, drag).normalize();
+    // Where the filter ends.
+    const root = _root.set(0, -(FOREARM + 0.118) * S, 0.004).applyQuaternion(fore).add(elbow).addScaledVector(way, -0.022).lerp(this.mouth, drag * drag * drag);
+    const q = _q0.setFromUnitVectors(_s.set(0, 1, 0), way);
+    const piece = (from: number, len: number, thick: number, tone: THREE.Color): void => {
+      this.props.setMatrixAt(this.nProp, _m.compose(_a.copy(root).addScaledVector(way, from + len / 2), q, _s.set(thick, len, thick)));
+      this.props.setColorAt(this.nProp++, tone);
+    };
+    piece(0, 0.027, 0.0112, _c.set("#c98d4e"));
+    piece(0.026, 0.056, 0.0108, _c.set("#f3efe6"));
+    // The tip brightens on every pull.
+    const glow = 1.1 + 5 * drag;
+    piece(0.081, 0.009, 0.0116, _c.setRGB(glow, glow * 0.24, glow * 0.04));
+    this.ember.copy(root).addScaledVector(way, 0.09);
+  }
+
   private headX = 0;
   private headY = 0;
   private headZ = 0;
@@ -236,7 +268,7 @@ export class Crowd {
 
   prop(kind: Prop, at: THREE.Vector3, q: THREE.Quaternion, seed: number): void {
     const [w, h, d] = PROP_SIZE[kind], tones = PROP_TONE[kind];
-    if (this.nProp >= MAX) return;
+    if (this.nProp >= MAX + 60) return;
     this.props.setMatrixAt(this.nProp, _m.compose(at, q, _s.set(w, h, d)));
     this.props.setColorAt(this.nProp++, _c.set(tones[seed % tones.length]));
   }

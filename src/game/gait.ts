@@ -25,9 +25,14 @@ export class Pose {
   readonly arm = [0, 0];
   readonly armOut = [0.12, 0.12];
   readonly elbow = [0.22, 0.22];
+  /** Turn of the upper arm about its own length: positive folds the forearm across the body. */
+  readonly twist = [0, 0];
+  /** Cigarette: 0 held at the side, 1 between the lips. */
+  drag = 0;
 
   reset(): this {
     this.hipY = 0.93;
+    this.drag = this.twist[0] = this.twist[1] = 0;
     this.hipPitch = this.hipYaw = this.hipRoll = this.spinePitch = this.spineYaw = this.spineRoll = this.headPitch = this.headYaw = 0;
     for (const k of [0, 1]) {
       this.hip[k] = this.foot[k] = this.arm[k] = 0;

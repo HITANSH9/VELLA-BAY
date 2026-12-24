@@ -1,7 +1,6 @@
-import { Color } from "three";
 import type { Collider } from "./buildings";
 import { BLOCK_KINDS, BOARDWALK, CITY, MAP_EXTENT, OUTER_W, PIER, RING, RING_JUNCTIONS, isPark } from "./layout";
-import { WATER_Y, terrainColor, terrainHeight } from "./terrain";
+import { WATER_Y, coastX, terrainHeight } from "./terrain";
 
 /** One painted top-down chart of the city, shared by the minimap and the full map. */
 
@@ -61,86 +60,167 @@ export function getBaseMap(): HTMLCanvasElement {
   });
   const g = canvas.getContext("2d") as CanvasRenderingContext2D;
 
-  /* ---------- land and sea, smoothed up from a small grid ---------- */
-  const n = 320, small = document.createElement("canvas");
-  small.width = small.height = n;
-  const sg = small.getContext("2d") as CanvasRenderingContext2D, img = sg.createImageData(n, n), c = new Color();
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = -MAP_EXTENT + ((i + 0.5) / n) * MAP_EXTENT * 2, z = -MAP_EXTENT + ((j + 0.5) / n) * MAP_EXTENT * 2, h = terrainHeight(x, z), o = (j * n + i) * 4;
-    if (h < WATER_Y) {
-      const d = Math.min(1, (WATER_Y - h) / 6);
-      img.data.set([74 - d * 38, 150 - d * 62, 166 - d * 52, 255], o);
-    } else {
-      // Simple hill shading from the north-west.
-      const k = 0.92 + Math.max(-0.3, Math.min(0.3, (h - terrainHeight(x + 7, z + 7)) * 0.045));
-      terrainColor(x, z, h, c).convertLinearToSRGB();
-      img.data.set([Math.min(255, c.r * 255 * k + 18), Math.min(255, c.g * 255 * k + 18), Math.min(255, c.b * 255 * k + 14), 255], o);
-    }
-  }
-  sg.putImageData(img, 0, 0);
-  g.imageSmoothingQuality = "high";
-  g.drawImage(small, 0, 0, PX, PX);
+  paintGround(g);
 
   const rect = (x0: number, z0: number, x1: number, z1: number, fill: string): void => {
     g.fillStyle = fill;
     g.fillRect(at(x0), at(z0), (x1 - x0) * MAP_SCALE, (z1 - z0) * MAP_SCALE);
   };
-
-  /* ---------- roads first, blocks on top ---------- */
-  rect(CITY.minX, CITY.minZ - OUTER_W, CITY.maxX + OUTER_W, CITY.maxZ + OUTER_W, "#d2ccc0");
-  rect(BOARDWALK.x0, CITY.minZ - OUTER_W, BOARDWALK.x1, CITY.maxZ + OUTER_W, "#b98f62");
-  rect(CITY.minX, CITY.minZ, CITY.maxX, CITY.maxZ, "#5b6166");
-  g.strokeStyle = "#5b6166";
-  g.lineWidth = RING.roadW * MAP_SCALE;
-  g.strokeRect(at(RING.xMin), at(RING.zMin), (RING.xMax - RING.xMin) * MAP_SCALE, (RING.zMax - RING.zMin) * MAP_SCALE);
-  for (const x of RING_JUNCTIONS.north) rect(x - 8, RING.zMin, x + 8, CITY.minZ, "#5b6166");
-  for (const x of RING_JUNCTIONS.south) rect(x - 8, CITY.maxZ, x + 8, RING.zMax, "#5b6166");
-  for (const z of RING_JUNCTIONS.east) rect(CITY.maxX, z - 8, RING.xMax, z + 8, "#5b6166");
-  for (const z of RING_JUNCTIONS.west) rect(RING.xMin, z - 8, CITY.minX, z + 8, "#5b6166");
-  g.strokeStyle = "rgba(240,196,92,0.75)";
-  g.lineWidth = 1;
-  const stroke = (x0: number, z0: number, x1: number, z1: number): void => {
+  const line = (...p: number[]): void => {
     g.beginPath();
-    g.moveTo(at(x0), at(z0));
-    g.lineTo(at(x1), at(z1));
-    g.stroke();
+    for (let i = 0; i < p.length; i += 2) g.lineTo(at(p[i]), at(p[i + 1]));
   };
-  for (const x of CITY.xs) stroke(x, CITY.minZ, x, CITY.maxZ);
-  for (const z of CITY.zs) stroke(CITY.minX, z, CITY.maxX, z);
-  g.strokeRect(at(RING.xMin), at(RING.zMin), (RING.xMax - RING.xMin) * MAP_SCALE, (RING.zMax - RING.zMin) * MAP_SCALE);
 
+  /* ---------- the built-up area ---------- */
+  rect(BOARDWALK.x0, CITY.minZ - OUTER_W, BOARDWALK.x1, CITY.maxZ + OUTER_W, INK.timber);
+  rect(CITY.minX, CITY.minZ - OUTER_W, CITY.maxX + OUTER_W, CITY.maxZ + OUTER_W, INK.block);
   CITY.blockCZ.forEach((cz, r) => CITY.blockCX.forEach((cx, i) => {
-    const kind = BLOCK_KINDS[r][i], h = CITY.blockHalf;
-    g.fillStyle = isPark(kind) ? "#d2ccc0" : kind === "parking" ? "#8b8f92" : "#ddd7cb";
-    g.beginPath();
-    g.roundRect(at(cx - h), at(cz - h), h * 2 * MAP_SCALE, h * 2 * MAP_SCALE, 5 * MAP_SCALE);
-    g.fill();
-    if (!isPark(kind)) return;
-    rect(cx - 40.5, cz - 40.5, cx + 40.5, cz + 40.5, "#86a55c");
-    rect(cx - 2.4, cz - 40.5, cx + 2.4, cz + 40.5, "#d8cfba");
-    rect(cx - 40.5, cz - 2.4, cx + 40.5, cz + 2.4, "#d8cfba");
-    g.fillStyle = "#d8cfba";
-    g.beginPath();
-    g.arc(at(cx), at(cz), 9.6 * MAP_SCALE, 0, 7);
-    g.fill();
+    const kind = BLOCK_KINDS[r][i], h = CITY.blockHalf, w = 40.5;
+    if (isPark(kind)) {
+      g.fillStyle = INK.park;
+      g.beginPath();
+      g.roundRect(at(cx - h), at(cz - h), h * 2 * MAP_SCALE, h * 2 * MAP_SCALE, 6 * MAP_SCALE);
+      g.fill();
+      rect(cx - 1.8, cz - w, cx + 1.8, cz + w, INK.path);
+      rect(cx - w, cz - 1.8, cx + w, cz + 1.8, INK.path);
+      g.strokeStyle = INK.path;
+      g.lineWidth = 3.4 * MAP_SCALE;
+      g.beginPath();
+      g.arc(at(cx), at(cz), 12.8 * MAP_SCALE, 0, 7);
+      g.stroke();
+    } else if (kind === "parking") {
+      // Bays, drawn as fine hatching.
+      g.strokeStyle = INK.bay;
+      g.lineWidth = 1.4;
+      for (let k = -32; k <= 32; k += 5) for (const q of [-24, -4, 16]) {
+        line(cx + k, cz + q - 5, cx + k, cz + q + 5);
+        g.stroke();
+      }
+    }
   }));
+
+  /* ---------- buildings: a drop of shade under each, taller ones lighter ---------- */
+  g.fillStyle = "rgba(0,0,0,0.3)";
+  for (const f of footprints) if (f.maxY > 2) g.fillRect(at(f.minX) + 2.4, at(f.minZ) + 2.4, (f.maxX - f.minX) * MAP_SCALE, (f.maxZ - f.minZ) * MAP_SCALE);
   for (const f of footprints) {
-    const k = Math.min(1, f.maxY / 130), v = Math.round(178 - k * 78);
-    rect(f.minX, f.minZ, f.maxX, f.maxZ, `rgb(${v + 6},${v},${v - 10})`);
-    g.strokeStyle = "rgba(70,62,52,0.5)";
-    g.lineWidth = 0.8;
-    g.strokeRect(at(f.minX), at(f.minZ), (f.maxX - f.minX) * MAP_SCALE, (f.maxZ - f.minZ) * MAP_SCALE);
+    const cx = (f.minX + f.maxX) / 2, cz = (f.minZ + f.maxZ) / 2, i = Math.round((cx + 275) / 110), r = Math.round((cz + 125) / 110);
+    const known = LANDMARK[BLOCK_KINDS[r]?.[i] ?? ""], k = Math.min(1, f.maxY / 120);
+    rect(f.minX, f.minZ, f.maxX, f.maxZ, known ?? `rgb(${Math.round(74 + k * 44)},${Math.round(85 + k * 46)},${Math.round(86 + k * 50)})`);
   }
 
+  /* ---------- roads on top: a dark edge first, so they stay crisp at every size ---------- */
+  const minor: number[][] = [], major: number[][] = [];
+  CITY.xs.forEach((x, i) => {
+    const north = (RING_JUNCTIONS.north as readonly number[]).includes(x), south = (RING_JUNCTIONS.south as readonly number[]).includes(x);
+    (i === 3 ? major : minor).push([x, north ? RING.zMin : CITY.zs[0], x, south ? RING.zMax : CITY.zs[CITY.zs.length - 1]]);
+  });
+  CITY.zs.forEach((z, i) => {
+    const west = (RING_JUNCTIONS.west as readonly number[]).includes(z), east = (RING_JUNCTIONS.east as readonly number[]).includes(z);
+    (i === 2 ? major : minor).push([west ? RING.xMin : CITY.xs[0], z, east ? RING.xMax : CITY.xs[CITY.xs.length - 1], z]);
+  });
+  const ring = [RING.xMin, RING.zMin, RING.xMax, RING.zMin, RING.xMax, RING.zMax, RING.xMin, RING.zMax];
+  g.lineCap = "square";
+  g.lineJoin = "round";
+  const road = (p: number[], width: number, color: string, closed = false): void => {
+    line(...p);
+    if (closed) g.closePath();
+    g.strokeStyle = color;
+    g.lineWidth = width * MAP_SCALE;
+    g.stroke();
+  };
+  for (const p of [...minor, ...major]) road(p, 18.5, INK.edge);
+  road(ring, 21, INK.edge, true);
+  for (const p of minor) road(p, 13.5, INK.road);
+  for (const p of major) road(p, 15.5, INK.main);
+  road(ring, 15.5, INK.ring, true);
+
   /* ---------- pier ---------- */
-  rect(PIER.deckX1, PIER.z - PIER.halfW, PIER.rampX0, PIER.z + PIER.halfW, "#a67c52");
-  g.strokeStyle = "#f4ead8";
-  g.lineWidth = 2;
+  rect(PIER.deckX1, PIER.z - PIER.halfW, RING.xMin - RING.halfW, PIER.z + PIER.halfW, INK.timber);
+  g.strokeStyle = "#e9dcc0";
+  g.lineWidth = 2.4;
   g.beginPath();
-  g.arc(at(PIER.wheelX), at(PIER.z), 11 * MAP_SCALE, 0, 7);
+  for (let k = 0; k < 4; k++) {
+    const a = (k / 4) * Math.PI, c = Math.cos(a) * 12 * MAP_SCALE, q = Math.sin(a) * 12 * MAP_SCALE;
+    g.moveTo(at(PIER.wheelX) - c, at(PIER.z) - q);
+    g.lineTo(at(PIER.wheelX) + c, at(PIER.z) + q);
+  }
+  g.moveTo(at(PIER.wheelX) + 12 * MAP_SCALE, at(PIER.z));
+  g.arc(at(PIER.wheelX), at(PIER.z), 12 * MAP_SCALE, 0, 7);
   g.stroke();
   base = canvas;
   return canvas;
+}
+
+/** A night chart: dark land, darker sea, pale roads, so routes and marks stand out. */
+export const SEA = "#0f2830";
+const INK = {
+  block: "#2b3435", park: "#2f5b41", path: "#6f9470", bay: "#46514f", timber: "#8b6d4a",
+  edge: "#171d1e", road: "#8f9a98", main: "#c4c6b9", ring: "#cfae72",
+} as const;
+/** Buildings people look for by name. */
+const LANDMARK: Record<string, string> = { hospital: "#a8605c", mall: "#a8854f", arena: "#7d6aa3", hotel: "#5c86a0" };
+
+/**
+ * Land, beach, hills and sea. Heights are sampled on a grid and blended between,
+ * then every edge (shore, depth steps, contour lines) is drawn sharp at full size.
+ */
+function paintGround(g: CanvasRenderingContext2D): void {
+  const n = 321, cell = (MAP_EXTENT * 2) / (n - 1), h = new Float32Array(n * n), sand = new Float32Array(n * n);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = -MAP_EXTENT + i * cell, z = -MAP_EXTENT + j * cell;
+    h[j * n + i] = terrainHeight(x, z);
+    sand[j * n + i] = (x - coastX(z) - 62) / 14;
+  }
+  const lerp = (a: number, b: number, k: number): number => a + (b - a) * k, clip = (v: number): number => (v < 0 ? 0 : v > 1 ? 1 : v);
+  // Painted in strips, to keep the memory needed at any moment small.
+  const strip = 120, px = (MAP_EXTENT * 2) / PX;
+  for (let top = 0; top < PX; top += strip) {
+    const rows = Math.min(strip, PX - top), img = g.createImageData(PX, rows), d = img.data;
+    for (let y = 0; y < rows; y++) {
+      const v = ((top + y + 0.5) * px) / cell, j = Math.min(n - 2, Math.floor(v)), fv = v - j;
+      for (let x = 0; x < PX; x++) {
+        const u = ((x + 0.5) * px) / cell, i = Math.min(n - 2, Math.floor(u)), fu = u - i, o = j * n + i;
+        const a = h[o], b = h[o + 1], c = h[o + n], e = h[o + n + 1], t0 = lerp(a, b, fu), t1 = lerp(c, e, fu), H = lerp(t0, t1, fv);
+        const gx = lerp(b - a, e - c, fv) / cell, gz = (t1 - t0) / cell, slope = Math.hypot(gx, gz) + 1e-4;
+        // Distance in pixels to a given height, for edges that are neither jagged nor blurred.
+        const past = (level: number): number => clip(((H - level) / slope) / px + 0.5);
+        let r: number, q: number, w: number;
+        const depth = WATER_Y - H;
+        // Sea: three flat steps of depth.
+        const s1 = 1 - past(WATER_Y - 1.6), s2 = 1 - past(WATER_Y - 5);
+        r = lerp(lerp(34, 22, s1), 15, s2);
+        q = lerp(lerp(78, 56, s1), 40, s2);
+        w = lerp(lerp(88, 66, s1), 48, s2);
+        const land = past(WATER_Y);
+        if (land > 0) {
+          const k = clip(H / 90), light = Math.max(-0.5, Math.min(0.6, (gx + gz) * 0.9)) * 15;
+          let lr = lerp(37, 62, k) + light, lg = lerp(47, 70, k) + light, lb = lerp(44, 60, k) + light;
+          const inland = clip(lerp(lerp(sand[o], sand[o + 1], fu), lerp(sand[o + n], sand[o + n + 1], fu), fv) * 6 + 0.5);
+          lr = lerp(112, lr, inland);
+          lg = lerp(100, lg, inland);
+          lb = lerp(74, lb, inland);
+          if (H > 5 && inland > 0.5) {
+            // Contour lines every eight metres, each fifth one stronger.
+            const f = H / 8, m = Math.round(f), off = (Math.abs(f - m) * 8) / slope / px, on = clip(1.35 - off) * (m % 5 ? 13 : 26) * clip(slope * 9);
+            lr += on;
+            lg += on;
+            lb += on * 0.9;
+          }
+          r = lerp(r, lr, land);
+          q = lerp(q, lg, land);
+          w = lerp(w, lb, land);
+        }
+        // Surf along the shore.
+        const surf = depth > -0.5 && depth < 2 ? clip(1.9 - Math.abs(depth / slope) / px) * 0.75 : 0;
+        const p = (y * PX + x) * 4;
+        d[p] = lerp(r, 176, surf);
+        d[p + 1] = lerp(q, 206, surf);
+        d[p + 2] = lerp(w, 200, surf);
+        d[p + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, top);
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -149,54 +229,108 @@ export function getBaseMap(): HTMLCanvasElement {
 
 type Project = (x: number, z: number) => [number, number];
 
-/** [text, x, z, size, smallest zoom at which it appears] */
-const LABELS: ReadonlyArray<readonly [string, number, number, number, number]> = [
-  ["DOWNTOWN", 0, -14, 19, 0], ["LAUREL HEIGHTS", -220, -70, 13, 0], ["CIVIC QUARTER", -220, 192, 13, 0.6], ["EASTSIDE", 220, 0, 14, 0], ["EASTGATE", 440, 20, 14, 0],
-  ["SOUTHBANK", -20, 372, 15, 0], ["MARINA DISTRICT", 440, 372, 13, 0], ["VESPER BEACH", -430, 60, 14, 0], ["CRESTLINE HILLS", -120, -520, 15, 0], ["MESA VERDE", 790, 120, 15, 0], ["SUNSET FLATS", 130, 690, 15, 0],
-  ["PIER 21", -486, 186, 12, 0], ["LAUREL PARK", -165, 76, 11, 0.9], ["PALM GROVE", 165, 186, 11, 0.9], ["MARINA GREEN", 275, 296, 11, 0.9], ["VELA ARENA", 165, 95, 11, 0.9],
-  ["HOSPITAL", 385, -138, 11, 0.9], ["MERCADO", 385, 80, 11, 0.9], ["VELA TOWER", -77, -37, 10, 1.1], ["THE VESPER", -299, -15, 10, 1.1], ["HOTEL SOLANA", -299, 205, 10, 1.1], ["DUNES INN", -299, 425, 10, 1.1],
+/** [text, x, z, size, smallest zoom at which it appears]. The first group are districts, set wide and quiet. */
+const DISTRICTS: ReadonlyArray<readonly [string, number, number, number, number]> = [
+  ["DOWNTOWN", 0, -15, 20, 0], ["LAUREL HEIGHTS", -220, -15, 14, 0], ["CIVIC QUARTER", -220, 205, 14, 0], ["EASTSIDE", 220, 0, 15, 0], ["EASTGATE", 440, -15, 15, 0],
+  ["SOUTHBANK", -55, 370, 15, 0], ["MARINA DISTRICT", 440, 370, 14, 0], ["VESPER BEACH", -372, 60, 14, 0], ["CRESTLINE HILLS", -60, -420, 17, 0], ["MESA VERDE", 790, 120, 17, 0], ["SUNSET FLATS", 110, 640, 17, 0], ["PACIFIC", -760, 330, 17, 0],
+];
+const PLACES: ReadonlyArray<readonly [string, number, number, number, number]> = [
+  ["Pier 21", -486, 188, 12.5, 0], ["Laurel Park", -165, 72, 12, 0.75], ["Palm Grove", 165, 182, 12, 0.75], ["Marina Green", 275, 292, 12, 0.75], ["Vela Arena", 165, 95, 12, 0.75],
+  ["Santa Vela Hospital", 385, -108, 12, 0.75], ["Mercado Vela", 385, 95, 12, 0.75], ["Vela Tower", -77, -37, 11, 1.2], ["The Vesper", -299, -15, 11, 1.2], ["Hotel Solana", -299, 205, 11, 1.2], ["Dunes Inn", -299, 425, 11, 1.2],
 ];
 
-export function drawLabels(g: CanvasRenderingContext2D, to: Project, zoom: number, dpr: number): void {
+export type Box = [number, number, number, number];
+const meets = (a: Box, b: Box): boolean => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+
+/**
+ * Names on the full map. `taken` holds the marks already in place; a name that
+ * would run into one, or into another name, moves a little or is left out.
+ */
+export function drawLabels(g: CanvasRenderingContext2D, to: Project, zoom: number, dpr: number, taken: Box[]): void {
+  g.save();
   g.textAlign = "center";
   g.textBaseline = "middle";
   g.lineJoin = "round";
-  const text = (t: string, x: number, y: number, px: number, ink: string): void => {
-    g.font = `800 ${px * dpr}px Manrope, Arial, sans-serif`;
-    g.lineWidth = px * 0.28 * dpr;
-    g.strokeStyle = "rgba(18,24,24,0.72)";
-    g.strokeText(t, x, y);
-    g.fillStyle = ink;
-    g.fillText(t, x, y);
+  const spaced = g as CanvasRenderingContext2D & { letterSpacing?: string };
+
+  const put = (t: string, x: number, z: number, px: number, ink: string, wide: number, weight: number): void => {
+    const [X, Y] = to(x, z);
+    if ("letterSpacing" in g) spaced.letterSpacing = `${wide * px}px`;
+    g.font = `${weight} ${px}px Manrope, Arial, sans-serif`;
+    const w = g.measureText(t).width / 2 + 3 * dpr, h = px * 0.62;
+    for (const dy of [0, -1.5, 1.5, -2.8, 2.8, 4]) {
+      const y = Y + dy * px, box: Box = [X - w, y - h, X + w, y + h];
+      if (taken.some((q) => meets(q, box))) continue;
+      taken.push(box);
+      g.lineWidth = px * 0.34;
+      g.strokeStyle = "rgba(14,19,20,0.86)";
+      g.strokeText(t, X, y);
+      g.fillStyle = ink;
+      g.fillText(t, X, y);
+      break;
+    }
+    if ("letterSpacing" in g) spaced.letterSpacing = "0px";
   };
-  if (zoom > 1.25) {
-    CITY.xs.forEach((x, i) => CITY.blockCZ.forEach((z, r) => {
-      if ((i + r) % 2) return;
-      const [px, py] = to(x, z);
+  const k = Math.min(1.4, Math.max(0.72, zoom ** 0.4)) * dpr;
+  for (const [t, x, z, s, min] of DISTRICTS) if (zoom >= min) put(t, x, z, s * k, t === "PACIFIC" ? "#7fb0bb" : "#f2ead9", 0.09, 800);
+  for (const [t, x, z, s, min] of PLACES) if (zoom >= min) put(t, x, z, s * k, "#cfe0d6", 0, 700);
+
+  // Street names sit inside the roads themselves, like on a printed plan.
+  if (zoom > 0.95) {
+    const px = Math.min(13, 4.2 + zoom * 5.4) * dpr, every = zoom > 1.7 ? 1 : 2;
+    g.font = `800 ${px}px Manrope, Arial, sans-serif`;
+    g.fillStyle = "#14191a";
+    // A pale rim keeps a name readable where the route runs over it.
+    g.strokeStyle = "rgba(214,218,206,0.75)";
+    g.lineWidth = px * 0.24;
+    const name = (t: string, x: number, y: number, up = false): void => {
+      const a = g.measureText(t).width / 2 + 2 * dpr, b = px * 0.55, box: Box = up ? [x - b, y - a, x + b, y + a] : [x - a, y - b, x + a, y + b];
+      if (taken.some((q) => meets(q, box))) return;
       g.save();
-      g.translate(px, py);
-      g.rotate(-Math.PI / 2);
-      text(AVENUES[i], 0, 0, 10, "#f3e6c4");
+      g.translate(x, y);
+      if (up) g.rotate(-Math.PI / 2);
+      g.strokeText(t, 0, px * 0.06);
+      g.fillText(t, 0, px * 0.06);
       g.restore();
+    };
+    CITY.xs.forEach((x, i) => CITY.blockCZ.forEach((z, r) => {
+      if ((i + r) % every) return;
+      name(AVENUES[i], ...to(x, z), true);
     }));
     CITY.zs.forEach((z, i) => CITY.blockCX.forEach((x, c) => {
-      if ((i + c) % 2) return;
-      const [px, py] = to(x, z);
-      text(STREETS[i], px, py, 10, "#f3e6c4");
+      if ((i + c) % every) return;
+      name(STREETS[i], ...to(x, z));
     }));
+    for (const [x, z, up] of [[110, RING.zMin, false], [110, RING.zMax, false], [RING.xMin, 95, true], [RING.xMax, 260, true]] as const) name("Ring Road", ...to(x, z), up);
   }
-  const k = Math.min(1.35, Math.max(0.78, zoom ** 0.35));
-  for (const [t, x, z, s, min] of LABELS) if (zoom >= min) {
-    const [px, py] = to(x, z);
-    text(t, px, py, s * k, "#fbf4e4");
-  }
+  g.restore();
+}
+
+/** Length of the bar and what it stands for, bottom left of the full map. */
+export function drawScale(g: CanvasRenderingContext2D, x: number, y: number, zoom: number, dpr: number): void {
+  const m = [50, 100, 200, 500, 1000].find((v) => v * zoom > 70) ?? 1000, w = m * zoom * dpr;
+  g.save();
+  g.strokeStyle = "#f2ead9";
+  g.lineWidth = 2 * dpr;
+  g.beginPath();
+  g.moveTo(x, y - 6 * dpr);
+  g.lineTo(x, y);
+  g.lineTo(x + w, y);
+  g.lineTo(x + w, y - 6 * dpr);
+  g.stroke();
+  g.fillStyle = "#f2ead9";
+  g.font = `700 ${12 * dpr}px Manrope, Arial, sans-serif`;
+  g.textAlign = "left";
+  g.textBaseline = "alphabetic";
+  g.fillText(m < 1000 ? `${m} m` : "1 km", x + 6 * dpr, y - 6 * dpr);
+  g.restore();
 }
 
 export function drawRoute(g: CanvasRenderingContext2D, points: ReadonlyArray<readonly [number, number]>, to: Project, width: number): void {
   if (points.length < 2) return;
   g.save();
   g.lineCap = g.lineJoin = "round";
-  for (const [col, w] of [["rgba(38,16,74,0.75)", 1.9], ["#b77bff", 1]] as const) {
+  for (const [col, w] of [["rgba(24,8,48,0.9)", 1.75], ["#b982ff", 1.1], ["#ead9ff", 0.3]] as const) {
     g.beginPath();
     points.forEach(([x, z], i) => (i ? g.lineTo(...to(x, z)) : g.moveTo(...to(x, z))));
     g.strokeStyle = col;
@@ -232,7 +366,7 @@ export function drawPin(g: CanvasRenderingContext2D, x: number, y: number, s: nu
 export function drawArrow(g: CanvasRenderingContext2D, x: number, y: number, heading: number, s: number): void {
   g.save();
   g.translate(x, y);
-  g.fillStyle = "rgba(255,196,96,0.32)";
+  g.fillStyle = "rgba(255,255,255,0.22)";
   g.beginPath();
   g.arc(0, 0, s * 2, 0, 7);
   g.fill();
@@ -243,10 +377,10 @@ export function drawArrow(g: CanvasRenderingContext2D, x: number, y: number, hea
   g.lineTo(0, s * 0.45);
   g.lineTo(-s, s);
   g.closePath();
-  g.fillStyle = "#ffb03a";
+  g.fillStyle = "#ffffff";
   g.fill();
   g.lineWidth = Math.max(1, s * 0.24);
-  g.strokeStyle = "#16120b";
+  g.strokeStyle = "#101617";
   g.stroke();
   g.restore();
 }
@@ -375,7 +509,7 @@ export function drawPad(g: CanvasRenderingContext2D, x: number, y: number, s: nu
 function caption(g: CanvasRenderingContext2D, text: string, x: number, y: number, dpr: number, ink: string): void {
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.font = `800 ${10.5 * dpr}px Manrope, Arial, sans-serif`;
+  g.font = `800 ${12 * dpr}px Manrope, Arial, sans-serif`;
   g.lineWidth = 3 * dpr;
   g.strokeStyle = "rgba(18,24,24,0.78)";
   g.strokeText(text, x, y);

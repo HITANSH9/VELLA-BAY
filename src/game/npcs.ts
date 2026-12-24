@@ -156,6 +156,10 @@ export interface Agent {
   eyeX: number;
   eyeZ: number;
   eye: number;
+  /** Smokers: seconds of cigarette left, or (negative) until the next one. 0 = does not smoke. */
+  smoke: number;
+  /** Seconds left of hurrying because a driver honked. */
+  hurry: number;
   /** Progress check, so nobody walks on the spot. */
   markX: number;
   markZ: number;
@@ -273,6 +277,8 @@ const SEATED: ReadonlySet<State> = new Set(["bench", "sun", "dine", "clerk"]);
 const TOUCH = 0.62;
 const FIXED: ReadonlySet<State> = new Set(["chat", "photo", "bench", "sun", "workout", "dance", "watch", "clerk", "dine"]);
 const MAX = 128;
+/** Who might be seen with a cigarette. */
+const SMOKERS: ReadonlySet<Role> = new Set(["stroller", "commuter", "chatter", "bench"]);
 const NEAR_TARGET = 88;
 /** Master switch. Off: crimes are never reported, so there are no stars and no officers. */
 export const POLICE: boolean = false;
@@ -283,6 +289,13 @@ const SQUAD = [0, 2, 3, 4, 5, 7];
 const SHOOTERS = [0, 1, 1, 2, 2, 3];
 /** Seconds out of sight before the police start losing the trail. */
 export const LOSE_SIGHT = 5;
+
+/** One pull every seven to eleven seconds: how far the hand is up, and how hard they are breathing out. */
+function puff(t: number, seed: number): { up: number; out: number } {
+  const len = 7 + (seed % 9) * 0.5, u = (t + seed * 1.37) % len, ease = (k: number): number => k * k * (3 - 2 * k);
+  const up = u < 0.7 ? ease(u / 0.7) : u < 1.9 ? 1 : u < 2.6 ? ease((2.6 - u) / 0.7) : 0;
+  return { up, out: u > 2.5 && u < 3.9 ? Math.sin(((u - 2.5) / 1.4) * Math.PI) : 0 };
+}
 
 function buildGraph(): { nodes: Node[]; parks: Array<{ x: number; z: number }> } {
   const nodes: Node[] = [], parks: Array<{ x: number; z: number }> = [];
@@ -422,10 +435,33 @@ export class NpcSystem {
       id: this.nextId++, maxHp: 100, poise: 100, flinch: 0, flinchSide: 1, limp: 0, brave: !cop && role !== "sunbather" && role !== "bench" && this.rnd() < (role === "workout" ? 0.75 : 0.34), rush: false, threat: 0,
       swat, burst: 0, windup: 0, recoil: 0, strafe: this.rnd() < 0.5 ? -1 : 1, strafeT: 0, side: this.rnd() < 0.5 ? -1 : 1, search: false,
       nerve: this.rnd(), mood: 0, met: 0, wary: 0, fx: x, fz: z, think: this.rnd() * 0.5, second: false, sx: 0, sz: 0, stumble: 0, spin: 1, bumps: 0, bumpT: 0, huff: 0, hx: x, hz: z,
-      group: 0, lead: null, seenBody: 0, ward: null, point: null, eyeX: 0, eyeZ: 0, eye: 0, markX: x, markZ: z, mark: 0,
+      group: 0, lead: null, seenBody: 0, ward: null, point: null, eyeX: 0, eyeZ: 0, eye: 0, smoke: 0, hurry: 0, markX: x, markZ: z, mark: 0,
     };
+    if (!cop && SMOKERS.has(role) && this.rnd() < (role === "stroller" ? 0.24 : 0.3)) {
+      // Some have one lit as they come into view, the rest are between two.
+      a.smoke = this.rnd() < 0.7 ? 25 + this.rnd() * 70 : -this.rnd() * 40;
+      if (a.smoke > 0 && a.prop !== "bag" && a.prop !== "case") a.prop = "smoke";
+    }
     this.agents.push(a);
     return a;
+  }
+
+  /** Light up, smoke it down, drop the end, and want another one a while later. */
+  private light(a: Agent, dt: number): void {
+    if (a.smoke > 0) {
+      a.smoke -= dt;
+      if (a.prop !== "smoke") a.smoke = -20 - this.rnd() * 40;
+      else if (a.smoke <= 0) {
+        a.prop = "none";
+        a.smoke = -30 - this.rnd() * 60;
+      }
+      return;
+    }
+    a.smoke = Math.min(-0.01, a.smoke + dt);
+    if (a.smoke > -0.02 && a.prop === "none" && !PANICKED.has(a.state) && !DOWNED.has(a.state) && a.state !== "jog") {
+      a.prop = "smoke";
+      a.smoke = 60 + this.rnd() * 50;
+    }
   }
 
   private free(x: number, z: number, gap = 1.4): boolean {
@@ -639,7 +675,7 @@ export class NpcSystem {
       }
     }
     // Some are standing about when they come into view rather than all marching off.
-    if (role !== "jogger" && this.rnd() < 0.3) this.pause(a, this.rnd() < 0.5 ? "phone" : "look", 5, a.yaw);
+    if (role !== "jogger" && this.rnd() < 0.3) this.pause(a, a.prop !== "smoke" && this.rnd() < 0.5 ? "phone" : "look", 5, a.yaw);
     return true;
   }
 
@@ -776,9 +812,10 @@ export class NpcSystem {
     const n = this.nodes[a.node], sea = n.kind === "board" || n.kind === "pier", k = this.rnd();
     if (a.path.length === 0) {
       if (a.role === "photographer") return this.pause(a, "photo", 6, sea ? -Math.PI / 2 : n.inward);
+      if (a.prop === "smoke" && k < 0.7) return this.pause(a, "look", 9, sea ? -Math.PI / 2 : n.inward + Math.PI);
       if (a.role === "shopper" && k < 0.6) return this.pause(a, "look", 4, n.inward);
       if (a.role !== "jogger" && k < 0.5) return this.pause(a, sea ? "look" : "phone", 4, sea ? -Math.PI / 2 : n.inward);
-    } else if (a.home === "walk" && k < 0.05) return this.pause(a, "phone", 3, a.yaw);
+    } else if (a.home === "walk" && k < 0.05) return this.pause(a, a.prop === "smoke" ? "look" : "phone", 3, a.yaw);
     this.advance(a);
   }
 
@@ -840,7 +877,7 @@ export class NpcSystem {
     }
     if (!c.inCar) avoid(c.px, c.pz, 0, 0);
     this.world.props?.near(a.x + dx * 0.9, a.z + dz * 0.9, 1.1, (p) => avoid(p.x, p.z, 0, 0, p.r));
-    const want = (a.crossing ? Math.max(2.2, a.pace) : a.pace) * slow;
+    const want = (a.crossing ? Math.max(a.hurry > 0 ? 3.4 : 2.2, a.pace) : a.pace) * slow;
     a.v += clamp(want - a.v, -4 * dt, 2.4 * dt);
     const sx = clamp(side, -1, 1) * 0.6;
     const nx = a.x + (dx * a.v + dz * sx) * dt, nz = a.z + (dz * a.v - dx * sx) * dt;
@@ -986,6 +1023,7 @@ export class NpcSystem {
       return;
     }
     a.rush = rush;
+    if (a.prop === "smoke") a.prop = "none";
     const l = Math.hypot(dx, dz) || 1;
     a.dx = dx / l;
     a.dz = dz / l;
@@ -1188,6 +1226,8 @@ export class NpcSystem {
       a.eye = Math.max(0, a.eye - dt);
       a.huff = Math.max(0, a.huff - dt);
       a.bumpT = Math.max(0, a.bumpT - dt);
+      a.hurry = Math.max(0, a.hurry - dt);
+      if (a.smoke !== 0) this.light(a, dt);
       a.bumps = Math.max(0, a.bumps - dt * 0.05);
       if (a.hurt < 7.4) a.poise = Math.min(100, a.poise + 38 * dt);
       for (const h of c.hitters) this.traffic(a, h);
@@ -1365,6 +1405,7 @@ export class NpcSystem {
 
   private doing(a: Agent): string {
     const m: Partial<Record<State, string>> = { jog: "Out for a run", wait: "Waiting to cross", phone: "On the phone", look: "Taking it in", chat: "Chatting", photo: "Taking photos", bench: "Relaxing", sun: "Sunbathing", gawk: "Filming", tend: "Helping out", back: "Backing away", workout: "Working out", dance: "Dancing", watch: "Watching the show", clerk: "Behind the counter", dine: "Having lunch" };
+    if (a.prop === "smoke" && (a.state === "look" || a.state === "bench" || a.state === "walk")) return "Having a smoke";
     return m[a.state] ?? (a.prop === "bag" ? "Shopping" : a.prop === "case" ? "Heading home" : "Strolling");
   }
 
@@ -1767,7 +1808,7 @@ export class NpcSystem {
     a.v = a.lie = a.windup = 0;
     a.mood = -1;
     a.lead = a.ward = a.point = null;
-    if (a.prop === "phone" || a.prop === "coffee") a.prop = "none";
+    if (a.prop === "phone" || a.prop === "coffee" || a.prop === "smoke") a.prop = "none";
     this.say(a, "Held at gunpoint", this.voices.pick(SAY.hands), "startled");
   }
 
@@ -2214,6 +2255,24 @@ export class NpcSystem {
     if (a) this.say(a, "Reacting to the horn", this.voices.pick(SAY.horn), "hype");
   }
 
+  /** A driver honks: people in front of the car get a move on, others look round. */
+  honked(x: number, z: number, yaw: number, cross: boolean, heard: boolean): void {
+    const s = Math.sin(yaw), c = Math.cos(yaw);
+    for (const a of this.agents) {
+      const dx = a.x - x, dz = a.z - z, d = Math.hypot(dx, dz);
+      if (d > 16 || DOWNED.has(a.state) || PANICKED.has(a.state)) continue;
+      if (a.crossing && a.state === "walk" && dx * s + dz * c > 0 && Math.abs(dx * c - dz * s) < 4) {
+        a.hurry = 3;
+        this.glance(a, x, z, 1);
+        if (cross && heard && a.talk <= 0 && this.rnd() < 0.5) {
+          a.talk = 6;
+          a.huff = 1.3;
+          this.say(a, "Crossing the road", this.voices.pick(SAY.honked), "hype");
+        }
+      } else if (cross && a.eye <= 0 && this.rnd() < 0.6) this.glance(a, x, z, 0.8 + this.rnd());
+    }
+  }
+
   crash(x: number, z: number): void {
     const a = this.greetTarget(x, z, 18);
     if (a && this.quiet <= 0) {
@@ -2292,7 +2351,24 @@ export class NpcSystem {
       p.armOut[1] = out;
     };
     const carry = (): void => {
-      if (a.prop === "phone") {
+      if (a.prop === "smoke") {
+        // Up to the lips, a long pull, down again, and a breath out with the chin raised.
+        const { up, out } = puff(t, s), rest = a.state === "bench" ? 0.5 : a.v > 0.2 ? p.arm[1] * 0.35 + 0.12 : 0.2, bent = a.state === "bench" ? 0.8 : a.v > 0.2 ? 0.55 : 1.05;
+        p.arm[1] = rest + (1.05 - p.spinePitch - rest) * up;
+        p.elbow[1] = bent + (2.35 - bent) * up;
+        p.armOut[1] = 0.16;
+        p.twist[1] = 0.12 + 0.63 * up;
+        p.drag = up;
+        p.headPitch += 0.05 * up - 0.16 * out;
+        p.headYaw *= 1 - 0.8 * up;
+        if (a.v <= 0.2 && a.state === "look") {
+          // Weight on one leg, the free hand in a pocket.
+          p.hipRoll = 0.05;
+          p.arm[0] = -0.1;
+          p.elbow[0] = 0.55;
+          p.armOut[0] = 0.2;
+        }
+      } else if (a.prop === "phone") {
         hold(0.55, 1.55);
         p.headPitch += 0.32;
       } else if (a.prop === "coffee") hold(0.35, 1.5, 0.1);
@@ -2633,12 +2709,22 @@ export class NpcSystem {
     return p.plant();
   }
 
+  /** Called for each wisp of tobacco smoke: where from, which way, and whether it is breathed out. */
+  onSmoke: ((at: THREE.Vector3, way: THREE.Vector3, breath: boolean) => void) | null = null;
+  private drawn = 0;
+
   draw(camera: THREE.PerspectiveCamera, time: number): void {
-    const c = this.crowd;
+    const c = this.crowd, dt = clamp(time - this.drawn, 0, 0.1);
+    this.drawn = time;
     c.begin(camera);
     for (const a of this.agents) {
       const shown = c.draw(a.look, a.x, a.y, a.z, a.yaw, this.pose(a, time), a.prop, a.lie, a.air, a.seed);
       if (!shown) continue;
+      if (a.prop === "smoke" && this.onSmoke && Math.hypot(a.x - camera.position.x, a.z - camera.position.z) < 32) {
+        const { up, out } = puff(time, a.seed);
+        if (Math.random() < dt * (up > 0.5 ? 14 : 8)) this.onSmoke(c.ember, c.face, false);
+        if (out > 0.05 && Math.random() < dt * 34 * out) this.onSmoke(c.mouth, c.face, true);
+      }
       if (a.hurt > 0 && (a.hp > 0 || a.hurt > 5.5)) c.health(a.hp / a.maxHp);
       if (a.prop === "boombox" && a.state === "dance") {
         const k = a.anchorYaw + 2.2;

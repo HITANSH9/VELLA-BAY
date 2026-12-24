@@ -1,7 +1,7 @@
 import { CITY, RING, RING_JUNCTIONS } from "./layout";
 import { clamp, mulberry32 } from "./terrain";
 import { lightFor, type Axis } from "./signals";
-import { Vehicle, randomCar, type Fleet } from "./vehicles";
+import { Vehicle, randomCar, type CarType, type Fleet } from "./vehicles";
 
 /**
  * Traffic simulation on a hand-built road graph.
@@ -63,6 +63,19 @@ export interface RoadHazard {
   speed?: number;
   /** Somebody is at the wheel, so it may just be queueing. */
   driven?: boolean;
+  /** The player, on foot or driving. */
+  player?: boolean;
+}
+
+/** A driver on the horn, or standing on the brakes. */
+export interface Honk {
+  x: number;
+  z: number;
+  yaw: number;
+  type: CarType;
+  style: "tap" | "double" | "long" | "angry" | "skid";
+  /** Fixed per car, so each has its own note. */
+  seed: number;
 }
 
 interface Sighting {
@@ -107,6 +120,23 @@ export class TrafficCar {
   think = Math.random() * 0.4;
   /** Seconds without moving, whatever the reason. */
   idle = 0;
+  /** Seconds before they notice the light has gone green. NaN until they have stopped at a red one. */
+  doze = Number.NaN;
+  /** Has come to a halt at the stop sign on this road. */
+  halted = false;
+  /** The car in front in this lane, and the gap to it. */
+  lead: TrafficCar | null = null;
+  leadGap = Infinity;
+  /** What is in the way right now, if it is not ordinary traffic. */
+  block: { h: RoadHazard; gap: number } | null = null;
+  /** 0 = saint, 1 = short fuse. */
+  readonly temper = Math.random();
+  readonly seed = Math.floor(Math.random() * 997);
+  /** Seconds held up for no good reason, and until the horn may be used again. */
+  irk = 0;
+  honkT = 0;
+  /** Honks given over the present hold-up. */
+  honked = 0;
 
   constructor(vehicle: Vehicle, edge: TrafficEdge, s: number, desiredFactor: number) {
     this.vehicle = vehicle;
@@ -301,6 +331,11 @@ export class TrafficSystem {
   private readonly cityEdgeIds: number[];
   private spawnAvoid: { x: number; z: number; r: number } | null = null;
   private hazards: readonly RoadHazard[] = [];
+  /** Horns and brakes since the last time somebody listened. */
+  readonly honks: Honk[] = [];
+  /** Drivers rarely honk in the very same instant. */
+  private hush = 0;
+  private ear = { x: 0, z: 0 };
 
   constructor(fleet: Fleet, seed = (Date.now() ^ 0x51f3a2) >>> 0) {
     this.fleet = fleet;
@@ -516,7 +551,11 @@ export class TrafficSystem {
       this.topUp(avoid);
     }
 
+    this.hush -= dt;
+    this.ear = avoid;
     for (const car of this.cars) {
+      const was = car.speed;
+      car.block = null;
       const near = hazards.filter((h) => Math.abs(h.x - car.vehicle.x) < 38 && Math.abs(h.z - car.vehicle.z) < 38);
       if (car.state === "edge") this.updateOnEdge(car, dt, near);
       else this.updateTurn(car, dt, near);
@@ -525,10 +564,93 @@ export class TrafficSystem {
       v.spin += (car.speed / v.spec.wheelR) * dt;
       v.braking = car.slowing;
       car.idle = car.speed < 0.3 && car.back <= 0 ? car.idle + dt : 0;
+      if (Math.abs(v.x - avoid.x) < 150 && Math.abs(v.z - avoid.z) < 150) this.grumble(car, was, dt);
     }
     // A knot of cars that cannot untangle itself is cleared once the player is well away from it.
     const jam = this.cars.find((c) => c.idle > 45 && Math.hypot(c.vehicle.x - avoid.x, c.vehicle.z - avoid.z) > 150);
     if (jam) this.fleet.remove(this.detach(jam));
+  }
+
+  /* ---------------------------------------------------------------- */
+  /*  The horn                                                         */
+  /* ---------------------------------------------------------------- */
+
+  /** Seconds until each cab next looks for a customer. */
+  private readonly fares = new WeakMap<TrafficCar, number>();
+
+  private honk(car: TrafficCar, style: Honk["style"]): void {
+    const v = car.vehicle;
+    if (Math.hypot(v.x - this.ear.x, v.z - this.ear.z) > 170) return;
+    this.honks.push({ x: v.x, z: v.z, yaw: v.yaw, type: v.spec.type, style, seed: car.seed });
+  }
+
+  /** Is the light at the end of this road against them? */
+  private held(car: TrafficCar): boolean {
+    const e = car.edge, n = this.nodes[e.b];
+    return car.state === "edge" && n.ix >= 0 && lightFor(n.ix, n.iz, Math.abs(e.dz) > 0.5 ? "ns" : "ew") !== "green";
+  }
+
+  /**
+   * When a driver reaches for the horn: somebody steps or swerves out in front,
+   * something keeps them from moving, or the car ahead sleeps through a green
+   * light. Never just for queueing at a red one. Patience runs from two seconds
+   * to eight, and each honk over the same hold-up is less polite than the last.
+   */
+  private grumble(car: TrafficCar, was: number, dt: number): void {
+    car.honkT -= dt;
+    const b = car.block;
+    // A fright: braking hard for something that was not there a moment ago.
+    if (b && car.honkT <= 0 && was > 4.5 && was - car.speed > 7.5 * dt && b.gap < 2.5 + was * 0.75) {
+      car.honkT = 3.5 + car.temper * 2;
+      car.honked = 1;
+      if (was > 8) this.honk(car, "skid");
+      if (car.temper > 0.15) this.honk(car, b.h.player || car.temper > 0.6 ? "long" : "double");
+      return;
+    }
+    // Cabs rolling along the kerb tap the horn for a fare now and then.
+    if (car.vehicle.spec.type === "taxi" && car.state === "edge" && car.edge.kind === "city" && car.speed > 5) {
+      this.fares.set(car, (this.fares.get(car) ?? 8 + Math.random() * 30) - dt);
+      if (this.fares.get(car)! < 0 && this.hush <= 0) {
+        this.fares.set(car, 35 + Math.random() * 45);
+        this.hush = 1.2;
+        this.honk(car, Math.random() < 0.65 ? "tap" : "double");
+      }
+    }
+    if (car.speed > 1.2) {
+      car.irk = Math.max(0, car.irk - dt * 2);
+      if (car.speed > 4) car.honked = 0;
+      return;
+    }
+    if (this.held(car)) {
+      car.irk = 0;
+      return;
+    }
+    // Only the driver with a clear view of the hold-up honks at it; those further back need longer to lose patience.
+    const nose = !!car.lead && car.leadGap < 9 && car.lead.idle > 1.2, front = nose && !car.lead!.block && car.lead!.lead === null;
+    if (!b && !nose) return;
+    car.irk += dt * (b || front ? 1 : 0.3);
+    const person = b && b.h.hl === undefined, polite = 1 - car.temper;
+    const limit = (person ? 1.3 + polite * 2.6 : front && !b ? 0.7 + polite * 2.4 : 2 + polite * 4.5) + car.honked * (2.6 + polite * 4);
+    if (car.irk < limit || car.honkT > 0 || this.hush > 0 || car.honked > 5) return;
+    // Nobody shouts at an empty car for long.
+    if (b && b.h.hl !== undefined && !b.h.driven && car.honked > 0) return;
+    // That wakes up whoever was looking at the radio.
+    if (front && car.lead && car.lead.doze > 0.5) car.lead.doze = 0.5;
+    this.hush = 0.35 + Math.random() * 0.9;
+    car.honkT = 1.8;
+    const n = car.honked++ + (car.temper > 0.75 ? 1 : 0);
+    this.honk(car, n === 0 ? (Math.random() < 0.6 ? "tap" : "double") : n === 1 ? "double" : n === 2 ? "long" : "angry");
+  }
+
+  /** The player has just hit somebody: those who saw it say so. */
+  provoke(x: number, z: number): void {
+    for (const car of this.cars) {
+      const d = Math.hypot(car.vehicle.x - x, car.vehicle.z - z);
+      if (d > 32 || car.honkT > 0 || Math.random() < 0.55) continue;
+      car.honkT = 3;
+      this.honk(car, car.temper > 0.5 ? "long" : "double");
+      return;
+    }
   }
 
   /* ---------------------------------------------------------------- */
@@ -587,6 +709,7 @@ export class TrafficSystem {
       car.stuck = Math.max(0, car.stuck - dt * 2);
       return car.offTo !== 0 || Math.abs(car.off) > 0.3 ? 6 : Infinity;
     }
+    car.block = { h: hit.h, gap: hit.gap };
     const vehicle = hit.h.hl !== undefined, moving = (hit.h.speed ?? 0) > 0.8, passing = Math.abs(car.off) > 0.3 || car.offTo !== 0;
     const keep = passing ? 0.7 : vehicle ? (moving ? 2.4 : CAR_GAP) : FOOT_GAP;
     const free = hit.gap - keep, limit = free > 0.15 ? Math.sqrt(2 * 5 * free) : 0;
@@ -613,6 +736,11 @@ export class TrafficSystem {
       if (!onEdge && !this.junctionClear(car, to, length)) continue;
       car.offTo = to;
       car.stuck = 0;
+      // A quick beep to say "coming through".
+      if (car.honkT <= 0 && this.hush <= 0 && Math.random() < 0.4) {
+        car.honkT = 2.5;
+        this.honk(car, "tap");
+      }
       return;
     }
     // No room to swing out from here: back up a little first, if nobody is right behind.
@@ -742,21 +870,40 @@ export class TrafficSystem {
     // Car following on this lane (including cars just entering the junction ahead).
     let gap = Infinity;
     let isLeadOnEdge = true;
+    car.lead = null;
     for (const other of this.cars) {
       if (other === car || other.edge !== e) continue;
       if (other.state === "edge" && other.s > car.s) {
         isLeadOnEdge = false;
         const g = other.s - car.s - halves(car, other);
-        if (g < gap) gap = g;
+        if (g < gap) {
+          gap = g;
+          car.lead = other;
+        }
       } else if (other.state === "turn" && other.turn) {
         const virtualS = e.sMax + other.turn.dist;
         const g = virtualS - car.s - halves(car, other);
-        if (g < gap) gap = g;
+        if (g < gap) {
+          gap = g;
+          car.lead = other;
+        }
       }
     }
+    car.leadGap = gap;
+
+    // Waiting at a red light, one driver in four drifts off and misses the change.
+    if (this.held(car)) {
+      if (car.speed < 0.3 && Number.isNaN(car.doze)) car.doze = Math.random() < 0.36 ? 2.6 + Math.random() * 3.2 : Math.random() * 0.7;
+    } else if (car.doze > 0) car.doze -= dt;
+    else car.doze = Number.NaN;
+
+    // A stop sign guards every way onto the ring road: come to a halt at the line first.
+    const sign = e.kind === "connector" && node.ring;
+    if (!sign) car.halted = false;
+    else if (car.speed < 0.4 && distToStop < 2) car.halted = true;
 
     // Only the lead car near the stop line claims the junction, and only if an exit is open.
-    if (!car.reserved && isLeadOnEdge && distToStop < 26) {
+    if (!car.reserved && isLeadOnEdge && distToStop < 26 && (!sign || car.halted) && !(car.doze > 0)) {
       const next = this.chooseNext(e, car, true);
       if (next && this.mayEnter(car, node, next, distToStop)) {
         node.users.push(car);
@@ -905,6 +1052,7 @@ export class TrafficSystem {
     dt: number,
     hazards: readonly RoadHazard[],
   ): void {
+    car.lead = null;
     const turn = car.turn;
     if (!turn) {
       car.state = "edge";

@@ -37,6 +37,7 @@ export const SAY = {
   body: ["Oh no. Is he breathing?", "Hello? Can you hear me?", "Somebody ring an ambulance!"],
   help: ["Easy, I've got you.", "Take it slow. Anything broken?", "Come on, up you get."],
   gun: ["Is that a gun?!", "I don't want any trouble.", "Okay. I'm leaving. Slowly."],
+  honked: ["I'm walking here!", "Alright, alright, I'm going!", "Lay off the horn!"],
   fire: ["It's going to blow!", "Get away from that car!"],
   admire: ["Now that is a paint job.", "Slow down, let me get a picture of that!", "Somebody's having a good year."],
   dodged: ["Are you trying to kill me?!", "That was my last life!", "Learn to drive!", "Did you SEE that?!"],
@@ -55,6 +56,7 @@ export interface Listener {
   met: number;
   x: number;
   z: number;
+  prop?: string;
 }
 
 export interface Reply {
@@ -105,6 +107,7 @@ export class Voices {
     if (player.armed) return plain(this.pick(["Put that away and we'll talk.", "I don't chat with people holding those.", "Why is that out? Put it away."]), "startled");
     const food = closest("food", a.x, a.z), guns = closest("guns", a.x, a.z);
     if (player.hp < 50) return { text: `You look rough. Get a proper meal at ${food.name}, ${whereabouts(food, a.x, a.z)}.`, tone: "chill", at: food };
+    if (a.prop === "smoke" && a.met % 2 === 0) return plain(this.pick(["Last one. I said that yesterday as well.", "Got a light? Never mind, found it.", "Don't tell my doctor you saw me.", "Quitting is easy. I've done it six times."]));
     if (a.met === 0) return plain(this.chat(a.role));
     switch (a.met % 4) {
       case 1: return { text: `Hungry? ${food.name} is ${whereabouts(food, a.x, a.z)}.`, tone: "chill", at: food };

@@ -2,7 +2,7 @@ import MealIcon from "@/components/MealIcon";
 import PistolIcon from "@/components/PistolIcon";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { HELIPADS, MAP_EXTENT, VENUES } from "@/game/layout";
-import { drawArrow, drawLabels, drawMeal, drawPad, drawPin, drawPistol, drawRoute, getMapFor } from "@/game/mapcanvas";
+import { drawArrow, drawLabels, drawMeal, drawPad, drawPin, drawPistol, drawRoute, drawScale, getMapFor, SEA, type Box } from "@/game/mapcanvas";
 import type { OpenWorldGame } from "@/game/engine";
 import { distance } from "./format";
 
@@ -109,7 +109,7 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
       const time = now / 1000;
 
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.fillStyle = "#24586a";
+      ctx.fillStyle = SEA;
       ctx.fillRect(0, 0, W, H);
 
       ctx.save();
@@ -118,24 +118,18 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
       ctx.translate(-cx, -cz);
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(getMapFor(zoom * dpr), -MAP_EXTENT, -MAP_EXTENT, MAP_EXTENT * 2, MAP_EXTENT * 2);
-
-      // Traffic as faint blips so the city reads as alive.
-      ctx.fillStyle = "#e8602c";
-      const blipR = Math.max(2.2 / zoom, 2);
-      for (const [tx, tz] of snap.traffic) {
-        ctx.beginPath();
-        ctx.arc(tx, tz, blipR, 0, Math.PI * 2);
-        ctx.fill();
-      }
+      const chart = getMapFor(zoom * dpr), n = chart.width, far = 3000;
+      // Past the end of the chart its last row and column carry on, so land and sea have no hard edge.
+      ctx.drawImage(chart, 0, 0, n, 1, -MAP_EXTENT, -MAP_EXTENT - far, MAP_EXTENT * 2, far + 1);
+      ctx.drawImage(chart, 0, n - 1, n, 1, -MAP_EXTENT, MAP_EXTENT - 1, MAP_EXTENT * 2, far);
+      ctx.drawImage(chart, n - 1, 0, 1, n, MAP_EXTENT - 1, -MAP_EXTENT, far, MAP_EXTENT * 2);
+      ctx.drawImage(chart, -MAP_EXTENT, -MAP_EXTENT, MAP_EXTENT * 2, MAP_EXTENT * 2);
 
       if (snap.route) drawRoute(ctx, snap.route, (x, z) => [x, z], Math.max(2.2, 6 / zoom));
       ctx.restore();
 
       const toScreen = (x: number, z: number): [number, number] => [W / 2 + (x - cx) * zoom * dpr, H / 2 + (z - cz) * zoom * dpr];
-      drawLabels(ctx, toScreen, zoom, dpr);
       const mark = Math.min(1.5, Math.max(0.85, zoom ** 0.4)) * dpr;
-      for (const p of Object.values(HELIPADS)) drawPad(ctx, ...toScreen(p.x, p.z), 8 * mark, zoom > 1.25 ? p.name : "", dpr);
       const spots = VENUES.map((v) => ({ v, at: toScreen(v.x, v.z) }));
       for (const a of spots) for (const b of spots) {
         // A shop and a restaurant side by side: ease their marks apart until both can be read.
@@ -144,7 +138,24 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
         a.at[0] -= (room - d) / 2;
         b.at[0] += (room - d) / 2;
       }
-      for (const { v, at } of spots) (v.kind === "guns" ? drawPistol : drawMeal)(ctx, ...at, 14 * mark, 1, zoom > 0.7 ? v.name : "", dpr);
+      // Marks first claim their room, then names are fitted in around them.
+      const taken: Box[] = [], pads = zoom > 0.6 ? Object.values(HELIPADS).map((p) => ({ p, at: toScreen(p.x, p.z) })) : [];
+      const claim = ([x, y]: [number, number], r: number, name: string, below: boolean): void => {
+        const w = Math.max(r, name.length * 3.3 * dpr);
+        taken.push([x - r, y - r, x + r, y + r]);
+        if (name) taken.push([x - w, y + (below ? r : -r - 17 * dpr), x + w, y + (below ? r + 17 * dpr : -r)]);
+      };
+      const named = zoom > 0.7;
+      for (const { v, at } of spots) claim(at, 15 * mark, named ? v.name : "", v.kind === "food");
+      for (const { p, at } of pads) claim(at, 8 * mark, zoom > 1.6 ? p.name : "", true);
+      if (snap.waypoint) {
+        const [x, y] = toScreen(snap.waypoint.x, snap.waypoint.z), r = 13 * dpr;
+        taken.push([x - r, y - r * 2, x + r, y + r]);
+      }
+      drawLabels(ctx, toScreen, zoom, dpr, taken);
+      for (const { p, at } of pads) drawPad(ctx, ...at, 7.5 * mark, zoom > 1.6 ? p.name : "", dpr);
+      for (const { v, at } of spots) (v.kind === "guns" ? drawPistol : drawMeal)(ctx, ...at, 14 * mark, 1, named ? v.name : "", dpr);
+      drawScale(ctx, 16 * dpr, H - 16 * dpr, zoom, dpr);
       if (snap.waypoint) {
         const [wx, wy] = toScreen(snap.waypoint.x, snap.waypoint.z);
         drawPin(ctx, wx, wy, 11 * dpr, time);

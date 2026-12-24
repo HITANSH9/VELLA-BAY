@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { GeoBucket, rgb, type RGB } from "./geo";
 import { BLOCK_KINDS, CITY, KERB, RING, RING_JUNCTIONS, VENUES, venueLocal } from "./layout";
-import { InstancePool, type PoolItem } from "./pools";
+import { InstancePool, type PoolItem, type PoolPart } from "./pools";
 import { lightFor, type Axis } from "./signals";
+import { buildSigns } from "./signs";
 import type { ArtLibrary } from "./textures";
 
 /** Street furniture, traffic lights and everything a car can knock over. */
@@ -401,6 +402,7 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
     if (Math.abs(z - 205) > 14) lamps.push({ x: RING.xMin - RING.halfW - 1.2, y: 0, z, rot: Math.PI / 2, s: 1.1 });
   }
 
+  const signs = buildSigns(art.city.metal, doorway);
   CITY.xs.forEach((x, ix) => CITY.zs.forEach((z, iz) => {
     const legs: Array<[number, number, boolean]> = [
       [0, 1, iz > 0 || (RING_JUNCTIONS.north as readonly number[]).includes(x)],
@@ -412,21 +414,22 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
       if (!on) continue;
       // Far right-hand corner as seen by the approaching driver.
       const o = 10.2, rx = -fz, rz = fx;
-      signals.push({ x: x + (fx + rx) * o, y: KERB, z: z + (fz + rz) * o, rot: Math.atan2(-fx, -fz), s: 1, ix, iz, axis: fz !== 0 ? "ns" : "ew" });
+      signals.push({ x: x + (fx + rx) * o, y: KERB, z: z + (fz + rz) * o, rot: Math.atan2(-fx, -fz), s: 1, ix, iz, axis: fz !== 0 ? "ns" : "ew", cell: fz !== 0 ? signs.street(iz) : signs.avenue(ix) });
     }
   }));
 
   const metal = art.city.metal, trim = art.city.trim;
   const pools: InstancePool[] = [];
-  const pool = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, items: PoolItem[], radius: number, hit: number, cast = true, tinted = false, tall = 1): InstancePool => {
-    const p = new InstancePool(name, [{ geo, mat, cast, tinted }], items, radius);
+  const pool = (name: string, geo: THREE.BufferGeometry, mat: THREE.Material, items: PoolItem[], radius: number, hit: number, cast = true, tinted = false, tall = 1, more: PoolPart[] = []): InstancePool => {
+    const p = new InstancePool(name, [{ geo, mat, cast, tinted }, ...more], items, radius);
     if (hit > 0) items.forEach((q, i) => field.add(q.x, q.z, hit, false, p, i, tall));
     parent.add(p.group);
     pools.push(p);
     return p;
   };
   pool("lamps", lampGeo(), metal, lamps, 380, 0.14, true, false, 7.5);
-  pool("signals", signalGeo(), metal, signals, 330, 0.16, true, false, 5.9);
+  pool("signals", signalGeo(), metal, signals, 330, 0.16, true, false, 5.9, [signs.hanger(signals.length)]);
+  for (const s of signs.sets) pool(s.name, s.parts[0].geo, s.parts[0].mat, s.items, s.radius, s.hit, true, false, s.tall, s.parts.slice(1));
   pool("hydrants", hydrantGeo(), trim, hydrants, 130, 0.2);
   pool("bins", binGeo(), trim, bins, 130, 0.32);
   pool("mail", mailGeo(), trim, mail, 140, 0.34);

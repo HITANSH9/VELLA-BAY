@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { OpenWorldGame } from "@/game/engine";
 import { HELIPADS, MAP_EXTENT, VENUES } from "@/game/layout";
-import { drawArrow, drawMeal, drawNorth, drawPad, drawPin, drawPistol, drawRoute, getMapFor } from "@/game/mapcanvas";
+import { drawArrow, drawMeal, drawNorth, drawPad, drawPin, drawPistol, drawRoute, getMapFor, SEA } from "@/game/mapcanvas";
 
 /** Metres from the centre to the side of the dial. */
 const REACH = 132;
@@ -45,7 +45,7 @@ export default function Minimap({ game }: { game: OpenWorldGame }) {
         const f = Math.min(1, (px - rim) / Math.abs(dx || 1e-6), (dy > 0 ? low - py : py - rim) / Math.abs(dy || 1e-6));
         return [px + dx * f, py + dy * f, f < 1];
       };
-      g.fillStyle = "#24586a";
+      g.fillStyle = SEA;
       g.fillRect(0, 0, W, H);
       g.save();
       g.translate(px, py);
@@ -65,9 +65,10 @@ export default function Minimap({ game }: { game: OpenWorldGame }) {
           g.fill();
         }
       };
-      dots(s.parked, "rgba(30,36,38,0.5)", 0.011);
-      dots(s.people, "#0f8f84", 0.0105);
-      dots(s.traffic, "#e8602c", 0.017);
+      dots(s.parked, "rgba(16,22,23,0.55)", 0.011);
+      dots(s.people, "#5fd6c4", 0.0095);
+      dots(s.traffic, "#101617", 0.0205);
+      dots(s.traffic, "#ff7d4d", 0.0145);
       for (const p of Object.values(HELIPADS)) {
         const [a, b] = to(p.x, p.z);
         if (shown(a, b, size * 0.04)) drawPad(g, a, b, size * 0.036);

@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { rayAgent, type V3, type Zone } from "./ballistics";
 import { CameraRig } from "./camera";
+import { CarSound, type DriveState, type Listener, type Passing } from "./carsound";
 import { animateCharacter, createCharacterRig, type CharacterRig } from "./character";
 import { stepCar } from "./driving";
 import { EffectsSystem, type SkidEnd } from "./effects";
@@ -363,8 +364,10 @@ export class OpenWorldGame {
   /* sound */
   private audio: AudioContext | null = null;
   private noise: AudioBuffer | null = null;
-  private screech: GainNode | null = null;
-  private motor: { a: OscillatorNode; b: OscillatorNode; filter: BiquadFilterNode; gain: GainNode } | null = null;
+  private readonly carsound = new CarSound();
+  private readonly ear: Listener = { x: 0, z: 0, vx: 0, vz: 0, rx: 1, rz: 0 };
+  private readonly passing: Passing[] = [];
+  private readonly driven: DriveState = { type: "sedan", maxSpeed: 36, speed: 0, pedal: 0, reverse: false, squeal: 0, spin: false, firm: true, alive: true };
 
   constructor(private readonly container: HTMLElement) {
     const flags = window as unknown as { __VELA_TEST__?: boolean; __VELA_FORCE_HIGH_FX__?: boolean; __vela?: unknown };
@@ -420,6 +423,7 @@ export class OpenWorldGame {
     this.traffic = new TrafficSystem(this.fleet);
     this.traffic.spawnInitial(62, { x: SPAWN.carX, z: SPAWN.carZ });
     this.npcs = new NpcSystem(this.scene, this.world);
+    this.npcs.onSmoke = (at, way, breath) => this.effects.emitWisp(at.x, at.y, at.z, way.x, way.y, way.z, breath);
     this.world.props.occupied = (x, z, r) => this.occupied(x, z, r);
     this.world.props.watched = (x, z) => this.watching(x, z);
 
@@ -430,6 +434,7 @@ export class OpenWorldGame {
     window.addEventListener("mouseup", this.onMouseUp);
     window.addEventListener("contextmenu", this.onContext);
     document.addEventListener("pointerlockchange", this.onLockChange);
+    document.addEventListener("visibilitychange", this.onVisible);
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(container);
 
@@ -543,7 +548,7 @@ export class OpenWorldGame {
     this.wakeAudio();
     if (e.code === "KeyV") return void (e.repeat || this.recenterView());
     if (e.code === "KeyE") return void (e.repeat || this.triggerInteract());
-    if (e.code === "KeyG" || e.code === "KeyH") return void (e.repeat || (this.car ? this.triggerHorn() : this.triggerGreet()));
+    if (e.code === "KeyG" || e.code === "KeyH") return void (e.repeat || (this.car ? this.setHorn(true) : this.triggerGreet()));
     if (e.code === "KeyR") return void (e.repeat || this.triggerReload());
     if (e.code === "KeyF") {
       this.keyFire = true;
@@ -568,6 +573,7 @@ export class OpenWorldGame {
       this.closeWheel(true);
     }
     if (e.code === "KeyF") this.keyFire = false;
+    if (e.code === "KeyG" || e.code === "KeyH") this.setHorn(false);
     this.keys.delete(e.code);
   };
 
@@ -607,6 +613,7 @@ export class OpenWorldGame {
     this.touchRun = this.touchBrake = false;
     this.fireHeld = this.keyFire = this.aimHeld = false;
     this.pressT = 0;
+    this.setHorn(false);
     this.closeWheel(false);
   };
 
@@ -646,9 +653,9 @@ export class OpenWorldGame {
 
   setPaused(on: boolean): void {
     this.paused = on;
+    this.carsound.mute(on);
     if (on) {
       this.release();
-      this.hush();
       this.aiming = false;
       this.cam.setEnabled(false);
     }
@@ -776,8 +783,19 @@ export class OpenWorldGame {
 
   triggerHorn(): void {
     if (this.phase !== "playing" || this.paused || !this.car) return;
+    this.setHorn(true);
+    window.setTimeout(() => this.setHorn(false), 180);
+  }
+
+  /** The horn sounds for as long as it is held. */
+  setHorn(on: boolean): void {
+    if (!on) {
+      this.carsound.hornHeld(false);
+      return;
+    }
+    if (this.phase !== "playing" || this.paused || !this.car || this.down) return;
     this.wakeAudio();
-    this.tone([392, 494], 0.34, 0.085);
+    this.carsound.hornHeld(true, this.car.spec.type);
     this.npcs.horn(this.car.x, this.car.z);
   }
 
@@ -968,53 +986,52 @@ export class OpenWorldGame {
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
       this.noise = buf;
       this.sfx.attach(ctx, buf);
-      const loop = (type: BiquadFilterType, freq: number, q: number, level: number): GainNode => {
-        const s = ctx.createBufferSource(), f = ctx.createBiquadFilter(), g = ctx.createGain();
-        s.buffer = buf;
-        s.loop = true;
-        f.type = type;
-        f.frequency.value = freq;
-        f.Q.value = q;
-        g.gain.value = level;
-        s.connect(f).connect(g).connect(ctx.destination);
-        s.start();
-        return g;
-      };
-      loop("lowpass", 240, 0.4, 0.02);
-      this.screech = loop("bandpass", 1180, 6, 0);
-      const a = ctx.createOscillator(), b = ctx.createOscillator(), filter = ctx.createBiquadFilter(), gain = ctx.createGain();
-      a.type = "sawtooth";
-      b.type = "square";
-      filter.type = "lowpass";
-      gain.gain.value = 0;
-      a.connect(filter);
-      b.connect(filter);
-      filter.connect(gain).connect(ctx.destination);
-      a.start();
-      b.start();
-      this.motor = { a, b, filter, gain };
+      this.carsound.attach(ctx, buf);
+      // The far-off hum of the city.
+      const hum = ctx.createBufferSource(), low = ctx.createBiquadFilter(), level = ctx.createGain();
+      hum.buffer = buf;
+      hum.loop = true;
+      low.type = "lowpass";
+      low.frequency.value = 240;
+      level.gain.value = 0.02;
+      hum.connect(low).connect(level).connect(ctx.destination);
+      hum.start();
     } catch {
       this.audio = null;
     }
   }
 
   private hush(): void {
-    if (!this.audio) return;
-    this.screech?.gain.setTargetAtTime(0, this.audio.currentTime, 0.05);
-    this.motor?.gain.gain.setTargetAtTime(0, this.audio.currentTime, 0.08);
+    this.carsound.cut();
   }
 
-  private driveSound(v: Vehicle, throttle: number, squeal: number): void {
-    const t = this.audio?.currentTime;
-    if (t === undefined || !this.motor) return;
-    const s = Math.abs(v.speed) / v.spec.maxSpeed, gears = [0.16, 0.31, 0.5, 0.74, 1.05];
-    const g = gears.findIndex((k) => s < k), lo = g > 0 ? gears[g - 1] * 0.72 : 0, hi = gears[g < 0 ? 4 : g];
-    const rev = 0.22 + 0.78 * clamp((s - lo) / (hi - lo), 0, 1), on = v.health > 0 ? 1 : 0;
-    this.motor.a.frequency.setTargetAtTime(34 + rev * 96, t, 0.05);
-    this.motor.b.frequency.setTargetAtTime(17 + rev * 48, t, 0.05);
-    this.motor.filter.frequency.setTargetAtTime(220 + rev * 620 + Math.max(0, throttle) * 380, t, 0.06);
-    this.motor.gain.gain.setTargetAtTime(on * (0.026 + 0.03 * Math.max(0, throttle) + 0.012 * rev), t, 0.07);
-    this.screech?.gain.setTargetAtTime(squeal * 0.13, t, 0.05);
+  /** A hidden tab keeps no traffic droning on behind it. */
+  private readonly onVisible = (): void => {
+    if (!this.audio) return;
+    if (document.hidden) void this.audio.suspend();
+    else void this.audio.resume();
+  };
+
+  /** Traffic around the camera: engines, horns and brakes. */
+  private streetSound(dt: number): void {
+    if (!this.audio) return;
+    const e = this.ear, p = this.camera.position, r = this.cam.right, v = this.car, k = 1 - Math.exp(-8 * dt);
+    e.x = p.x;
+    e.z = p.z;
+    e.rx = r.x;
+    e.rz = r.z;
+    // The camera swings about; its pitch-bending speed is that of whoever it follows.
+    e.vx += ((v ? v.vx : this.walkX) - e.vx) * k;
+    e.vz += ((v ? v.vz : this.walkZ) - e.vz) * k;
+    this.passing.length = 0;
+    for (const t of this.traffic.cars) {
+      const q = t.vehicle;
+      if (Math.abs(q.x - e.x) < 100 && Math.abs(q.z - e.z) < 100) this.passing.push({ key: t, type: q.spec.type, x: q.x, z: q.z, vx: Math.sin(t.yaw) * t.speed, vz: Math.cos(t.yaw) * t.speed, speed: t.speed });
+    }
+    this.carsound.traffic(dt, this.passing, e, (x, z) => {
+      const dx = x - p.x, dy = 0.8 - p.y, dz = z - p.z, d = Math.hypot(dx, dy, dz) || 1;
+      return d > 4 && this.world.grid.ray(p, dx / d, dy / d, dz / d, d) < d - 1.5;
+    });
   }
 
   private tone(freqs: number[], len: number, level: number): void {
@@ -1083,6 +1100,8 @@ export class OpenWorldGame {
     this.fleet.personalise(v);
     this.car = v;
     this.mode = "car";
+    this.wakeAudio();
+    this.carsound.enter(v.spec.type);
     this.reloadT = this.pressT = this.faceT = 0;
     this.swing = null;
     this.aiming = false;
@@ -1103,7 +1122,7 @@ export class OpenWorldGame {
     this.car = null;
     this.mode = "foot";
     this.drifting = false;
-    this.hush();
+    this.carsound.leave();
     this.pos.set(spot[0], groundY(spot[0], spot[1]), spot[1]);
     this.yaw = v.yaw;
     this.walkX = this.walkZ = this.vy = 0;
@@ -1285,7 +1304,19 @@ export class OpenWorldGame {
     const lock = pace > 7 && (input.handbrake || (Math.abs(input.throttle) > 0.8 && input.throttle * v.speed < 0));
     const mark = firm && (screech || spin || lock);
     this.tyres(v, mark, slide, lock || slide > 5, dt);
-    this.driveSound(v, input.throttle, mark && !spin ? clamp(0.3 + slide * 0.12, 0, 1) : 0);
+    // Rolling backwards with the stick back is driving, not braking.
+    const back = v.speed < -0.4 || (pace <= 0.4 && input.throttle < 0), pedal = back ? -input.throttle : input.throttle;
+    const d = this.driven;
+    d.type = v.spec.type;
+    d.maxSpeed = v.spec.maxSpeed;
+    d.speed = v.speed;
+    d.pedal = pedal;
+    d.reverse = back;
+    d.squeal = mark && !spin ? clamp(0.34 + slide * 0.1, 0, 1) : 0;
+    d.spin = mark && spin;
+    d.firm = firm;
+    d.alive = v.health > 0;
+    this.carsound.drive(dt, d);
     if (v.health < 45 && (this.puff -= dt) <= 0) {
       this.puff = v.health < 15 ? 0.06 : 0.14;
       const f = v.spec.length * 0.4;
@@ -1442,6 +1473,7 @@ export class OpenWorldGame {
     this.crashes++;
     this.thud(hit / 13, 2400);
     if (hit > 5) this.npcs.crash(cx, cz);
+    if (hit > 3.5) this.traffic.provoke(cx, cz);
   }
 
   /** Follow kerbs and hills with all four wheels; lean with the forces. */
@@ -1605,11 +1637,20 @@ export class OpenWorldGame {
 
     this.hazards.length = 0;
     this.npcs.hazards(this.hazards);
-    if (!v && isRoadAt(x, z)) this.hazards.push({ x, z, radius: 0.55 });
-    const box = (q: Vehicle, driven: boolean): void => void this.hazards.push({ x: q.x, z: q.z, radius: 0, hl: q.spec.length / 2, hw: q.spec.width / 2, yaw: q.yaw, speed: Math.hypot(q.vx, q.vz), driven });
+    if (!v && isRoadAt(x, z)) this.hazards.push({ x, z, radius: 0.55, player: true });
+    const box = (q: Vehicle, driven: boolean): void => void this.hazards.push({ x: q.x, z: q.z, radius: 0, hl: q.spec.length / 2, hw: q.spec.width / 2, yaw: q.yaw, speed: Math.hypot(q.vx, q.vz), driven, player: driven });
     for (const p of this.parked) if (isRoadAt(p.x, p.z)) box(p, false);
     if (v) box(v, true);
     this.traffic.update(dt, { x, z }, this.hazards);
+    for (const h of this.traffic.honks) {
+      if (h.style === "skid") {
+        this.carsound.skid(h.x, h.z, this.ear);
+        continue;
+      }
+      this.carsound.honk(h.type, h.style, h.x, h.z, this.ear, h.seed);
+      this.npcs.honked(h.x, h.z, h.yaw, h.style !== "tap", Math.hypot(h.x - x, h.z - z) < 30);
+    }
+    this.traffic.honks.length = 0;
   }
 
   /* ================================================================ */
@@ -2522,6 +2563,7 @@ export class OpenWorldGame {
       cam.updateProjectionMatrix();
       cam.updateMatrixWorld();
       this.live(dt);
+      if (!wide) this.streetSound(dt);
       animateCharacter(this.rig, dt, { speed: 0, airborne: false, wave: false });
       this.rig.root.position.copy(this.pos);
       this.rig.root.rotation.y = this.yaw;
@@ -2551,6 +2593,7 @@ export class OpenWorldGame {
     this.effects.update(dt);
     this.navigate(dt);
     this.updateCamera(real);
+    this.streetSound(Math.min(raw, 0.25));
     this.poseHero(dt);
     // Centre shadows a little ahead of the view.
     this.camera.getWorldDirection(this.focus).setY(0).normalize().multiplyScalar(38).add(this.target).setY(0);
@@ -2657,6 +2700,8 @@ export class OpenWorldGame {
     this.effects.dispose();
     this.pickups.dispose();
     this.post.dispose();
+    document.removeEventListener("visibilitychange", this.onVisible);
+    this.carsound.dispose();
     if (this.audio) void this.audio.close().catch(() => undefined);
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
