@@ -297,7 +297,7 @@ export class Fleet {
     v.own = { group, body, tail };
   }
 
-  /** Burnt-out shell: scorched paint, no glass, dead lights. */
+  /** Burnt-out shell: scorched paint, blackened windows, dead lights. */
   char(v: Vehicle): void {
     this.personalise(v);
     if (!v.own) return;
@@ -309,7 +309,7 @@ export class Fleet {
     if (paint instanceof THREE.MeshPhysicalMaterial) paint.clearcoat = 0;
     const [, detail, glass] = v.own.group.children as THREE.Mesh[];
     detail.material = this.soot;
-    glass.visible = false;
+    glass.material = this.soot;
   }
 
   sync(camera: THREE.PerspectiveCamera): void {

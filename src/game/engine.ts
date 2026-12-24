@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { rayAgent, type V3, type Zone } from "./ballistics";
 import { CameraRig } from "./camera";
 import { CarSound, type DriveState, type Listener, type Passing } from "./carsound";
-import { animateCharacter, createCharacterRig, type CharacterRig } from "./character";
+import { FIST, animateCharacter, createCharacterRig, type CharacterRig } from "./character";
 import { stepCar } from "./driving";
 import { EffectsSystem, type SkidEnd } from "./effects";
 import { HAZE } from "./environment";
@@ -2421,9 +2421,11 @@ export class OpenWorldGame {
     // A slice is thin: tip its face up, or it is a line from every angle but above.
     const slice = m.dish.id === "margherita", tilt = slice ? 0.85 : 0.3;
     const held = m.dish.held, done = m.t / MEAL, lift = lifted((m.t / MEAL) * BITES);
-    this.rig.root.worldToLocal(b[held === "plate" ? "handL" : "handR"].getWorldPosition(this.grip));
+    if (held === "plate") b.handL.getWorldPosition(this.grip);
+    else b.handR.localToWorld(this.grip.set(-FIST.x, FIST.y, 0));
+    this.rig.root.worldToLocal(this.grip);
     if (held === "plate") o.position.set(this.grip.x * 0.4, this.grip.y + 0.045, this.grip.z + 0.12);
-    else o.position.set(this.grip.x - 0.03 + 0.05 * lift, this.grip.y - (held === "cup" ? 0.06 : 0.015) + 0.035 * lift, this.grip.z + 0.055);
+    else o.position.set(this.grip.x + 0.02 * lift, this.grip.y - (held === "cup" ? 0.05 : 0.01), this.grip.z + 0.02);
     // Hand food disappears a bite at a time; a cup tips up to drink.
     o.scale.setScalar(held === "hand" ? (1 - 0.55 * done) * (slice ? 1.25 : 1) : held === "plate" ? 0.86 : 1);
     o.rotation.set(held === "cup" ? -0.75 * lift : held === "hand" ? tilt * (1 - 0.8 * lift) : 0, held === "hand" ? Math.PI : 0, held === "hand" ? 0.3 : 0);

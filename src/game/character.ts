@@ -3,7 +3,7 @@ import { buildGun, type Gun } from "./guns";
 import { texture } from "./assets";
 import { BONES, body, bodyGeometry, fleshMaterial, restJoint, type BoneName } from "./people";
 import type { GunId } from "./weapons";
-import { Pose, cadence, stride } from "./gait";
+import { FOREARM, Pose, UPPER_ARM, cadence, stride } from "./gait";
 
 /** Dario Sol: the lead. One baked, skinned body moved by the joint angles in `gait.ts`. */
 
@@ -32,6 +32,14 @@ export interface CharacterRig {
 }
 
 
+/** Middle of the closed fist, from the left wrist (mirrored for the right). */
+export const FIST = new THREE.Vector3(-0.026, -0.086, 0), _mirror = new THREE.Vector3(-1, 1, 1);
+/** Middle of each gun's grip, and where the other hand takes hold, in the gun's own space (barrel along −y, sights +z). */
+const GRIP: Record<GunId, THREE.Vector3> = { pistol: new THREE.Vector3(0, -0.032, -0.052), smg: new THREE.Vector3(0, -0.018, -0.056), shotgun: new THREE.Vector3(0, -0.004, -0.046) };
+const HOLD: Record<GunId, THREE.Vector3> = { pistol: new THREE.Vector3(0.012, -0.046, -0.072), smg: new THREE.Vector3(0, -0.29, -0.03), shotgun: new THREE.Vector3(0, -0.375, -0.03) };
+/** From the grip origin back to the butt plate. */
+const STOCK: Record<GunId, number> = { pistol: 0, smg: 0.2, shotgun: 0.265 };
+
 export function createCharacterRig(): CharacterRig {
   const b = body("hero"), bones = {} as Record<BoneName, THREE.Bone>;
   for (const k of BONES) {
@@ -56,7 +64,8 @@ export function createCharacterRig(): CharacterRig {
   // Sidearms live in the right hand; only the one in use is shown.
   const holster = (id: GunId): Gun => {
     const gun = buildGun(id);
-    gun.group.position.set(0, -0.075, 0.012);
+    // The grip sits in the closed fingers.
+    gun.group.position.copy(FIST).multiply(_mirror).sub(GRIP[id]);
     gun.group.visible = false;
     bones.handR.add(gun.group);
     return gun;
@@ -79,6 +88,7 @@ export function applyPose(rig: CharacterRig): void {
     b[thigh].rotation.set(-p.hip[k], 0, s * p.hipOut[k]);
     b[shin].rotation.set(p.knee[k], 0, 0);
     b[foot].rotation.set(p.foot[k], 0, 0);
+    b[k ? "handR" : "handL"].rotation.set(0, 0, 0);
   });
 }
 
@@ -157,7 +167,7 @@ export function animateCharacter(rig: CharacterRig, dt: number, m: HeroMotion): 
   for (const id of ["pistol", "smg", "shotgun"] as const) rig.guns[id].group.visible = gun === id;
   rig.ready += ((gun && m.ready ? 1 : 0) - rig.ready) * (1 - Math.exp(-(m.ready ? 24 : 7) * dt));
   rig.fists += ((!gun && (m.guard || m.swing || m.block) ? 1 : 0) - rig.fists) * (1 - Math.exp(-14 * dt));
-  if (gun) poseGun(rig, gun, pitch, kick, m);
+  if (gun) poseGun(rig, gun, pitch, m);
   else if (rig.fists > 0.01) poseFists(rig, m);
   if (m.eat) poseMeal(rig, m.eat);
   const flinch = m.flinch ?? 0;
@@ -167,6 +177,7 @@ export function animateCharacter(rig: CharacterRig, dt: number, m: HeroMotion): 
     p.headPitch += 0.2 * flinch;
   }
   applyPose(rig);
+  if (gun) holdGun(rig, gun, pitch, kick, m.reload);
 }
 
 const mix = (a: number, b: number, k: number): number => a + (b - a) * k;
@@ -174,57 +185,104 @@ const mix = (a: number, b: number, k: number): number => a + (b - a) * k;
 const bump = (t: number, a: number, b: number): number => (t <= a || t >= b ? 0 : Math.sin(((t - a) / (b - a)) * Math.PI));
 
 /** Both arms carry the gun: low while moving about, up and tracking the reticle when fighting. */
-function poseGun(rig: CharacterRig, id: GunId, pitch: number, kick: number, m: HeroMotion): void {
+function poseGun(rig: CharacterRig, id: GunId, pitch: number, m: HeroMotion): void {
   const p = rig.pose, r = rig.ready, long = id !== "pistol", g = rig.guns[id];
   const bob = rig.move * 0.035 * Math.sin(rig.phase * 2) * (1 - r * 0.6);
-  // Leaning into the aim keeps the arms in line with the shot when looking up or down.
+  // The body leans a little into shots up or down.
   const lean = clamp(pitch, -0.9, 0.9) * 0.35 * r;
   p.spinePitch = mix(p.spinePitch, 0.04, r) - lean;
-  const up = Math.PI / 2 + clamp(pitch, -0.95, 0.95) - lean + p.spinePitch;
   p.spineYaw = mix(p.spineYaw, long ? 0.42 - rig.strafe : 0.12 - rig.strafe, r);
   p.headYaw = mix(p.headYaw * 0.4, long ? -0.42 : -0.12, r);
   p.headPitch = mix(p.headPitch, -clamp(pitch, -0.6, 0.6) * 0.5, r);
-  if (long) {
-    // Stock in the shoulder: elbow bent, support hand out on the fore-end.
-    const elbow = mix(1.05, id === "smg" ? 0.5 : 0.34, r) + 0.2 * kick;
-    p.elbow[1] = elbow;
-    p.arm[1] = mix(0.12, up - elbow + 0.14 * kick, r) + bob;
-    p.armOut[1] = mix(0.02, 0.34, r);
-    p.arm[0] = mix(0.6, up - 0.36, r) + bob - 0.06 * kick;
-    p.elbow[0] = mix(0.95, 0.5, r) + 0.14 * kick;
-    p.armOut[0] = mix(-0.42, id === "smg" ? -0.42 : -0.3, r);
-  } else {
-    p.elbow[1] = mix(0.5, 0.1, r) + 0.3 * kick;
-    p.arm[1] = mix(0.28, up - 0.1 + 0.06 * kick, r) + bob;
-    p.armOut[1] = mix(0.12, 0.1, r);
-    p.arm[0] = mix(p.arm[0], up - 0.22, r);
-    p.elbow[0] = mix(p.elbow[0], 0.32 + 0.24 * kick, r);
-    p.armOut[0] = mix(p.armOut[0], -0.72, r);
+  if (!long) {
+    // Low, one-handed; `holdGun` brings both hands up from here.
+    p.elbow[1] = 0.5;
+    p.arm[1] = 0.28 + bob;
   }
-
   g.slide.position.y = g.rest + g.travel * clamp(m.cycle ?? 0, 0, 1);
   if (g.mag) g.mag.visible = true;
   if (m.reload !== undefined) {
-    const t = m.reload, tilt = bump(t, 0, 1);
-    p.headPitch += 0.22 * tilt;
-    p.arm[1] = mix(p.arm[1], long ? 0.35 : 0.95, Math.min(1, tilt * 1.5));
-    p.elbow[1] = mix(p.elbow[1], long ? 1.1 : 0.75, Math.min(1, tilt * 1.5));
-    if (id === "shotgun") {
-      // One shell: hand to the belt, then up into the tube.
-      const feed = Math.sin(t * Math.PI);
-      p.arm[0] = mix(0.05, 0.72, feed);
-      p.elbow[0] = mix(0.85, 1.25, feed);
-      p.armOut[0] = mix(0.12, -0.4, feed);
-    } else {
-      const away = bump(t, 0.12, 0.62);
-      p.arm[0] = mix(0.7, -0.05, away);
-      p.elbow[0] = mix(1.2, 0.7, away);
-      p.armOut[0] = mix(-0.42, 0.14, away);
-      if (g.mag) g.mag.visible = t < 0.16 || t > 0.52;
+    const t = m.reload;
+    p.headPitch += 0.22 * bump(t, 0, 1);
+    if (id !== "shotgun") {
+      if (g.mag) g.mag.visible = t < 0.2 || t > 0.52;
       if (t > 0.74) g.slide.position.y = g.rest + g.travel * bump(t, 0.74, 0.98);
     }
   }
   if (!m.airborne) p.plant();
+}
+
+const _chest = new THREE.Matrix4(), _basis = new THREE.Matrix4(), _chestQ = new THREE.Quaternion(), _gunQ = new THREE.Quaternion(), _lowQ = new THREE.Quaternion(), _handQ = new THREE.Quaternion();
+const _qU = new THREE.Quaternion(), _qF = new THREE.Quaternion(), _qT = new THREE.Quaternion(), _qI = new THREE.Quaternion(), _qN = new THREE.Quaternion(), _eu = new THREE.Euler();
+const _gun = new THREE.Vector3(), _low = new THREE.Vector3(), _S = new THREE.Vector3(), _D = new THREE.Vector3(), _P = new THREE.Vector3(), _U = new THREE.Vector3(), _F = new THREE.Vector3(), _X = new THREE.Vector3(), _Y = new THREE.Vector3(), _Z = new THREE.Vector3(), _T = new THREE.Vector3(), _M = new THREE.Vector3();
+/** The supporting hand lies under a long gun, palm up, fingers across; on a pistol it folds over the other fist. */
+const UNDER = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), 0.7).multiply(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, -1, 0))));
+const OVER = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), -0.42);
+
+/** Bend one arm so its wrist arrives at `to` with the hand turned to `hand` (both in the body's own space). */
+function reach(rig: CharacterRig, side: 0 | 1, to: THREE.Vector3, hand: THREE.Quaternion, weight: number): void {
+  if (weight < 0.002) return;
+  const L = side ? "R" : "L", b = rig.bones, arm = b[`arm${L}`], fore = b[`fore${L}`], wrist = b[`hand${L}`];
+  _S.copy(arm.position).applyMatrix4(_chest);
+  _D.copy(to).sub(_S);
+  const d = clamp(_D.length(), 0.14, UPPER_ARM + FOREARM - 0.004);
+  _D.normalize();
+  const along = (UPPER_ARM ** 2 - FOREARM ** 2 + d * d) / (2 * d), out = Math.sqrt(Math.max(0, UPPER_ARM ** 2 - along * along));
+  // Elbows drop, and swing outwards a little.
+  _P.set(side ? -0.5 : 0.5, -1, -0.1);
+  _P.addScaledVector(_D, -_P.dot(_D)).normalize();
+  _U.copy(_D).multiplyScalar(along).addScaledVector(_P, out);
+  _F.copy(_D).multiplyScalar(d).sub(_U).normalize();
+  _U.normalize();
+  _X.crossVectors(_F, _U).normalize();
+  _qU.setFromRotationMatrix(_basis.makeBasis(_X, _Y.copy(_U).negate(), _Z.crossVectors(_X, _Y)));
+  _qF.setFromRotationMatrix(_basis.makeBasis(_X, _Y.copy(_F).negate(), _Z.crossVectors(_X, _Y)));
+  // The forearm shares the hand's turn, as real ones do.
+  _qT.copy(_qF).invert().multiply(hand);
+  const half = _qI.set(0, _qT.y, 0, _qT.w).normalize();
+  if (half.w < 0) half.set(0, -half.y, 0, -half.w);
+  half.slerp(_qN.identity(), 0.5);
+  arm.quaternion.slerp(_qN.copy(_chestQ).invert().multiply(_qU), weight);
+  fore.quaternion.slerp(_qN.copy(_qU).invert().multiply(_qF).multiply(half), weight);
+  wrist.quaternion.slerp(_qN.copy(half).invert().multiply(_qT), weight);
+}
+
+/** Put the gun where it belongs (shoulder, eye line, or low across the body) and both hands on it. */
+function holdGun(rig: CharacterRig, id: GunId, pitch: number, kick: number, reload?: number): void {
+  const b = rig.bones, long = id !== "pistol", dip = reload === undefined ? 0 : Math.min(1, bump(reload, 0, 1) * 1.6), r = rig.ready * (1 - dip * (long ? 0.7 : 0.45)), aim = clamp(pitch, -0.95, 0.95);
+  for (const k of ["hips", "spine", "chest"] as const) b[k].updateMatrix();
+  _chest.multiplyMatrices(b.hips.matrix, b.spine.matrix).multiply(b.chest.matrix);
+  _chestQ.setFromRotationMatrix(_chest);
+  _gunQ.setFromEuler(_eu.set(-(Math.PI / 2 + aim + 0.07 * kick), 0, 0));
+  _D.set(0, Math.sin(aim), Math.cos(aim));
+  if (long) {
+    // Butt in the hollow of the shoulder.
+    _gun.copy(b.armR.position).applyMatrix4(_chest).add(_T.set(0.045, -0.005, 0.05)).addScaledVector(_D, STOCK[id] - 0.03 * kick);
+    _low.set(-0.13, -0.16, 0.24).applyMatrix4(_chest);
+    _low.y += 0.012 * Math.sin(rig.phase * 2) * rig.move;
+    _lowQ.setFromEuler(_eu.set(-0.62, 0, 0.62)).premultiply(_chestQ);
+    _gun.lerp(_low, 1 - r);
+    _gunQ.slerp(_lowQ, 1 - r);
+  } else {
+    _gun.set(-0.02, 1.47 - 0.96 + b.hips.position.y, 0.06).addScaledVector(_D, 0.44 - 0.05 * kick);
+    _gun.y += Math.sin(aim) * -0.02 - dip * 0.12;
+  }
+  const near = long ? 1 : reload === undefined ? rig.ready : Math.max(rig.ready, dip);
+  // `_gun` is the gun's origin; the right wrist sits a fixed step away from it.
+  _T.copy(rig.guns[id].group.position).negate().applyQuaternion(_gunQ).add(_gun);
+  reach(rig, 1, _T, _gunQ, near);
+
+  _T.copy(HOLD[id]);
+  if (reload !== undefined) {
+    // The free hand drops to the belt for a fresh magazine or shell and comes back up with it.
+    const t = reload, feed = id === "shotgun";
+    const port = feed ? 1 : bump(t, 0.02, 0.8) ** 0.5, belt = feed ? 1 - Math.sin(t * Math.PI) : bump(t, 0.16, 0.58);
+    _T.lerp(feed ? _M.set(0, -0.2, -0.06) : _M.set(0, id === "pistol" ? -0.045 : -0.15, id === "pistol" ? -0.13 : -0.17), port);
+    _T.applyQuaternion(_gunQ).add(_gun).lerp(_M.set(0.2, 0.98, 0.1), belt);
+  } else _T.applyQuaternion(_gunQ).add(_gun);
+  _handQ.copy(_gunQ).multiply(long ? UNDER : OVER);
+  _T.sub(_M.copy(FIST).applyQuaternion(_handQ));
+  reach(rig, 0, _T, _handQ, near);
 }
 
 /** Right hand to the mouth and back; the left holds the plate, if there is one. */

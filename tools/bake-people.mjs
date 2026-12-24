@@ -88,13 +88,13 @@ async function bake(file) {
       hand.premultiply(new THREE.Matrix4().makeTranslation(-wrist.x, 0, -wrist.z)).premultiply(new THREE.Matrix4().makeRotationY(-turn + sx * 0.25)).premultiply(new THREE.Matrix4().makeTranslation(wrist.x, 0, wrist.z));
     }
     M[L + "Hand"] = hand;
-    // Fingers rest half closed, which also reads as a grip when holding something.
+    // Fingers rest half closed. The lead's are closed round a grip: he is the one who holds guns.
     for (const f of ["Thumb", "Index", "Middle", "Ring", "Pinky"]) {
       let m = hand;
       for (let k = 1; k <= 4; k++) {
         const n = `${L}Hand${f}${k}`;
         if (!at[n]) continue;
-        const bend = f === "Thumb" ? 0.12 : { Index: 0.42, Middle: 0.5, Ring: 0.55, Pinky: 0.58 }[f] * (hero ? 0.62 : 0.5) * (k === 1 ? 0.7 : 1);
+        const bend = f === "Thumb" ? (hero ? 0.3 : 0.12) : { Index: 0.42, Middle: 0.5, Ring: 0.55, Pinky: 0.58 }[f] * (hero ? 1.75 : 0.5) * (k === 1 ? 0.7 : 1);
         const p = at[n].clone().applyMatrix4(m);
         m = new THREE.Matrix4().makeTranslation(p.x, p.y, p.z).multiply(new THREE.Matrix4().makeRotationZ(-sx * bend)).multiply(new THREE.Matrix4().makeTranslation(-p.x, -p.y, -p.z)).multiply(m);
         M[n] = m;

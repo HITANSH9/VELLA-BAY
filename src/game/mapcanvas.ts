@@ -105,7 +105,7 @@ export function getBaseMap(): HTMLCanvasElement {
   for (const f of footprints) {
     const cx = (f.minX + f.maxX) / 2, cz = (f.minZ + f.maxZ) / 2, i = Math.round((cx + 275) / 110), r = Math.round((cz + 125) / 110);
     const known = LANDMARK[BLOCK_KINDS[r]?.[i] ?? ""], k = Math.min(1, f.maxY / 120);
-    rect(f.minX, f.minZ, f.maxX, f.maxZ, known ?? `rgb(${Math.round(74 + k * 44)},${Math.round(85 + k * 46)},${Math.round(86 + k * 50)})`);
+    rect(f.minX, f.minZ, f.maxX, f.maxZ, known ?? `rgb(${Math.round(120 + k * 50)},${Math.round(121 + k * 50)},${Math.round(119 + k * 50)})`);
   }
 
   /* ---------- roads on top: a dark edge first, so they stay crisp at every size ---------- */
@@ -151,11 +151,11 @@ export function getBaseMap(): HTMLCanvasElement {
   return canvas;
 }
 
-/** A night chart: dark land, darker sea, pale roads, so routes and marks stand out. */
-export const SEA = "#0f2830";
+/** The look of a console city map: neutral grey land, slate-blue sea, white roads with black edges. */
+export const SEA = "#507288";
 const INK = {
-  block: "#2b3435", park: "#2f5b41", path: "#6f9470", bay: "#46514f", timber: "#8b6d4a",
-  edge: "#171d1e", road: "#8f9a98", main: "#c4c6b9", ring: "#cfae72",
+  block: "#5c5e5c", park: "#5d7a55", path: "#8ea384", bay: "#777a77", timber: "#a48d6c",
+  edge: "#17191a", road: "#d4d5d1", main: "#ffffff", ring: "#f0b858",
 } as const;
 /** Buildings people look for by name. */
 const LANDMARK: Record<string, string> = { hospital: "#a8605c", mall: "#a8854f", arena: "#7d6aa3", hotel: "#5c86a0" };
@@ -188,20 +188,20 @@ function paintGround(g: CanvasRenderingContext2D): void {
         const depth = WATER_Y - H;
         // Sea: three flat steps of depth.
         const s1 = 1 - past(WATER_Y - 1.6), s2 = 1 - past(WATER_Y - 5);
-        r = lerp(lerp(34, 22, s1), 15, s2);
-        q = lerp(lerp(78, 56, s1), 40, s2);
-        w = lerp(lerp(88, 66, s1), 48, s2);
+        r = lerp(lerp(118, 96, s1), 80, s2);
+        q = lerp(lerp(152, 131, s1), 114, s2);
+        w = lerp(lerp(170, 152, s1), 136, s2);
         const land = past(WATER_Y);
         if (land > 0) {
-          const k = clip(H / 90), light = Math.max(-0.5, Math.min(0.6, (gx + gz) * 0.9)) * 15;
-          let lr = lerp(37, 62, k) + light, lg = lerp(47, 70, k) + light, lb = lerp(44, 60, k) + light;
+          const k = clip(H / 90), light = Math.max(-0.5, Math.min(0.6, (gx + gz) * 0.9)) * 30;
+          let lr = lerp(74, 104, k) + light, lg = lerp(78, 103, k) + light, lb = lerp(73, 97, k) + light;
           const inland = clip(lerp(lerp(sand[o], sand[o + 1], fu), lerp(sand[o + n], sand[o + n + 1], fu), fv) * 6 + 0.5);
-          lr = lerp(112, lr, inland);
-          lg = lerp(100, lg, inland);
-          lb = lerp(74, lb, inland);
+          lr = lerp(156, lr, inland);
+          lg = lerp(149, lg, inland);
+          lb = lerp(128, lb, inland);
           if (H > 5 && inland > 0.5) {
             // Contour lines every eight metres, each fifth one stronger.
-            const f = H / 8, m = Math.round(f), off = (Math.abs(f - m) * 8) / slope / px, on = clip(1.35 - off) * (m % 5 ? 13 : 26) * clip(slope * 9);
+            const f = H / 8, m = Math.round(f), off = (Math.abs(f - m) * 8) / slope / px, on = clip(1.35 - off) * (m % 5 ? 8 : 17) * clip(slope * 9);
             lr += on;
             lg += on;
             lb += on * 0.9;
@@ -213,9 +213,9 @@ function paintGround(g: CanvasRenderingContext2D): void {
         // Surf along the shore.
         const surf = depth > -0.5 && depth < 2 ? clip(1.9 - Math.abs(depth / slope) / px) * 0.75 : 0;
         const p = (y * PX + x) * 4;
-        d[p] = lerp(r, 176, surf);
-        d[p + 1] = lerp(q, 206, surf);
-        d[p + 2] = lerp(w, 200, surf);
+        d[p] = lerp(r, 206, surf);
+        d[p + 1] = lerp(q, 220, surf);
+        d[p + 2] = lerp(w, 224, surf);
         d[p + 3] = 255;
       }
     }
@@ -272,7 +272,7 @@ export function drawLabels(g: CanvasRenderingContext2D, to: Project, zoom: numbe
     if ("letterSpacing" in g) spaced.letterSpacing = "0px";
   };
   const k = Math.min(1.4, Math.max(0.72, zoom ** 0.4)) * dpr;
-  for (const [t, x, z, s, min] of DISTRICTS) if (zoom >= min) put(t, x, z, s * k, t === "PACIFIC" ? "#7fb0bb" : "#f2ead9", 0.09, 800);
+  for (const [t, x, z, s, min] of DISTRICTS) if (zoom >= min) put(t, x, z, s * k, t === "PACIFIC" ? "#dbe9f0" : "#f2ead9", 0.09, 800);
   for (const [t, x, z, s, min] of PLACES) if (zoom >= min) put(t, x, z, s * k, "#cfe0d6", 0, 700);
 
   // Street names sit inside the roads themselves, like on a printed plan.
