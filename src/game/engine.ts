@@ -161,7 +161,7 @@ export type DownBy = "police" | "fight" | "blast";
 const FOOT_FOV = 55;
 const FOOT_DIST = 4.8;
 const DRIVE_DIST = 7;
-const PARKED = 130;
+const PARKED = 460;
 const LOOK_KEY = "vela-look";
 const SETTINGS = "vela-quality";
 

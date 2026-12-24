@@ -444,7 +444,7 @@ export class Fleet {
     for (const v of this.all) {
       const d = Math.hypot(v.x - camera.position.x, v.z - camera.position.z);
       _sphere.center.set(v.x, v.y + 0.8, v.z);
-      const seen = d < 55 || (d < 560 && _frustum.intersectsSphere(_sphere));
+      const seen = d < 55 || (d < (v.role === "parked" ? 290 : 560) && _frustum.intersectsSphere(_sphere));
       if (v.own) v.own.group.visible = seen;
       if (!seen) continue;
       _q.setFromEuler(_e.set(v.pitch, v.yaw, v.roll, "YXZ"));

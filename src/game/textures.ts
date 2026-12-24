@@ -664,13 +664,13 @@ function paintAds(q: number): Ctx {
 /* ------------------------------------------------------------------ */
 
 function asphalt(s: Sheet, rnd: Rng): void {
-  s.photo("asphalt", 4, { to: "#4d4d4e", contrast: 1.5, h: 128, relief: 34, r: 0.88 });
+  s.photo("asphalt", 4, { to: "#4d4d4e", contrast: 1.12, h: 128, relief: 34, r: 0.88 });
   s.blotches(rnd, 40, 40, 200, ["rgba(18,18,20,0.2)", "rgba(150,146,138,0.1)", "rgba(30,28,26,0.16)"]);
   for (let i = 0; i < 4; i++) {
     const w = 90 + rnd() * 160, h = 70 + rnd() * 200, x = rnd() * (s.W - w), y = rnd() * Math.max(1, s.H - h);
-    s.rect(x, y, w, h, { a: rnd() < 0.5 ? "rgba(24,24,26,0.3)" : "rgba(128,124,118,0.12)", h: 134 });
-    s.a.strokeStyle = "rgba(14,14,16,0.32)";
-    s.a.lineWidth = 3;
+    s.rect(x, y, w, h, { a: rnd() < 0.5 ? "rgba(24,24,26,0.17)" : "rgba(128,124,118,0.07)", h: 131 });
+    s.a.strokeStyle = "rgba(14,14,16,0.2)";
+    s.a.lineWidth = 2;
     s.a.strokeRect(x, y, w, h);
   }
   for (let i = 0; i < 7; i++) {
@@ -699,9 +699,14 @@ const WHITE_PAINT = "#dfdcd2";
 const YELLOW_PAINT = "#d6a53a";
 
 function line(s: Sheet, rnd: Rng, x: number, y: number, w: number, h: number, col: string): void {
-  s.rect(x, y, w, h, { a: col, h: 140, r: 0.58 });
-  const n = Math.round((w * h) / 90);
-  for (let i = 0; i < n; i++) if (rnd() < 0.3) s.rect(x + rnd() * w, y + rnd() * h, 1 + rnd() * 4, 1 + rnd() * 4, { a: "rgba(66,66,68,0.85)" });
+  // The road's own grain shows through the paint.
+  s.a.globalAlpha = 0.88;
+  s.rect(x, y, w, h, { a: col, h: 138, r: 0.62 });
+  s.a.globalAlpha = 1;
+  const n = Math.round((w * h) / 26);
+  for (let i = 0; i < n; i++) s.rect(x + rnd() * w, y + rnd() * h, 0.6 + rnd() * 1.1, 0.8 + rnd() * 2.6, { a: `rgba(70,69,68,${0.12 + rnd() * 0.36})` });
+  // Tyres have rubbed it thin in places.
+  for (let i = 0; i < Math.max(1, (w * h) / 5200); i++) s.rect(x, y + rnd() * h * 0.9, w, Math.min(h, 6 + rnd() * 34), { a: `rgba(74,73,72,${0.05 + rnd() * 0.12})` });
 }
 
 /** Two-way street, 16 m wide × 16 m long: one lane each way plus kerbside parking. */

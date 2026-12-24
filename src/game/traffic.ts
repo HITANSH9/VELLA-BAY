@@ -479,16 +479,16 @@ export class TrafficSystem {
   /** Traffic lives where the player is: a car far away and out of sight turns up a few streets off instead. */
   private follow(at: { x: number; z: number }): void {
     const far = (v: { x: number; z: number }): number => Math.hypot(v.x - at.x, v.z - at.z), unseen = (x: number, z: number, d: number): boolean => d > 520 || !this.watched?.(x, z);
-    let close = 0, pick: TrafficCar | null = null, best = 340;
+    let close = 0, pick: TrafficCar | null = null, best = 300;
     for (const c of this.cars) {
       const d = far(c.vehicle);
-      if (d < 300) close++;
+      if (d < 250) close++;
       else if (d > best && c.state === "edge" && !c.reserved && unseen(c.vehicle.x, c.vehicle.z, d)) { best = d; pick = c; }
     }
     if (!pick || close >= 44) return;
     for (let k = 0; k < 12; k++) {
       const e = this.edges[this.cityEdgeIds[Math.floor(this.rng() * this.cityEdgeIds.length)]], d = far({ x: e.mx, z: e.mz });
-      if (d < 130 || d > 290 || !unseen(e.mx, e.mz, d) || !unseen(e.mx - e.ex * 30, e.mz - e.ez * 30, d) || !unseen(e.mx + e.ex * 30, e.mz + e.ez * 30, d)) continue;
+      if (d < 110 || d > 240 || !unseen(e.mx, e.mz, d) || !unseen(e.mx - e.ex * 30, e.mz - e.ez * 30, d) || !unseen(e.mx + e.ex * 30, e.mz + e.ez * 30, d)) continue;
       // Not more than a queue's worth in one street.
       if (this.cars.filter((c) => c.edge === e).length >= 2) continue;
       if (!this.spawnOnEdge(e)) continue;

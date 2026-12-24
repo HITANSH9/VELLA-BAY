@@ -436,7 +436,7 @@ export class NpcSystem {
     this.parks = g.parks;
     this.danceCrew(-347.4, this.pick([196, 212, 268]), "Boardwalk Dancer");
     const start: StepContext = { px: SPAWN.x, py: 1.2, pz: SPAWN.z, wanted: 0, inCar: false, speed: 0, armed: false, down: false, footSpeed: 0, camX: 0, camZ: 0, hitters: [], cars: [], still: [], hp: 100, clock: 0 };
-    for (let k = 0; k < 500 && this.agents.length < 82; k++) this.spawn(start, 14, k % 3 ? 230 : 330);
+    for (let k = 0; k < 500 && this.agents.length < 82; k++) this.spawn(start, 14, k % 3 ? 150 : 210);
   }
 
   /* ================================================================ */
@@ -1238,10 +1238,10 @@ export class NpcSystem {
       for (let i = this.agents.length - 1; i >= 0; i--) {
         const a = this.agents[i], d = Math.hypot(a.x - c.px, a.z - c.pz);
         if (a.cop && d > 150 && !this.visible(c, a.x, a.z)) this.drop(i);
-        else if (d > 400 || (d > 270 && !this.visible(c, a.x, a.z) && this.rnd() < 0.5)) this.drop(i);
-        else if (d < 280 && a.state !== "out") near++;
+        else if (d > 400 || (d > 205 && !this.visible(c, a.x, a.z) && this.rnd() < 0.5)) this.drop(i);
+        else if (d < 210 && a.state !== "out") near++;
       }
-      for (let k = 0; k < 14 && near < NEAR_TARGET; k++) if (this.spawn(c, 45, 250)) near++;
+      for (let k = 0; k < 14 && near < NEAR_TARGET; k++) if (this.spawn(c, 45, 175)) near++;
     }
     this.police(dt, c);
     for (let i = this.danger.length - 1; i >= 0; i--) if ((this.danger[i].t -= dt) <= 0) this.danger.splice(i, 1);
