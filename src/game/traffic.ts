@@ -62,7 +62,7 @@ export interface TrafficEdge {
 }
 
 /** Middle of the road `s` metres along an edge, and its direction there. */
-function along(e: TrafficEdge, s: number): { x: number; z: number; dx: number; dz: number } {
+export function along(e: TrafficEdge, s: number): { x: number; z: number; dx: number; dz: number } {
   if (!e.path) return { x: e.x0 + e.dx * s, z: e.z0 + e.dz * s, dx: e.dx, dz: e.dz };
   const p = e.path.at(clamp(e.from + e.way * s, 0, e.path.length));
   return { x: p.x, z: p.z, dx: p.dx * e.way, dz: p.dz * e.way };
@@ -771,7 +771,11 @@ export class TrafficSystem {
       if (mutual && (rank(car) > rank(o) + 0.01 || (Math.abs(rank(car) - rank(o)) <= 0.01 && this.cars.indexOf(car) < this.cars.indexOf(o)))) {
         // Our turn to go, but not through them: if they are too close, find a way round or back off.
         // (A car queueing at its line is not about to move, so it counts as an obstacle from further off.)
-        if (hit.gap > (o.state === "edge" && o.speed < 0.3 ? 2 : 1)) continue;
+        if (hit.gap > (o.state === "edge" && o.speed < 0.3 ? 2 : 1)) {
+          // Going first is no reason to charge at them.
+          top = Math.min(top, Math.max(1.2, Math.sqrt(2 * 5 * Math.max(0, hit.gap - 1))));
+          continue;
+        }
         car.stuck += dt;
         if (car.stuck > 1.5 && car.back <= 0) {
           this.goRound(car, hit, [...hazards, outline(o)]);
