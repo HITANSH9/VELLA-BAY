@@ -291,7 +291,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
   };
 
   /** Freight yard: rows of containers under a gantry crane, two sheds and a helipad. */
-  const yard = ({ cx, cz, hx, hz }: Block): void => {
+  const yard = ({ cx, cz, hx }: Block): void => {
     city.shed(rectAt(cx - hx + 32, cz - 16, 13, 13), 10);
     city.shed(rectAt(cx - hx + 32, cz + 24, 13, 7), 8);
     for (let i = 0; i < 17; i++) for (const dz of [-26, -18.6, 6, 13.4]) if (rnd() < 0.82) stack(cx - 34 + i * 5.4, cz + dz, 4);
@@ -338,7 +338,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
 
   /** Quays on both sides of the canal: rails, trees and moored boats. */
   const canal = (b: Block): void => {
-    const c = canalCut(b), g = geo.at("metal", b.cx, b.cz), iron = rgb("#39423f");
+    const c = canalCut(b), iron = rgb("#39423f");
     const fence = (x0: number, z0: number, x1: number, z1: number): void => {
       const len = Math.hypot(x1 - x0, z1 - z0), ns = x0 === x1, m = geo.at("metal", (x0 + x1) / 2, (z0 + z1) / 2);
       for (const y of [0.55, 1.02]) m.box((x0 + x1) / 2, KERB + y, (z0 + z1) / 2, ns ? 0.07 : len, 0.07, ns ? len : 0.07, iron, { bottom: true });

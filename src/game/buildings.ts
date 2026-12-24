@@ -399,7 +399,7 @@ export class Builder {
   /** Detached house: rendered or timber walls under a tiled hip roof, with a porch facing the street. */
   house(r: Rect, floors: number, street: "n" | "s"): void {
     const style = this.pick(["stucco", "stucco", "deco", "brickTan", "brickRed"] as const), tint = mul(rgb(this.pick(WASHES[style] ?? WASHES.brick)), 0.92 + this.rnd() * 0.1);
-    const trim = tintTo(TRIM_BASE, this.pick(["#f0ebe0", "#f4f0e6", "#d6c8ac"])), h = 3.6, f = FACADES[style];
+    const trim = tintTo(TRIM_BASE, this.pick(["#f0ebe0", "#f4f0e6", "#d6c8ac"])), h = 3.6;
     this.streetLevel(r, ALL_FRONT, style, tint, "home", h);
     const top = floors > 1 ? this.storeys(style, r, KERB + h, 1, tint, ALL_FRONT) : KERB + h;
     if (floors > 1) this.ledge(r, ALL_FRONT, KERB + h - 0.1, 0.2, 0.1, trim);
