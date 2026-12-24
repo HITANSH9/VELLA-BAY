@@ -17,7 +17,7 @@ import { findRoute, type RouteResult } from "./routing";
 import { CombatSfx } from "./sfx";
 import { WATER_Y, clamp, groundY, pierSurfaceY, terrainGradient, terrainHeight } from "./terrain";
 import { TrafficSystem, dampAngle, type RoadHazard, type TrafficCar } from "./traffic";
-import { Fleet, INSET, TYRE, Vehicle, randomCar } from "./vehicles";
+import { Fleet, TYRE, Vehicle, randomCar } from "./vehicles";
 import { COMBO, SLOTS, WEAPONS, falloffAt, type GunId, type WeaponDef, type WeaponId, AID_PRICE, ARMOUR_PRICE, ARMOUR_SOAK, GUNS, START_CASH } from "./weapons";
 import { buildWorld, type WorldBuild } from "./world";
 
@@ -411,12 +411,12 @@ export class OpenWorldGame {
     this.pos.y = groundY(this.pos.x, this.pos.z);
 
     this.fleet = new Fleet(this.scene, soft);
-    const hero = new Vehicle("sports", "#e0561d", "Kestrel GT");
+    const hero = new Vehicle("porsche", "#c8430f");
     hero.place(SPAWN.carX, SPAWN.carZ, SPAWN.carYaw, 0);
     this.park(hero);
     for (const s of this.world.parkingSpots.slice(0, PARKED)) {
-      const { type, color } = randomCar(Math.random);
-      const v = new Vehicle(type === "taxi" ? "sedan" : type, type === "taxi" ? "#c9ccce" : color);
+      const { model, color } = randomCar(Math.random);
+      const v = new Vehicle(model === "taxi" ? "audi" : model, model === "taxi" ? "#c9ccce" : color);
       v.place(s.x, s.z, s.yaw + (Math.random() - 0.5) * 0.05, groundY(s.x, s.z));
       this.park(v);
     }
@@ -1478,7 +1478,7 @@ export class OpenWorldGame {
 
   /** Follow kerbs and hills with all four wheels; lean with the forces. */
   private settle(v: Vehicle, dt: number, pitch = 0, lean = 0): void {
-    const s = Math.sin(v.yaw), c = Math.cos(v.yaw), l = v.spec.wheelBase / 2, w = v.spec.width / 2 - INSET;
+    const s = Math.sin(v.yaw), c = Math.cos(v.yaw), l = v.spec.wheelBase / 2, w = v.spec.wheelX;
     const at = (f: number, q: number): number => groundY(v.x + s * f + c * q, v.z + c * f - s * q);
     const fl = at(l, w), fr = at(l, -w), rl = at(-l, w), rr = at(-l, -w);
     const k = 1 - Math.exp(-15 * dt);
@@ -1550,7 +1550,7 @@ export class OpenWorldGame {
    * sideways the tyre is being dragged.
    */
   private tyres(v: Vehicle, on: boolean, slide: number, front: boolean, dt: number): void {
-    const s = Math.sin(v.yaw), c = Math.cos(v.yaw), l = v.spec.wheelBase / 2, w = v.spec.width / 2 - INSET;
+    const s = Math.sin(v.yaw), c = Math.cos(v.yaw), l = v.spec.wheelBase / 2, w = v.spec.wheelX;
     const speed = Math.hypot(v.vx, v.vz), dark = clamp(0.42 + slide * 0.07, 0.42, 0.86);
     this.puff -= dt;
     [[-l, w], [-l, -w], [l, w], [l, -w]].forEach(([f, q], i) => {
@@ -2188,7 +2188,7 @@ export class OpenWorldGame {
       }
       return t0;
     };
-    if (v.type === "van") return box(H, L, W);
+    if (v.spec.type === "van") return box(H, L, W);
     const body = box(H * 0.64, L, W), cabin = box(H, L * 0.56, W * 0.86);
     return body > 0 && cabin > 0 ? Math.min(body, cabin) : body || cabin;
   }

@@ -433,8 +433,8 @@ export class TrafficSystem {
       if (dx * dx + dz * dz < 49) return null;
     }
 
-    const { type, color } = randomCar(this.rng);
-    const vehicle = new Vehicle(type, color);
+    const { model, color } = randomCar(this.rng);
+    const vehicle = new Vehicle(model, color);
     vehicle.role = "traffic";
     const car = new TrafficCar(vehicle, edge, s, 0.84 + this.rng() * 0.16);
     car.speed = Math.min(edge.speed * 0.72, 8 + this.rng() * 5);
@@ -451,7 +451,7 @@ export class TrafficSystem {
    */
   spawnInitial(count = 62, focus?: { x: number; z: number }): void {
     this.targetCount = count;
-    // Small safety bubble just around the player's parked Kestrel GT.
+    // Small safety bubble just around the player's parked car.
     this.spawnAvoid = focus ? { x: focus.x, z: focus.z, r: 11 } : null;
 
     // Seed visible Ocean Avenue & Downtown edges first so the opening scene is lively.

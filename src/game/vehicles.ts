@@ -7,16 +7,21 @@ import { binary } from "./assets";
  * their own mesh.
  */
 
+/** What kind of car it is: decides how it sounds and how people treat it. */
 export type CarType = "sedan" | "sports" | "suv" | "hatch" | "pickup" | "taxi" | "van" | "muscle";
+export type CarModel = "bmw" | "audi" | "volvo" | "porsche" | "ferrari" | "corvette" | "mustang" | "challenger" | "prius" | "golf" | "rover" | "ram" | "cyber" | "sprinter" | "taxi" | "sl300";
 
 export interface CarSpec {
   type: CarType;
   name: string;
   length: number;
+  /** Body without the mirrors. */
   width: number;
   height: number;
   wheelBase: number;
   wheelR: number;
+  /** From the middle of the car to the middle of a tyre. */
+  wheelX: number;
   /** m/s */
   maxSpeed: number;
   /** m/s² */
@@ -28,26 +33,41 @@ export interface CarSpec {
   grip: number;
   /** Relative mass, used in collisions. */
   mass: number;
+  /** How many of them there are among a hundred cars. */
+  share: number;
+  /** Colours it is usually seen in; any colour if left out. */
+  paints?: readonly string[];
 }
 
-export const CAR_SPECS: Record<CarType, CarSpec> = {
-  sedan: { type: "sedan", name: "Marlow 400", length: 4.72, width: 1.87, height: 1.53, wheelBase: 3.16, wheelR: 0.35, maxSpeed: 36, accel: 5.6, brake: 13, steer: 0.61, grip: 1, mass: 1 },
-  sports: { type: "sports", name: "Kestrel GT", length: 4.5, width: 1.94, height: 1.48, wheelBase: 3.06, wheelR: 0.38, maxSpeed: 47, accel: 8.4, brake: 16, steer: 0.61, grip: 1.14, mass: 0.95 },
-  suv: { type: "suv", name: "Terra Ridge", length: 4.86, width: 2.09, height: 1.99, wheelBase: 2.92, wheelR: 0.38, maxSpeed: 34, accel: 5, brake: 12.5, steer: 0.6, grip: 0.92, mass: 1.35 },
-  hatch: { type: "hatch", name: "Harbor 3", length: 4.06, width: 1.81, height: 1.6, wheelBase: 2.48, wheelR: 0.32, maxSpeed: 33, accel: 5.2, brake: 13, steer: 0.64, grip: 1, mass: 0.85 },
-  pickup: { type: "pickup", name: "Ramble 4x4", length: 5.42, width: 2.17, height: 2.12, wheelBase: 3.42, wheelR: 0.39, maxSpeed: 34, accel: 4.9, brake: 12, steer: 0.6, grip: 0.9, mass: 1.4 },
-  taxi: { type: "taxi", name: "Marlow Cab", length: 4.72, width: 1.87, height: 1.53, wheelBase: 3.16, wheelR: 0.35, maxSpeed: 35, accel: 5.4, brake: 13, steer: 0.62, grip: 1, mass: 1.05 },
-  muscle: { type: "muscle", name: "Brawler 427", length: 4.78, width: 1.98, height: 1.52, wheelBase: 3.3, wheelR: 0.39, maxSpeed: 43, accel: 7.4, brake: 13.5, steer: 0.6, grip: 0.98, mass: 1.1 },
-  van: { type: "van", name: "Porter Box", length: 5.24, width: 2.11, height: 2.56, wheelBase: 3.03, wheelR: 0.38, maxSpeed: 31, accel: 4.4, brake: 12, steer: 0.62, grip: 0.86, mass: 1.5 },
+/** Sizes are those of the real cars; measures of the wheels come out of tools/bake-cars.mjs. */
+export const CAR_SPECS: Record<CarModel, CarSpec> = {
+  bmw: { type: "sedan", name: "BMW M3 (E30)", length: 4.35, width: 1.72, height: 1.35, wheelBase: 2.58, wheelR: 0.31, wheelX: 0.7, maxSpeed: 40, accel: 6.6, brake: 14, steer: 0.62, grip: 1.05, mass: 0.9, share: 9 },
+  audi: { type: "sedan", name: "Audi A5 Sportback", length: 4.76, width: 1.85, height: 1.42, wheelBase: 2.79, wheelR: 0.34, wheelX: 0.79, maxSpeed: 40, accel: 6.4, brake: 14.5, steer: 0.61, grip: 1.06, mass: 1.05, share: 12 },
+  volvo: { type: "sedan", name: "Volvo V60 Polestar", length: 4.64, width: 1.87, height: 1.48, wheelBase: 2.77, wheelR: 0.32, wheelX: 0.79, maxSpeed: 38, accel: 6, brake: 14, steer: 0.61, grip: 1.02, mass: 1.1, share: 11 },
+  porsche: { type: "sports", name: "Porsche 911 Turbo", length: 4.29, width: 1.82, height: 1.31, wheelBase: 2.28, wheelR: 0.32, wheelX: 0.76, maxSpeed: 47, accel: 8.4, brake: 16, steer: 0.61, grip: 1.12, mass: 0.92, share: 2 },
+  ferrari: { type: "sports", name: "Ferrari 458 Spider", length: 4.53, width: 1.96, height: 1.24, wheelBase: 2.65, wheelR: 0.36, wheelX: 0.83, maxSpeed: 52, accel: 9.4, brake: 17, steer: 0.6, grip: 1.2, mass: 0.95, share: 2, paints: ["#a80f0c", "#a80f0c", "#d8a22e", "#111416", "#e9e6df"] },
+  corvette: { type: "sports", name: "Chevrolet Corvette C7", length: 4.5, width: 1.9, height: 1.24, wheelBase: 2.72, wheelR: 0.36, wheelX: 0.79, maxSpeed: 50, accel: 9, brake: 16.5, steer: 0.6, grip: 1.16, mass: 1, share: 3 },
+  mustang: { type: "muscle", name: "Ford Mustang GT500", length: 4.66, width: 1.95, height: 1.36, wheelBase: 2.76, wheelR: 0.33, wheelX: 0.82, maxSpeed: 43, accel: 7.6, brake: 12.5, steer: 0.6, grip: 0.95, mass: 1.05, share: 3, paints: ["#5d6468", "#23272b", "#7c1d1d", "#1c3f63", "#2f5148"] },
+  challenger: { type: "muscle", name: "Dodge Challenger SRT", length: 5.02, width: 1.94, height: 1.42, wheelBase: 2.96, wheelR: 0.37, wheelX: 0.75, maxSpeed: 45, accel: 8, brake: 14, steer: 0.6, grip: 0.98, mass: 1.2, share: 5 },
+  prius: { type: "hatch", name: "Toyota Prius", length: 4.48, width: 1.76, height: 1.5, wheelBase: 2.71, wheelR: 0.33, wheelX: 0.75, maxSpeed: 32, accel: 4.8, brake: 12.5, steer: 0.64, grip: 0.96, mass: 0.95, share: 12, paints: ["#e9e6df", "#c9ccce", "#8f969b", "#23272b", "#1c3f63", "#7c1d1d", "#55683f"] },
+  golf: { type: "hatch", name: "Volkswagen Golf II", length: 3.99, width: 1.68, height: 1.41, wheelBase: 2.46, wheelR: 0.32, wheelX: 0.72, maxSpeed: 34, accel: 5.4, brake: 12.5, steer: 0.65, grip: 0.98, mass: 0.75, share: 9 },
+  rover: { type: "suv", name: "Range Rover Sport", length: 4.95, width: 2.03, height: 1.81, wheelBase: 3.02, wheelR: 0.4, wheelX: 0.86, maxSpeed: 38, accel: 5.8, brake: 13, steer: 0.6, grip: 0.94, mass: 1.4, share: 11, paints: ["#e9e6df", "#8f969b", "#23272b", "#111416", "#5b1518", "#2f5148", "#1c3f63"] },
+  ram: { type: "pickup", name: "Dodge Ram 1500", length: 5.6, width: 2.04, height: 1.89, wheelBase: 3.61, wheelR: 0.4, wheelX: 0.84, maxSpeed: 34, accel: 4.9, brake: 12, steer: 0.62, grip: 0.9, mass: 1.45, share: 7 },
+  cyber: { type: "pickup", name: "Tesla Cybertruck", length: 5.5, width: 1.96, height: 1.83, wheelBase: 3.55, wheelR: 0.46, wheelX: 0.8, maxSpeed: 42, accel: 8.2, brake: 13, steer: 0.62, grip: 0.95, mass: 1.6, share: 2, paints: ["#a3a8ab"] },
+  sprinter: { type: "van", name: "Mercedes-Benz Sprinter", length: 5.6, width: 1.93, height: 2.09, wheelBase: 2.97, wheelR: 0.3, wheelX: 0.69, maxSpeed: 31, accel: 4.4, brake: 12, steer: 0.62, grip: 0.86, mass: 1.5, share: 6, paints: ["#eceae4", "#eceae4", "#eceae4", "#8f969b", "#1c3f63", "#d8a22e"] },
+  taxi: { type: "taxi", name: "Ford Crown Victoria", length: 5.2, width: 1.95, height: 1.6, wheelBase: 2.85, wheelR: 0.33, wheelX: 0.8, maxSpeed: 36, accel: 5.4, brake: 13, steer: 0.62, grip: 1, mass: 1.15, share: 14, paints: ["#f0b21f"] },
+  sl300: { type: "sports", name: "Mercedes-Benz 300 SL", length: 4.52, width: 1.76, height: 1.25, wheelBase: 2.42, wheelR: 0.34, wheelX: 0.7, maxSpeed: 43, accel: 7, brake: 12, steer: 0.6, grip: 0.98, mass: 0.95, share: 1, paints: ["#c9ccce", "#a9adaf", "#7c1d1d", "#111416"] },
 };
 
-const TRAFFIC: readonly CarType[] = ["sedan", "sedan", "sedan", "suv", "suv", "hatch", "hatch", "pickup", "taxi", "taxi", "van", "sports", "muscle"];
-const PAINTS = ["#e9e6df", "#c9ccce", "#8f969b", "#23272b", "#111416", "#7c1d1d", "#b32a20", "#1c3f63", "#23607a", "#d8a22e", "#55683f", "#5e3550", "#c9b592", "#2f5148", "#d96a2b"];
+export const MODELS = Object.keys(CAR_SPECS) as CarModel[];
+const PAINTS = ["#e9e6df", "#e9e6df", "#c9ccce", "#8f969b", "#5d6468", "#23272b", "#111416", "#7c1d1d", "#b32a20", "#1c3f63", "#23607a", "#d8a22e", "#55683f", "#5e3550", "#c9b592", "#2f5148", "#d96a2b"];
+const SHARES = MODELS.reduce((n, m) => n + CAR_SPECS[m].share, 0);
 
-export function randomCar(rnd: () => number): { type: CarType; color: string } {
-  const type = TRAFFIC[Math.floor(rnd() * TRAFFIC.length)];
-  const color = type === "taxi" ? "#f0b21f" : type === "van" && rnd() < 0.6 ? "#eceae4" : PAINTS[Math.floor(rnd() * PAINTS.length)];
-  return { type, color };
+/** Draws the same two numbers whatever comes out, so the city that is built afterwards never shifts. */
+export function randomCar(rnd: () => number): { model: CarModel; color: string } {
+  let k = rnd() * SHARES;
+  const model = MODELS.find((m) => (k -= CAR_SPECS[m].share) < 0) ?? "audi", paints = CAR_SPECS[model].paints ?? PAINTS;
+  return { model, color: paints[Math.floor(rnd() * paints.length)] };
 }
 
 /* ------------------------------------------------------------------ */
@@ -66,7 +86,7 @@ interface PartMeta {
 /** Each part twice: as seen up close, and from down the road. */
 type CarGeo = Record<PartName, [THREE.BufferGeometry, THREE.BufferGeometry]>;
 
-function loadCar(type: CarType): CarGeo {
+function loadCar(type: CarModel): CarGeo {
   const data = binary(`cars/${type}.bin`), head = new DataView(data).getUint32(0, true), base = 4 + head;
   const { parts } = JSON.parse(new TextDecoder().decode(new Uint8Array(data, 4, head))) as { parts: Record<PartName, PartMeta[]> };
   const build = (m: PartMeta): THREE.BufferGeometry => {
@@ -145,9 +165,9 @@ export class Vehicle {
   own: { group: THREE.Group; body: THREE.Mesh; tail: THREE.MeshBasicMaterial } | null = null;
   private crushed: Float32Array | null = null;
 
-  constructor(readonly type: CarType, readonly color: string, name?: string) {
-    this.spec = CAR_SPECS[type];
-    this.name = name ?? this.spec.name;
+  constructor(readonly model: CarModel, readonly color: string) {
+    this.spec = CAR_SPECS[model];
+    this.name = this.spec.name;
   }
 
   place(x: number, z: number, yaw: number, y: number): void {
@@ -201,10 +221,9 @@ export class Vehicle {
 /*  Drawing                                                            */
 /* ------------------------------------------------------------------ */
 
-/** Tyre width, and how far its centre sits in from the car's side: tucked just under the wheel arch. */
-export const TYRE = 0.23, INSET = 0.12;
+/** Tyre width. */
+export const TYRE = 0.23;
 const CAP = 110;
-const TYPES = Object.keys(CAR_SPECS) as CarType[];
 const _turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
 const _m = new THREE.Matrix4(), _w = new THREE.Matrix4(), _q = new THREE.Quaternion(), _qw = new THREE.Quaternion(), _e = new THREE.Euler();
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1), _c = new THREE.Color();
@@ -213,9 +232,9 @@ const _sphere = new THREE.Sphere(new THREE.Vector3(), 3.4), _frustum = new THREE
 export class Fleet {
   readonly group = new THREE.Group();
   private readonly all = new Set<Vehicle>();
-  private readonly geos = {} as Record<CarType, CarGeo>;
+  private readonly geos = {} as Record<CarModel, CarGeo>;
   /** One set for close up and one for further off. */
-  private readonly batches: Array<{ type: CarType; far: number; body: THREE.InstancedMesh; glass: THREE.InstancedMesh; detail: THREE.InstancedMesh; tail: THREE.InstancedMesh; wheel: THREE.InstancedMesh; n: number; w: number }> = [];
+  private readonly batches: Array<{ far: number; body: THREE.InstancedMesh; glass: THREE.InstancedMesh; detail: THREE.InstancedMesh; tail: THREE.InstancedMesh; wheel: THREE.InstancedMesh; n: number; w: number }> = [];
   private readonly contact: THREE.InstancedMesh;
   private readonly paint: THREE.MeshStandardMaterial;
   private readonly glassMat: THREE.MeshStandardMaterial;
@@ -242,11 +261,11 @@ export class Fleet {
       this.group.add(i);
       return i;
     };
-    for (const t of TYPES) {
+    for (const t of MODELS) {
       const g = loadCar(t);
       this.geos[t] = g;
       for (const f of [0, 1]) this.batches.push({
-        type: t, far: f, n: 0, w: 0,
+        far: f, n: 0, w: 0,
         body: mk(g.body[f], this.paint, CAP, true), glass: mk(g.glass[f], this.glassMat, CAP, true), detail: mk(g.detail[f], this.detailMat, CAP, false), tail: mk(g.tail[f], this.tailMat, CAP, false), wheel: mk(g.wheel[f], this.detailMat, CAP * 4, f === 0),
       });
     }
@@ -275,7 +294,7 @@ export class Fleet {
     this.all.delete(v);
     if (v.own) {
       this.group.remove(v.own.group);
-      if (v.own.body.geometry !== this.geos[v.type].body[0]) v.own.body.geometry.dispose();
+      if (v.own.body.geometry !== this.geos[v.model].body[0]) v.own.body.geometry.dispose();
       (v.own.body.material as THREE.Material).dispose();
       v.own = null;
     }
@@ -284,7 +303,7 @@ export class Fleet {
   /** Give a car its own meshes so it can be dented and light its brakes. */
   personalise(v: Vehicle): void {
     if (v.own) return;
-    const g = this.geos[v.type], group = new THREE.Group();
+    const g = this.geos[v.model], group = new THREE.Group();
     const paint = this.paint.clone();
     paint.color.set(v.color);
     const tail = new THREE.MeshBasicMaterial();
@@ -324,7 +343,7 @@ export class Fleet {
       if (!seen) continue;
       _q.setFromEuler(_e.set(v.pitch, v.yaw, v.roll, "YXZ"));
       _m.compose(_p.set(v.x, v.y, v.z), _q, _one);
-      const b = this.batches[TYPES.indexOf(v.type) * 2 + (d < 38 ? 0 : 1)];
+      const b = this.batches[MODELS.indexOf(v.model) * 2 + (d < 38 ? 0 : 1)];
       const glow = v.wrecked ? 0.01 : v.braking ? 1.9 : 0.36;
       _c.setRGB(glow, glow * 0.018, glow * 0.012);
       if (v.own) {
@@ -342,7 +361,7 @@ export class Fleet {
         b.tail.setColorAt(n, _c);
         b.body.setColorAt(n, _c.set(v.color));
       }
-      const R = v.spec.wheelR, wx = v.spec.width / 2 - INSET, wz = v.spec.wheelBase / 2;
+      const R = v.spec.wheelR, wx = v.spec.wheelX, wz = v.spec.wheelBase / 2;
       for (let k = 0; k < 4 && b.w < CAP * 4; k++) {
         const front = k < 2, left = k % 2 === 1;
         _qw.setFromEuler(_e.set(v.spin, front ? v.steerAngle : 0, 0, "YXZ"));
