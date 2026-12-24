@@ -887,7 +887,9 @@ function countryMaterial(aniso: number): THREE.MeshStandardMaterial {
           k = mix(k, land(uLand2, uMean2, vSpot.xz, 4.0, far), w.z);
           k = mix(k, land(uLand1, uMean1, vSpot.xz, 3.0, far), w.x);
           float worn = dot(k, vec3(0.333));
-          k = mix(k, land(uLand3, uMean3, mix(vSpot.xz, cliff, step(flank.y, 0.72)), 7.0, far), smoothstep(0.2, 0.8, w.y + (worn - 1.0) * 0.35));
+          vec2 stone = mix(vSpot.xz, cliff, step(flank.y, 0.72));
+          vec3 grit = mix(texture2D(uLand3, mat2(0.28, 0.96, -0.96, 0.28) * stone / 2.3).rgb / uMean3, vec3(1.0), smoothstep(8.0, 60.0, vViewPosition.z) * 0.8);
+          k = mix(k, land(uLand3, uMean3, stone, 7.0, far) * mix(vec3(1.0), grit, 0.7), smoothstep(0.2, 0.8, w.y + (worn - 1.0) * 0.35));
           landLum = dot(k, vec3(0.333));
           // The same rock again at the size of boulders and of whole buttresses, as height in metres.
           vec2 face = mix(vSpot.xz, cliff, step(flank.y, 0.72));
@@ -898,12 +900,13 @@ function countryMaterial(aniso: number): THREE.MeshStandardMaterial {
         {
           // Bumps from the photo's own light and dark.
           vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition), r1 = cross(py, normal), r2 = cross(normal, px);
-          float det = dot(px, r1) * faceDirection, near = 0.05 * smoothstep(70.0, 8.0, vViewPosition.z);
+          float det = dot(px, r1) * faceDirection, near = 0.06 * smoothstep(90.0, 8.0, vViewPosition.z);
           // A limit on the tilt keeps single grains from turning black.
           vec3 tilt = near * (dFdx(landLum) * r1 + dFdy(landLum) * r2) / (abs(det) + 1e-9);
           tilt *= 0.55 / (0.55 + length(tilt));
           vec3 rough = (dFdx(crag) * r1 + dFdy(crag) * r2) / (abs(det) + 1e-9);
-          tilt += rough * 0.8 / (0.8 + length(rough));
+          // Up close those blocks are too coarse to be stone: the photo's own detail takes over.
+          tilt += rough * mix(0.16, 0.8, smoothstep(18.0, 130.0, vViewPosition.z)) / (0.8 + length(rough));
           normal = normalize(normal - sign(det) * tilt);
         }`);
   };
