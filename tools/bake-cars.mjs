@@ -38,7 +38,7 @@ const CARS = {
   rx7: { from: "rx7", length: 4.29, tire: /Material.011/, rules: [[/Material.008|Material.002/, "drop"], [/Material.017|Material.019/, "tail"], [/Material.007/, "body"], [/Material.001/, "glass"], [/Material.011/, RUBBER], [/Material.014/, RIM]] },
   challenger: { from: "hellcat", length: 5.02, tire: /_tire/, rules: [[/clearglass|_yellow|orangeglass/, "drop"], [/redglass/, "tail"], [/carpaint_001/, "body"], [/windowglass|darkglass/, "glass"], [/_tire/, RUBBER], [/lightglass/, LAMP], [/mirror/, CHROME]] },
   mustang: { from: "must15", flip: true, length: 4.78, tire: /Rubber_Black/, rules: [[/GlassTransparent|Front_Glass/, "drop"], [/RedGlass/, "tail"], [/CARPAINT/, "body"], [/Window_Glass/, "glass"], [/Rubber/, RUBBER], [/^Light$/, LAMP], [/Indicator/, AMBER], [/Chrome|Mirror/, CHROME]] },
-  bmw: { from: "m5", length: 4.98, tire: /TEX.038/, rules: [[/TEX.014|TEX.016/, "drop"], [/TEX.012|TEX.010/, "tail"], [/TEX.005/, "body"], [/TEX.017/, "glass"], [/TEX.018/, CHROME]] },
+  bmw: { from: "m5", length: 4.98, tire: /TEX.038/, rules: [[/TEX.014|TEX.016/, "drop"], [/TEX.012|TEX.010/, "tail"], [/TEX.005/, "body"], [/TEX.017/, "glass"], [/TEX.038/, RUBBER], [/TEX.018/, CHROME]] },
   etron: { from: "etron", still: true, skip: /Ground/, length: 4.99, tire: /^rubber/, rules: [[/HeadlightsGlass|NumberPlate/, "drop"], [/3850|BrakeLights2/, "tail"], [/^BodyMain/, "body"], [/Windows/, "glass"], [/^rubber/, RUBBER], [/LedLights/, LAMP]] },
   corolla: { from: "corolla", length: 4.63, tire: /Pneu/, rules: [[/Vermelho/, "tail"], [/Pintura/, "body"], [/Vidros$/, "glass"], [/Pneu/, RUBBER], [/Laranja/, AMBER], [/Espelhos/, CHROME], [/_Roda$/, RIM]] },
   taxi: { from: "corolla", length: 4.63, tire: /Pneu/, extra: roofSign, rules: [[/Vermelho/, "tail"], [/Pintura/, "body"], [/Vidros$/, "glass"], [/Pneu/, RUBBER], [/Laranja/, AMBER], [/Espelhos/, CHROME], [/_Roda$/, RIM]] },
@@ -142,6 +142,35 @@ function raster(tris, dir, S, half, mid, id, z, each) {
   return { f, r, u };
 }
 
+/**
+ * Wheels in downloaded models are often wound inside out — the faces look into the wheel, so the tyre is
+ * lit from the wrong side and the rim comes out as holes. Whatever is nearest to somebody looking at the
+ * wheel has to face them, so turn the rest round.
+ */
+function faceWheel(list) {
+  const n = list.length / 3;
+  if (!n) return list;
+  let R = 1e-6;
+  for (const e of list) R = Math.max(R, Math.hypot(e[1], e[2]));
+  const tri = Array.from({ length: n }, (_, i) => ({ v: [0, 1, 2].map((a) => ({ p: list[i * 3 + a] })) }));
+  const S = 256, id = new Int32Array(S * S), z = new Float32Array(S * S), votes = new Float32Array(n), mid = [0, 0, 0];
+  const face = (i) => { const [a, b, c] = tri[i].v.map((v) => v.p), u = b.map((e, k) => e - a[k]), w = c.map((e, k) => e - a[k]); return [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]; };
+  const dirs = [[1, 0, 0], [-1, 0, 0]];
+  for (let k = 0; k < 8; k++) { const a = (k / 8) * 6.2832, c = Math.cos(a), s = Math.sin(a); dirs.push([0, c, s], [0.6, c, s], [-0.6, c, s]); }
+  for (const d of dirs) raster(tri, d, S, R * 1.03, mid, id, z, (i, f) => { const g = face(i); votes[i] += Math.sign(g[0] * f[0] + g[1] * f[1] + g[2] * f[2]); });
+  let flipped = 0;
+  for (let i = 0; i < n; i++) {
+    if (votes[i] >= 0) continue;
+    flipped++;
+    const b = list[i * 3 + 1];
+    list[i * 3 + 1] = list[i * 3 + 2];
+    list[i * 3 + 2] = b;
+    for (let k = 0; k < 3; k++) for (let e = 3; e < 6; e++) list[i * 3 + k][e] = -list[i * 3 + k][e];
+  }
+  if (process.env.V && flipped) console.log(`wheel faces turned round: ${flipped} of ${n}`);
+  return list;
+}
+
 /** Some models store every face twice, back to back. Keep one, looking outwards, and work its shading out again. */
 function single(all) {
   const had = new Set(), tris = all.filter((t) => { const k = t.v.map((v) => v.p.map((e) => Math.round(e * 3000)).join()).sort().join("|"); return had.has(k) ? false : had.add(k); });
@@ -221,7 +250,7 @@ async function bake(id, car) {
   const outer = model ? model.x1 : 0, hubX = model ? (car.hubX ?? (model.x0 + model.x1) / 2) : 0;
   // What turns: everything inside the tyre that goes all the way round. Brakes and arch linings sit on one side, so they stay with the car.
   const rule = (t) => car.rules.find(([re]) => re.test(t.name))?.[1], hubOf = tris.map((t) => (rule(t) === "body" ? null : hubs.find((q) => t.v.every((v) => Math.hypot(v.p[1] - q.y, v.p[2] - q.z) < q.r * 1.04 && v.p[0] > q.x0 - 0.03 && v.p[0] < q.x1 + 0.04)) ?? null));
-  const lean = new Map(), turns = new Uint8Array(tris.length);
+  const lean = new Map(), turns = new Uint8Array(tris.length), keep = new Uint8Array(tris.length), lift = {};
   tris.forEach((t, i) => {
     if (!hubOf[i]) return;
     const [a, b, c] = t.v.map((v) => v.p), u = b.map((e, k) => e - a[k]), w = c.map((e, k) => e - a[k]), area = Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]), m = middle(t), y = m[1] - hubOf[i].y, z = m[2] - hubOf[i].z, l = Math.hypot(y, z) || 1, k = `${t.name}|${hubs.indexOf(hubOf[i])}`;
@@ -230,7 +259,8 @@ async function bake(id, car) {
   });
   if (process.env.V) console.log("lean", [...lean].filter(([k]) => k.endsWith(`|${hubs.indexOf(model)}`)).map(([k, [a, y, z]]) => `${k}=${(Math.hypot(y, z) / a).toFixed(2)}`).join(" "));
   tris.forEach((t, i) => { if (!hubOf[i] || /calip|brembo|plaquette/i.test(t.name) || (car.brake && car.brake.test(t.name))) return; const [a, y, z] = lean.get(`${t.name}|${hubs.indexOf(hubOf[i])}`); turns[i] = Math.hypot(y, z) / a < 0.3 || car.tire.test(t.name) ? 1 : 0; });
-  // A turning wheel shows all of itself sooner or later, also what the arch hides now.
+  // What of a turning wheel shows from some angle or other: kept for the diagnostics below, which is
+  // how a wheel that has been wound inside out is told from one that is simply open.
   const round = new Uint8Array(tris.length), mine = tris.map((_, i) => i).filter((i) => turns[i] && hubOf[i] === model);
   for (const a of model ? [0, 2.1, 4.2] : []) {
     const c = Math.cos(a), s = Math.sin(a), R = model.r * 1.05, list = mine.map((i) => ({ v: tris[i].v.map((v) => { const y = v.p[1] - model.y, z = v.p[2] - model.z; return { p: [v.p[0] - hubX, y * c - z * s + R, y * s + z * c] }; }) }));
@@ -245,19 +275,58 @@ async function bake(id, car) {
     if (to === "drop") return;
     const w = turns[i] === 1;
     if (w && hubOf[i] !== model) return;
-    if (w ? !round[i] : !seen[i]) {
-      if (w || !inside.has(t) || mid[1] < 0.35) return;
+    // A turning wheel keeps everything that goes all the way round — the barrel and the backs of the
+    // spokes are what you see through the gaps, so they must not be thrown away as "never visible".
+    if (!w && !seen[i]) {
+      if (!inside.has(t) || mid[1] < 0.35) return;
       if (to === "detail") to = "cabin";
     }
     if (w && to !== "detail") to = "detail";
     const f = look ?? [null, t.r, t.m], name = w ? "wheel" : to;
     (stats[t.name] ??= [0, name])[0]++;
+    keep[i] = name === "wheel" ? 1 : 2;
+    // A wheel face that comes out near black is a hole in the side of the car, and nothing of the rim can
+    // be made out. Where the model gave us nothing that reads as metal, lift what is there to the
+    // brightness of an alloy, keeping its own colour.
+    const rr = w ? Math.hypot(mid[1] - model.y, mid[2] - model.z) / model.r : 1;
+    // The tyre is only the outer band. Some models paint the whole wheel with the rubber material, which
+    // leaves the rim black; anything further in than that band is rim, whatever it is called.
+    const rubber = w && car.tire.test(t.name), tyre = rubber && rr > 0.72;
+    const face = w && !tyre && (!look || rubber) && !/calip|brembo|plaquette|brake|rotor|disc|disco|freno/i.test(t.name);
     t.v.forEach((v, a) => {
-      const col = f[0] ?? t.c[a].slice(0, 3);
-      parts[name].push([...(w ? [v.p[0] - hubX, v.p[1] - model.y, v.p[2] - model.z] : v.p), ...v.n, ...col, f[1], f[2]]);
+      let col = face && rubber ? t.c[a].slice(0, 3) : f[0] ?? t.c[a].slice(0, 3), rough = f[1], metal = f[2];
+      if (face) {
+        const lum = 0.3 * col[0] + 0.6 * col[1] + 0.1 * col[2];
+        if (lum < 0.3) {
+          lift[t.name] = (lift[t.name] ?? 0) + 1;
+          // Keep the colour where there is one to keep; a good many models store their alloy as plain
+          // black, and nothing multiplied by anything will ever brighten that.
+          col = lum > 0.02 ? col.map((c) => Math.min(0.95, (c * 0.52) / lum)) : [0.5, 0.51, 0.53];
+          rough = 0.3;
+          metal = 0.85;
+        }
+      }
+      parts[name].push([...(w ? [v.p[0] - hubX, v.p[1] - model.y, v.p[2] - model.z] : v.p), ...v.n, ...col, rough, metal]);
     });
   });
   if (process.env.V) console.log(Object.entries(stats).map(([k, [n, to]]) => `${k}:${n}>${to}`).join(" "));
+  if (process.env.V) console.log("lifted:", JSON.stringify(lift));
+  faceWheel(parts.wheel);
+  if (process.env.WDUMP && parts.wheel.length) {
+    const diag = {};
+    tris.forEach((t, i) => {
+      if (hubOf[i] !== model) return;
+      const m = middle(t), r = Math.hypot(m[1] - model.y, m[2] - model.z), a = t.v.map((v) => v.p);
+      const area = Math.hypot(...[0, 1, 2].map((e) => (a[1][(e + 1) % 3] - a[0][(e + 1) % 3]) * (a[2][(e + 2) % 3] - a[0][(e + 2) % 3]) - (a[1][(e + 2) % 3] - a[0][(e + 2) % 3]) * (a[2][(e + 1) % 3] - a[0][(e + 1) % 3]))) / 2;
+      const d = (diag[t.name] ??= { n: 0, wheel: 0, other: 0, turns: 0, rmin: 9, rmax: 0, xmin: 9, xmax: -9, yz: 0, area: 0, seen: 0, inside: 0, round: 0 });
+      d.n++; if (keep[i] === 1) d.wheel++; else if (keep[i] === 2) d.other++;
+      d.turns += turns[i]; if (seen[i]) d.seen++; if (inside.has(t)) d.inside++; if (round[i]) d.round++;
+      d.rmin = Math.min(d.rmin, r); d.rmax = Math.max(d.rmax, r);
+      d.xmin = Math.min(d.xmin, m[0] - hubX); d.xmax = Math.max(d.xmax, m[0] - hubX);
+      d.yz += area * (m[1] - model.y) / (r || 1); d.area += area;
+    });
+    fs.writeFileSync(path.join(process.env.WDUMP, `${id}.json`), JSON.stringify({ wheel: parts.wheel, meta: { wheelR: model?.r, hubX }, diag }));
+  }
   if (car.extra) car.extra(parts, hi);
 
   const meta = { length: hi[2] - lo[2], width: hi[0] - lo[0], height: hi[1], wheelR: model?.r ?? 0.33, wheelX: hubX, tread: outer, front: front.length ? avg(front, (h) => h.z) : 1.3, rear: rear.length ? avg(rear, (h) => h.z) : -1.3, parts: {} };

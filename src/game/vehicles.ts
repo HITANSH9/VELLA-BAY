@@ -198,8 +198,8 @@ function driverMaterial(): THREE.MeshStandardMaterial {
 const SHIRTS = ["#2b3442", "#7a2a26", "#d6d2c6", "#3d5240", "#1a1b1e", "#5a6f86", "#8a6d49", "#43324c"];
 
 /** Chrome, rubber, plastic and lamps in one material: how shiny each is comes with the vertices. */
-function trimMaterial(): THREE.MeshStandardMaterial {
-  const m = new THREE.MeshStandardMaterial({ vertexColors: true });
+function trimMaterial(double = false): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ vertexColors: true, side: double ? THREE.DoubleSide : THREE.FrontSide });
   m.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nattribute vec2 aSurface; varying vec2 vSurface;").replace("#include <uv_vertex>", "#include <uv_vertex>\nvSurface = aSurface;");
     s.fragmentShader = s.fragmentShader
@@ -207,7 +207,7 @@ function trimMaterial(): THREE.MeshStandardMaterial {
       .replace("#include <roughnessmap_fragment>", "float roughnessFactor = vSurface.x;")
       .replace("#include <metalnessmap_fragment>", "float metalnessFactor = vSurface.y;");
   };
-  m.customProgramCacheKey = () => "car-trim";
+  m.customProgramCacheKey = () => (double ? "car-trim-two-sided" : "car-trim");
   return m;
 }
 
@@ -335,6 +335,8 @@ export class Fleet {
   private readonly glassMat: THREE.MeshStandardMaterial;
   private readonly clearMat: THREE.MeshStandardMaterial;
   private readonly detailMat = trimMaterial();
+  // Through the gaps between the spokes you look at the inside of the barrel and the backs of the spokes: a wheel has to be drawn from both sides or it comes out full of holes.
+  private readonly wheelMat = trimMaterial(true);
   private readonly tailMat = new THREE.MeshBasicMaterial();
   private readonly soot = new THREE.MeshStandardMaterial({ color: 0x141211, roughness: 0.95 });
 
@@ -367,7 +369,7 @@ export class Fleet {
         this.batches.push({
           far: f, n: 0, w: 0,
           body: mk(at("body"), this.paint, CAP, true), glass: mk(at("glass"), clear ? this.clearMat : this.glassMat, CAP, false), detail: mk(at("detail"), this.detailMat, CAP, false),
-          cabin: clear ? mk(at("cabin"), this.detailMat, CAP, false) : null, tail: mk(at("tail"), this.tailMat, CAP, false), wheel: mk(at("wheel"), this.detailMat, CAP * 4, f === 0),
+          cabin: clear ? mk(at("cabin"), this.detailMat, CAP, false) : null, tail: mk(at("tail"), this.tailMat, CAP, false), wheel: mk(at("wheel"), this.wheelMat, CAP * 4, f === 0),
         });
       }
     }
