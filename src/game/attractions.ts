@@ -25,7 +25,11 @@ function beam(a: THREE.Vector3, b: THREE.Vector3, radius: number, material: THRE
   return mesh;
 }
 
-export function buildAttractions(parent: THREE.Object3D, art: ArtLibrary): AttractionsBuild {
+export function buildAttractions(
+  parent: THREE.Object3D,
+  art: ArtLibrary,
+  solid: (r: { x0: number; x1: number; z0: number; z1: number }, top: number) => void,
+): AttractionsBuild {
   const rnd = (() => {
     let a = 1234567;
     return () => {
@@ -290,26 +294,60 @@ export function buildAttractions(parent: THREE.Object3D, art: ArtLibrary): Attra
   /*  Hillside sign                                                    */
   /* ================================================================ */
   {
+    // The hillside board: a framed panel on legs that reach the ground wherever it falls,
+    // so no letter is ever buried in the slope again.
     const signX = 60;
     const signZ = -452;
-    const h = terrainHeight(signX, signZ);
-    const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(116, 30),
-      makeSignMaterial("VELA BAY", {
-        transparent: true,
-        w: 1400,
-        h: 360,
-        fg: "#f7efe1",
-      }),
-    );
-    sign.position.set(signX, h + 21.5, signZ);
-    sign.material.emissiveIntensity = 0.05;
-    parent.add(sign);
-    // tiny supports tucked behind the letters
-    for (let i = -2; i <= 2; i++) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(1.3, 20, 1.3), cream);
-      post.position.set(signX + i * 17, h + 11, signZ - 0.9);
-      parent.add(post);
+    const boardW = 150;
+    const boardH = 34;
+    let highest = -Infinity;
+    for (let x = signX - boardW / 2; x <= signX + boardW / 2; x += 5) highest = Math.max(highest, terrainHeight(x, signZ));
+    const baseY = highest + 1.2;
+    const cy = baseY + boardH / 2;
+    const green = new THREE.MeshStandardMaterial({ color: "#0d4a34", roughness: 0.55, metalness: 0.25, envMapIntensity: 0.7 });
+    const panel = new THREE.Mesh(new THREE.BoxGeometry(boardW, boardH, 1.1), green);
+    panel.position.set(signX, cy, signZ);
+    panel.castShadow = true;
+    parent.add(panel);
+    const faceMat = makeSignMaterial("VELA BAY", {
+      w: 2048,
+      h: 512,
+      bg: "#10503a",
+      fg: "#f7efe1",
+      sub: "EST. 1962 · POP. 12,408",
+      accent: "#cfe3d4",
+    });
+    faceMat.emissiveIntensity = 0.32;
+    const face = new THREE.Mesh(new THREE.PlaneGeometry(boardW - 3, boardH - 3), faceMat);
+    face.position.set(signX, cy, signZ + 0.58);
+    parent.add(face);
+    // Pale frame so the board reads from the city and the highway below.
+    for (const sy of [1, -1]) {
+      const railBar = new THREE.Mesh(new THREE.BoxGeometry(boardW + 1.2, 1.5, 1.5), cream);
+      railBar.position.set(signX, cy + sy * (boardH / 2 + 0.3), signZ + 0.3);
+      railBar.castShadow = true;
+      parent.add(railBar);
+      const stile = new THREE.Mesh(new THREE.BoxGeometry(1.5, boardH + 1.2, 1.5), cream);
+      stile.position.set(signX + sy * (boardW / 2 + 0.3), cy, signZ + 0.3);
+      stile.castShadow = true;
+      parent.add(stile);
+    }
+    // Service plank along the back of the panel.
+    const catwalk = new THREE.Mesh(new THREE.BoxGeometry(boardW, 0.25, 1.6), timberDark);
+    catwalk.position.set(signX, baseY + 1.0, signZ - 1.4);
+    parent.add(catwalk);
+    // Legs go down to meet the slope wherever it is, with a diagonal brace each.
+    for (let i = 0; i <= 10; i++) {
+      const x = signX - boardW / 2 + (i * boardW) / 10;
+      const g = terrainHeight(x, signZ - 1.1);
+      const foot = g - 2.5;
+      const topY = baseY + 1.5;
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(1.5, topY - foot, 1.5), green);
+      leg.position.set(x, (topY + foot) / 2, signZ - 1.1);
+      leg.castShadow = true;
+      parent.add(leg);
+      parent.add(beam(new THREE.Vector3(x, g + (baseY - g) * 0.4, signZ - 1.1), new THREE.Vector3(x, baseY + boardH * 0.5, signZ - 0.4), 0.34, green));
+      solid({ x0: x - 0.9, x1: x + 0.9, z0: signZ - 2.0, z1: signZ - 0.2 }, topY);
     }
   }
 
@@ -322,25 +360,84 @@ export function buildAttractions(parent: THREE.Object3D, art: ArtLibrary): Attra
     const oy = terrainHeight(ox, oz);
     const obs = new THREE.Group();
     obs.position.set(ox, oy, oz);
-    const base = new THREE.Mesh(new THREE.CylinderGeometry(8.5, 9.2, 6, 20), cream);
-    base.position.y = 3;
-    base.castShadow = true;
-    obs.add(base);
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(7.6, 24, 14, 0, Math.PI * 2, 0, Math.PI / 2),
-      new THREE.MeshStandardMaterial({ color: "#ded6c8", roughness: 0.5, metalness: 0.25 }),
-    );
-    dome.position.y = 6;
-    dome.castShadow = true;
-    obs.add(dome);
-    const slit = new THREE.Mesh(new THREE.BoxGeometry(2.0, 4.6, 9.2), steel);
-    slit.position.set(0, 7.3, 1.0);
-    slit.rotation.x = -0.35;
-    obs.add(slit);
-    const entrance = new THREE.Mesh(new THREE.BoxGeometry(3.4, 3.0, 0.6), steel);
-    entrance.position.set(0, 1.5, 8.55);
-    obs.add(entrance);
+    const stone = new THREE.MeshStandardMaterial({ color: "#8f8a7d", roughness: 0.9 });
+    const trimDark = new THREE.MeshStandardMaterial({ color: "#3a4147", roughness: 0.55, metalness: 0.4 });
+    const glass = new THREE.MeshStandardMaterial({ color: "#1c2733", roughness: 0.22, metalness: 0.65, envMapIntensity: 1.3 });
+    const domeMat = new THREE.MeshStandardMaterial({ color: "#d9d4c9", roughness: 0.42, metalness: 0.35, envMapIntensity: 0.9 });
+    const add = (geo: THREE.BufferGeometry, mat: THREE.Material, x: number, y: number, z: number): THREE.Mesh => {
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, y, z);
+      m.castShadow = true;
+      obs.add(m);
+      return m;
+    };
+    // Plinth, skirt and drum (the porch faces +x, toward the end of the mountain road).
+    add(new THREE.CylinderGeometry(11.2, 11.8, 0.55, 8), stone, 0, 0.27, 0).rotation.y = Math.PI / 8;
+    add(new THREE.CylinderGeometry(9.4, 9.7, 0.9, 24), trimDark, 0, 1.0, 0);
+    add(new THREE.CylinderGeometry(8.3, 8.9, 5.6, 24), cream, 0, 4.25, 0);
+    add(new THREE.CylinderGeometry(9.0, 8.6, 0.5, 24), trimDark, 0, 7.3, 0);
+    // Balcony around the dome base, with railing.
+    add(new THREE.CylinderGeometry(9.3, 9.3, 0.16, 24), steel, 0, 7.62, 0);
+    for (const ry of [8.02, 8.42]) {
+      const rail = add(new THREE.TorusGeometry(8.95, 0.05, 6, 40), steel, 0, ry, 0);
+      rail.rotation.x = Math.PI / 2;
+    }
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2;
+      add(new THREE.BoxGeometry(0.07, 0.9, 0.07), steel, Math.cos(a) * 8.95, 7.98, Math.sin(a) * 8.95);
+    }
+    // Dome on its ring.
+    add(new THREE.CylinderGeometry(7.75, 7.9, 0.7, 24), trimDark, 0, 7.9, 0);
+    const dome = add(new THREE.SphereGeometry(7.5, 28, 14, 0, Math.PI * 2, 0, Math.PI / 2), domeMat, 0, 8.2, 0);
+    dome.receiveShadow = true;
+    // Slit housing riding up the dome's east meridian, telescope poking out of it.
+    const slit = add(new THREE.BoxGeometry(9.6, 5.0, 2.1), steel, 1.6, 11.3, 0);
+    slit.rotation.z = 0.38;
+    const tube = add(new THREE.CylinderGeometry(0.5, 0.62, 7.8, 14), domeMat, 3.24, 12.11, 0);
+    tube.rotation.z = -0.66;
+    const lens = add(new THREE.CylinderGeometry(0.53, 0.53, 0.18, 14), glass, 5.69, 15.26, 0);
+    lens.rotation.z = -0.66;
+    // Windows set into the drum, clear of the porch.
+    for (const a of [0.87, 1.75, 2.88, 3.49, -1.66, -0.87]) {
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const frame = add(new THREE.BoxGeometry(1.35, 1.9, 0.12), trimDark, ca * 8.54, 4.6, sa * 8.54);
+      frame.rotation.y = Math.PI / 2 - a;
+      const pane = add(new THREE.BoxGeometry(1.15, 1.7, 0.16), glass, ca * 8.6, 4.6, sa * 8.6);
+      pane.rotation.y = Math.PI / 2 - a;
+    }
+    // Entrance porch facing the road end.
+    add(new THREE.BoxGeometry(3.0, 3.4, 4.8), cream, 9.2, 2.25, 0);
+    add(new THREE.BoxGeometry(3.4, 0.26, 5.2), trimDark, 9.4, 4.05, 0);
+    add(new THREE.BoxGeometry(0.14, 2.5, 1.5), trimDark, 10.72, 1.8, 0);
+    add(new THREE.BoxGeometry(1.1, 0.18, 2.2), stone, 11.05, 0.62, 0);
+    const porchSignMat = makeSignMaterial("CRESTLINE OBSERVATORY", { transparent: true, w: 1400, h: 300, fg: "#f7efe1" });
+    porchSignMat.emissiveIntensity = 0.18;
+    add(new THREE.BoxGeometry(0.1, 1.15, 4.6), trimDark, 10.68, 3.38, 0);
+    const porchSign = new THREE.Mesh(new THREE.PlaneGeometry(4.4, 0.95), porchSignMat);
+    porchSign.position.set(10.72, 3.38, 0);
+    porchSign.rotation.y = Math.PI / 2;
+    obs.add(porchSign);
+    for (const sz of [1, -1]) {
+      const lamp = new THREE.Mesh(
+        new THREE.SphereGeometry(0.1, 8, 6),
+        new THREE.MeshStandardMaterial({ color: "#ffe9b8", emissive: new THREE.Color("#ffca66"), emissiveIntensity: 1.6 }),
+      );
+      lamp.position.set(10.78, 2.95, sz * 1.2);
+      obs.add(lamp);
+    }
+    // Bollards on the plinth corners.
+    const bollardTop = new THREE.MeshStandardMaterial({ color: "#ffe9b8", emissive: new THREE.Color("#ffca66"), emissiveIntensity: 1.2 });
+    for (const [bx, bz] of [[6.08, 6.08], [6.08, -6.08], [-6.08, 6.08], [-6.08, -6.08]] as const) {
+      add(new THREE.CylinderGeometry(0.12, 0.15, 0.8, 8), steel, bx, 0.95, bz);
+      const topLamp = new THREE.Mesh(new THREE.SphereGeometry(0.09, 8, 6), bollardTop);
+      topLamp.position.set(bx, 1.42, bz);
+      obs.add(topLamp);
+    }
     parent.add(obs);
+    // Solid as a building should be: an octagon of boxes around the drum, plus the porch.
+    solid({ x0: ox - 9.7, x1: ox + 9.7, z0: oz - 6.8, z1: oz + 6.8 }, oy + 16);
+    solid({ x0: ox - 6.8, x1: ox + 6.8, z0: oz - 9.7, z1: oz + 9.7 }, oy + 16);
+    solid({ x0: ox + 8.6, x1: ox + 11.4, z0: oz - 2.8, z1: oz + 2.8 }, oy + 5);
 
     const mx = 330;
     const mz = -505;
@@ -361,6 +458,7 @@ export function buildAttractions(parent: THREE.Object3D, art: ArtLibrary): Attra
     beacon.position.y = 56.6;
     mast.add(beacon);
     parent.add(mast);
+    solid({ x0: mx - 0.9, x1: mx + 0.9, z0: mz - 0.9, z1: mz + 0.9 }, my + 56);
   }
 
   /* ================================================================ */

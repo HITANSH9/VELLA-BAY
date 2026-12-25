@@ -1571,8 +1571,12 @@ export class OpenWorldGame {
     const s = Math.sin(v.yaw), c = Math.cos(v.yaw), l = v.spec.wheelBase / 2, w = v.spec.wheelX;
     const at = (f: number, q: number): number => groundY(v.x + s * f + c * q, v.z + c * f - s * q);
     const fl = at(l, w), fr = at(l, -w), rl = at(-l, w), rr = at(-l, -w);
-    const k = 1 - Math.exp(-15 * dt);
-    v.y += ((fl + fr + rl + rr) / 4 - v.y) * k;
+    // Follow the road promptly uphill so the body never lags below a rising crest
+    // (that lag is what used to sink the car into the tarmac on the mountain road),
+    // and settle back down a touch more gently so landings stay composed.
+    const target = (fl + fr + rl + rr) / 4;
+    v.y += (target - v.y) * (1 - Math.exp(-(target > v.y ? 55 : 30) * dt));
+    const k = 1 - Math.exp(-34 * dt);
     v.pitch += (-Math.atan2((fl + fr - rl - rr) / 2, l * 2) + pitch - v.pitch) * k;
     v.roll += (Math.atan2((fl + rl - fr - rr) / 2, w * 2) + lean - v.roll) * k;
   }

@@ -312,7 +312,7 @@ function ringBoards(): Array<{ board: Board; x: number; z: number; rot: number }
   const out: Array<{ board: Board; x: number; z: number; rot: number }> = [], exits = [...HIGHWAY_EXITS].sort((a, b) => a.s - b.s);
   exits.forEach((e, i) => {
     for (const dir of [1, -1]) {
-      const p = HIGHWAY.at(e.s - dir * 47), fx = p.dx * dir, fz = p.dz * dir, rx = -fz, rz = fx;
+      const p = HIGHWAY.at(e.s - dir * 47), fx = p.dx * dir, fz = p.dz * dir, rx = fz, rz = -fx;
       const left = (e.from.x - e.x) * rx + (e.from.z - e.z) * rz < 0;
       let k = i + dir;
       while (exits[k]?.name === e.name) k += dir;
@@ -336,7 +336,7 @@ export function buildSigns(metal: THREE.Material, doorway: (x: number, z: number
     ([[0, 1], [0, -1], [1, 0], [-1, 0]] as const).forEach(([nx, nz], q) => {
       // Traffic beside this kerb passes from positive t down to negative.
       const depth = (nx ? hx : hz) - 1.1, k = (nx ? hz : hx) / 47;
-      const fx = -nz, fz = nx, at = (t: number): [number, number] => [cx + nx * depth + nz * t * k, cz + nz * depth - nx * t * k];
+      const fx = nz, fz = -nx, at = (t: number): [number, number] => [cx + nx * depth + nz * t * k, cz + nz * depth - nx * t * k];
       const dice = (n * 17 + q * 7 + n * q) % 12, [ex, ez] = at(0), fast = isRoadAt(ex + nx * 19, ez + nz * 19);
       if (dice % 3 === 0 || fast) plate(plates, fast ? "limit35" : "limit30", ...at(22.6), fx, fz);
       if (kind === "parking" && q % 2 === 0) plate(plates, "parking", ...at(5.4), fx, fz);
@@ -357,14 +357,15 @@ export function buildSigns(metal: THREE.Material, doorway: (x: number, z: number
   /* --- where the city's roads meet the highway --- */
   for (const e of HIGHWAY_EXITS) {
     const fx = e.dir === "e" ? 1 : 0, fz = e.dir === "n" ? -1 : e.dir === "s" ? 1 : 0, w = e.half + 1.7;
-    const sx = e.x - fx * 16.6 - fz * w, sz = e.z - fz * 16.6 + fx * w;
+    const sx = e.x - fx * 16.6 + fz * w, sz = e.z - fz * 16.6 - fx * w;
     plate(plates, "stop", sx, sz, fx, fz, groundY(sx, sz));
   }
 
   /* --- the highway itself: limits after each junction, arrows round the bends --- */
   const beside = (s: number, dir: number, off: number): [number, number, number, number] => {
     const p = HIGHWAY.at(s);
-    return [p.x - p.dz * dir * off, p.z + p.dx * dir * off, p.dx * dir, p.dz * dir];
+    // On the driver's right-hand shoulder, facing the traffic that passes it.
+    return [p.x + p.dz * dir * off, p.z - p.dx * dir * off, p.dx * dir, p.dz * dir];
   };
   for (const s of [30, ...HIGHWAY_EXITS.map((e) => e.s), HIGHWAY.length - 30]) for (const dir of [1, -1]) {
     const at = s + dir * 38;
@@ -373,13 +374,20 @@ export function buildSigns(metal: THREE.Material, doorway: (x: number, z: number
     if (!isRoadAt(x, z)) plate(plates, "limit50", x, z, fx, fz, groundY(x, z));
   }
   for (let s = 30; s < HIGHWAY.length - 30; s += 14) {
-    const a = HIGHWAY.at(s - 9), b = HIGHWAY.at(s + 9), turn = a.dx * b.dz - a.dz * b.dx;
-    if (Math.abs(turn) < 0.15) continue;
-    // Positive: bends to the driver's right. The arrows stand on the outside, one for each direction.
-    const [x, z, fx, fz] = beside(s, turn > 0 ? -1 : 1, HIGHWAY.half + 1.7), w = turn > 0 ? -1 : 1;
+    const a = HIGHWAY.at(s - 9), b = HIGHWAY.at(s + 9), p = HIGHWAY.at(s);
+    // The tangent swing points toward the inside of the bend; the arrows stand on the outside.
+    const cx = b.dx - a.dx, cz = b.dz - a.dz, cl = Math.hypot(cx, cz);
+    if (cl < 0.15) continue;
+    const off = HIGHWAY.half + 1.7, x = p.x - (cx / cl) * off, z = p.z - (cz / cl) * off;
     if (isRoadAt(x, z)) continue;
-    plate(chevrons, turn > 0 ? "right" : "left", x, z, fx * w, fz * w, groundY(x, z));
-    plate(chevrons, turn > 0 ? "left" : "right", x + fx * 0.5, z + fz * 0.5, -fx * w, -fz * w, groundY(x, z));
+    // One sign per direction, back to back a hand's breadth apart on the same post line.
+    // Each shows the bend the way its own driver meets it.
+    for (const dir of [1, -1]) {
+      const fx = p.dx * dir, fz = p.dz * dir;
+      const bx = x + (dir > 0 ? 0 : p.dx * 0.15), bz = z + (dir > 0 ? 0 : p.dz * 0.15);
+      const bendRight = cx * (p.dz * dir) + cz * (-p.dx * dir) > 0;
+      plate(chevrons, bendRight ? "right" : "left", bx, bz, fx, fz, groundY(bx, bz));
+    }
   }
 
   const ring = ringBoards();

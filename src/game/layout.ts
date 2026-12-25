@@ -302,7 +302,11 @@ export const SKYLINE = new RoadPath([
   [-180, -352], [-180, -396, 30], [-96, -424, 34], [-40, -486, 40], [-104, -560, 40], [-196, -520, 34], [-262, -560, 34], [-330, -548, 30], [-352, -528],
 ], 4.4, (s, len) => {
   const t = Math.max(0, Math.min(1, (s - 14) / (len - 40)));
-  return 92 * (t * t * (3 - 2 * t) * 0.35 + t * 0.65);
+  let y = 92 * (t * t * (3 - 2 * t) * 0.35 + t * 0.65);
+  // Ease into the level summit plateau instead of meeting it at full grade.
+  const u = Math.max(0, Math.min(1, (s - (len - 84)) / 64));
+  y += (92 - y) * (u * u * (3 - 2 * u));
+  return y;
 });
 /** Level ground at the top of the road. */
 export const SUMMIT = { x: -368, z: -520, y: 92, r: 30 } as const;

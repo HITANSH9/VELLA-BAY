@@ -145,17 +145,28 @@ export function buildStreets(geo: ChunkedGeo): void {
     const j = l.exit.from, d = l.exit.dir;
     const near: P2 = d === "n" ? [j.x, l.z1] : d === "s" ? [j.x, l.z0] : [l.x0, j.z], stop: P2 = d === "n" ? [j.x, l.z0] : d === "s" ? [j.x, l.z1] : [l.x1, j.z];
     street(near, stop, l.exit.half, ["streetEnd", "streetStop"]);
-    // Carries on a little below the highway, which bends here.
-    const w = HIGHWAY.half - 1;
-    if (l.ns) geo.at("asphalt", j.x, l.exit.z).floor(l.x0 - 3, Math.min(stop[1], l.exit.z) - (d === "s" ? 1 : 0), l.x1 + 3, Math.max(stop[1], l.exit.z) + (d === "n" ? 1 : 0), -0.03, 16);
-    else geo.at("asphalt", l.exit.x, j.z).floor(l.x1 - 1, l.z0 - 3, l.x1 + w, l.z1 + 3, -0.03, 16);
-    if (l.ns) for (const x of [l.x0, l.x1]) skirt(x, l.z0, x, l.z1);
-    else for (const z of [l.z0, l.z1]) skirt(l.x0, z, l.x1, z);
+    // A generous apron just under the highway ribbon: where the highway bends away from the
+    // link's straight edge it would otherwise leave a bare gore of missing ground at the mouth.
+    const ext = HIGHWAY.half + 3;
+    if (l.ns) {
+      const za = d === "n" ? l.exit.z - ext : l.z0 - 2, zb = d === "s" ? l.exit.z + ext : l.z1 + 2;
+      geo.at("asphalt", j.x, l.exit.z).floor(l.x0 - 7, za, l.x1 + 7, zb, -0.03, 16);
+      for (const x of [l.x0 - 7, l.x1 + 7]) skirt(x, za, x, zb);
+    } else {
+      const xa = l.x0 - 2, xb = l.exit.x + ext;
+      geo.at("asphalt", l.exit.x, j.z).floor(xa, l.z0 - 7, xb, l.z1 + 7, -0.03, 16);
+      for (const z of [l.z0 - 7, l.z1 + 7]) skirt(xa, z, xb, z);
+    }
   }
 
   /* ---------------- highway and mountain road ---------------- */
   const ribbon = (path: RoadPath, from: number, to: number, paint: string, plain: (s: number) => boolean, tile: number): void => {
-    const cut = [from, ...path.pts.map((p) => p.s).filter((s) => s > from + 0.5 && s < to - 0.5), to];
+    // Rows every few metres, not just at the path's own points: on bends and grades the
+    // visible surface must hug the exact line the physics samples, or the car rides
+    // above/below the tarmac it can see.
+    const cut = [from];
+    for (let s = Math.ceil(from / 4.5) * 4.5; s < to - 0.5; s += 4.5) cut.push(s);
+    cut.push(to);
     for (let i = 1; i < cut.length; i++) {
       const side = (s: number, out: number): readonly [number, number, number] => {
         const a = path.at(Math.max(0, s - 1.5)), b = path.at(Math.min(path.length, s + 1.5)), p = path.at(s), l = Math.hypot(a.dx + b.dx, a.dz + b.dz) || 1;
@@ -178,6 +189,18 @@ export function buildStreets(geo: ChunkedGeo): void {
   const mouths = [...HIGHWAY_EXITS.map((e) => [e.s, e.half] as const), [(HIGHWAY.near(SKYLINE.pts[0].x, SKYLINE.pts[0].z)?.s ?? 0), SKYLINE.half + 2] as const];
   ribbon(HIGHWAY, 8, HIGHWAY.length - 8, "ring", (s) => mouths.some(([m, w]) => Math.abs(s - m) < w + 2), 16);
   ribbon(SKYLINE, HIGHWAY.half - 1, SKYLINE.length, "street", () => false, 16);
+  // Apron where the mountain road leaves the highway: fills the gore between the two ribbons.
+  const jm = HIGHWAY.near(SKYLINE.pts[0].x, SKYLINE.pts[0].z);
+  if (jm) {
+    const c = HIGHWAY.at(jm.s), px = -c.dz, pz = c.dx, A = 24, B = HIGHWAY.half + 9;
+    geo.at("asphalt", c.x, c.z).quad(
+      [c.x - c.dx * A - px * B, 0.02, c.z - c.dz * A - pz * B],
+      [c.x + c.dx * A - px * B, 0.02, c.z + c.dz * A - pz * B],
+      [c.x + c.dx * A + px * B, 0.02, c.z + c.dz * A + pz * B],
+      [c.x - c.dx * A + px * B, 0.02, c.z - c.dz * A + pz * B],
+      0, 0, 4, 4,
+    );
+  }
   const top = SUMMIT, disc = geo.at("asphalt", top.x, top.z), n = 28;
   for (let k = 0; k < n; k++) {
     const a = (k / n) * Math.PI * 2, b = ((k + 1) / n) * Math.PI * 2, y = top.y + 0.02 - 0.6 + 0.6;

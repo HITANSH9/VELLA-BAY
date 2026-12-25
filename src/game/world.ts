@@ -600,7 +600,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
     palms: palms.filter((t) => !inside.blocked(t.x, t.z, 0.8) && shopAt(t.x, t.z, 2.4) < 0),
     bushes: bushes.filter((t) => shopAt(t.x, t.z, 1.4) < 0),
   });
-  const attractions = buildAttractions(group, art);
+  const attractions = buildAttractions(group, art, (r, top) => city.solid(r, top));
   const pools: InstancePool[] = [...street.pools, ...greenery.pools];
 
   // Cars may not use the pier; people can.

@@ -322,6 +322,9 @@ export function landHeight(x: number, z: number): number {
   if (up && up.s > 12) hills = lerp(up.y - VERGE, hills, sstep(SKYLINE.half + 9, SKYLINE.half + 34, up.d));
   const road = HIGHWAY.near(x, z);
   if (road) hills = lerp(-VERGE * sstep(8, 26, Math.min(road.s, HIGHWAY.length - road.s)), hills, sstep(HIGHWAY.half + 9, HIGHWAY.half + 28, road.d));
+  // The summit apron is level tarmac in the mesh, so the land under its footprint is level too.
+  // The road itself keeps its own profile: only off-road ground is flattened here.
+  if (top < SUMMIT.r && !(up && up.d <= SKYLINE.half + 2.5)) hills = lerp(SUMMIT.y, hills, sstep(SUMMIT.r - 10, SUMMIT.r, top));
 
   // Down into the sea west of the coast: gently where there is sand, as a cliff where there are hills.
   const cx = coastX(z);
