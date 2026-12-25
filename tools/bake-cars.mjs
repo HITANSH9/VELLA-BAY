@@ -31,7 +31,7 @@ const CARS = {
   revuelto: { from: "revu2", length: 4.95, tire: /^Tire$/, rules: [[/Headlight_glass|Turning_light_glass/, "drop"], [/Taillight|Tail_light/, "tail"], [/^Body$/, "body"], [/^Windows$/, "glass"], [/^Tire$/, RUBBER], [/Headlight_li|^Light$|Turning_light_/, LAMP], [/^mirror$/, CHROME]] },
   laferrari: { from: "laferrari", length: 4.7, tire: /^tread/, rules: [[/head_lights_glasses|Logos|logo|sticker/, "drop"], [/Rear_headlights|break_lights_glasses|red_light/, "tail"], [/^Body$/, "body"], [/^Glasses$/, "glass"], [/^tread/, RUBBER], [/side_mirrors/, CHROME], [/^rim/, RIM], [/headlights|run_lights/, LAMP]] },
   r8: { from: "r8", length: 4.43, tire: /^Metallic_2$/, rules: [[/material_9|Badge/, "drop"], [/R1Mtl|Drl2/, "tail"], [/^Metallic_3$/, "body"], [/^Translucent$/, "glass"], [/^Metallic_2$/, RUBBER], [/Drl1/, LAMP]] },
-  amggt: { from: "amggt", length: 4.73, tire: /^Tiresb/, rules: [[/glass_clear|glass_red|tiretext/, "drop"], [/backlights/, "tail"], [/^carpaint/, "body"], [/windowsglass/, "glass"], [/^Tiresb/, RUBBER], [/^Chrome_1$/, RIM], [/^Brake$/, [[0.5, 0.02, 0.015], 0.35, 0.1]], [/^blackfabric/, BLACK], [/frontlight/, LAMP], [/^mirror$/, CHROME]] },
+  amggt: { from: "amggt", length: 4.73, tire: /^Tiresb/, rules: [[/glass_clear|glass_red|tiretext/, "drop"], [/^carpaint/, "body"], [/windowsglass/, "glass"], [/^Tiresb/, RUBBER], [/^Chrome_1$/, RIM], [/^Brake$/, [[0.5, 0.02, 0.015], 0.35, 0.1]], [/^blackfabric/, BLACK], [/frontlight/, LAMP], [/^mirror$/, CHROME]], sort: (t, m) => (red(t.mid) && m[2] < -1.95 && Math.abs(m[0]) > 0.42 ? "tail" : null) },
   supra: { from: "supra", length: 4.38, tire: /_tire/, rules: [[/glass_clear|_chrome|glass_bump|Untitled|glass_orange/, "drop"], [/glass_red|glassRed|lightingRed/, "tail"], [/_carpaint/, "body"], [/glass_dark/, "glass"], [/_tire/, RUBBER], [/reflectLed/, LAMP], [/rimB/, RIM]] },
   nissanz: { from: "zproto", length: 4.38, tire: /Material.002/, rules: [[/Material.009|4909/, "drop"], [/Material.012/, "tail"], [/Material.001/, "body"], [/Material.005/, "glass"], [/Material.002/, RUBBER], [/Material.010/, LAMP], [/Material.008/, CHROME]] },
   skyline: { from: "r34", length: 4.6, tire: /Material.010/, rules: [[/^Material$|Material.032/, "drop"], [/Material.009|Material.015/, "tail"], [/Material.001/, "body"], [/Material.006/, "glass"], [/Material.010/, RUBBER], [/Material.012/, RIM]] },
@@ -48,6 +48,16 @@ const CARS = {
   volvo: { from: "xc60", length: 4.71, tire: /Pneu/, rules: [[/Vermelho/, "tail"], [/Pintura/, "body"], [/Vidros/, "glass"], [/Pneu/, RUBBER], [/Espelhos/, CHROME], [/_Roda_1/, RIM]] },
   f150: { from: "f150", doubled: true, hubX: 0.78, sort: (t, m) => (t.name === "Color_002" && m[2] < -2.55 && m[1] > 0.9 && m[1] < 1.36 ? "body" : null), skip: /^edge_color/, length: 5.9, tire: /Color_007$/, rules: [[/Red_Glass|0135_DarkGray_2/, "drop"], [/DarkRed|0020_Red|material_42/, "tail"], [/_ford|ford_|Ford_Body/, "body"], [/window_glass|Glass_Blue/, "glass"], [/Color_007$/, RUBBER], [/0131|chrome/, CHROME]] },
   sprinter: { from: "van", doubled: true, lens: 0.3, length: 5.7, tire: /^Tires/, rules: [[/TailLights_Glass|Sprinter_glass|License/, "drop"], [/Color_A07|Color_A06/, "tail"], [/CarPaint|FrontColor/, "body"], [/Windows/, "glass"], [/Tires/, RUBBER], [/Color_B05/, AMBER], [/Color_M02/, CHROME]] },
+  swift: { from: "swift", length: 3.85, tire: /TYRE_(SHADOW|WALL)/, brake: /BREAKS|BRAKE/, rules: [[/HEADLIGHT_GLASS|WHITEGLASS|WHITE_BULB|DEFOGER|REARCAM|License/, "drop"], [/TAILLIGHT_(CHROME|READGLASS|RED_REFLECTORS|READ_GLASS)|BREAKLIGHT/, "tail"], [/Pearl_Ablaze_Red/, "body"], [/PARTS_GLASS/, "glass"], [/TYRE_(SHADOW|WALL)/, RUBBER], [/WHEEL_(BLACK|CHROME)/, RIM], [/ORRANGE_BULB/, AMBER], [/HEADLIGHT_(HALOGEN|LED|CHROME|GLOSSY)|SHINEYCHROME/, LAMP], [/ORVM|MIRROR|CHROME/, CHROME], [/BLACKPLASTIC|GAPFILL|AIRCROSS/, BLACK]] },
+  ae86: { from: "ae86", length: 4.2, tire: /^TireMaterial$/, brake: /BrakeCaliper|Brake_Disc/, rules: [[/LicensePlate|^Trueno$/, "drop"], [/^Primary$/, "body"], [/^Windows$/, "glass"], [/^TireMaterial$/, RUBBER], [/^RimMaterial$/, RIM], [/^Reflector$/, LAMP], [/^Mirror$/, CHROME], [/^Trim1$|^Secondary$|^Shadow$|TailightFrame/, BLACK]], sort: (t, m) => (t.name === "LampCovers" ? (m[2] < -1.5 ? "tail" : LAMP) : red(t.mid) && m[2] < -1.6 ? "tail" : null) },
+  crownvic: { from: "crownvic", length: 5.39, tire: /^wheels_and_parts$/, rules: [[/^plate$|taxi_sign/, "drop"], [/^main_frame$/, "body"], [/^glass/, "glass"], [/^wheels_and_parts$/, RUBBER]], sort: (t, m) => (red(t.mid) && m[2] < -2.2 ? "tail" : null) },
+  prius: { from: "prius", flip: true, length: 4.54, tire: /^Wheel0021Mtl/, rules: [[/Light_glass|Lightglass|^Light0041Mtl|Reverse|Badgeok|Glass0031|guong_trong/, "drop"], [/^Color\.002$/, "body"], [/^Windows/, "glass"], [/^Wheel0021Mtl/, RUBBER], [/^Rims/, RIM], [/^Headlight|^Head_light/, LAMP], [/^Brake\.005$/, [[0.42, 0.04, 0.03], 0.35, 0]], [/^Blinker/, AMBER], [/^Mirror/, CHROME], [/^Wheel1Mtl/, BLACK]] },
+  golf: { from: "golf", length: 4.28, tire: /^Index_0_2$/, rules: [[/^Paint_Color$/, "body"], [/^Index_0_3$/, "glass"], [/^Index_0_2$/, RUBBER], [/^metal_white$/, CHROME]], sort: (t, m) => (red(t.mid) && m[2] < -1.6 ? "tail" : null) },
+  tahoe: { from: "tahoe", length: 5.35, tire: /^tyre$/, brake: /inter01/, rules: [[/^sticker$/, "drop"], [/^default$/, "body"], [/^Material__7388$/, "glass"], [/^inter01$/, "cabin"], [/^tyre$/, RUBBER], [/^tree$/, "tail"], [/^frlight$/, LAMP], [/^Chrome$/, CHROME], [/^blackplast|^stuf$/, BLACK]] },
+  charger: { from: "charger", length: 5.1, tire: /^pzero/, brake: /Brake_Disc|^BRAKE/, rules: [[/EXT_Red|EXT_Redeye/, "drop"], [/^tailred$|red_80_percent_alpha/, "tail"], [/^SKIN_0[01]$/, "body"], [/^Glass$|^EXT_Glass$/, "glass"], [/^pzero/, RUBBER], [/^Wheel_(Front|Rear)_Rims|^Wheel_Rear_Chrome/, RIM], [/^Headlight_Reflector|^light1?$|Headlight/, LAMP], [/^indi$/, AMBER], [/Chrome|^Mirror/, CHROME], [/EXT_Plastic|INTEXT_Plastic|EXT_Rubber|EXT_Black_Glass|^frame$|undercarriage|BRAKE_Plastic|^black$/, BLACK]] },
+  gt3rs: { from: "gt3rs", length: 4.57, tire: /^Scene_-_Root/, brake: /caliper|amdb11_brake/, rules: [[/symbols/, "drop"], [/carPaint/, "body"], [/_glass\.|glass_int/, "glass"], [/^Scene_-_Root/, RUBBER], [/wheels_chrome/, RIM], [/headlight|led_lights/, LAMP], [/chrome/, CHROME], [/plastic|rubbertrim|blackGlass|GT3RS_black/, BLACK]], sort: (t, m) => (red(t.mid) && m[2] < -1.8 ? "tail" : null) },
+  ghost: { from: "rr_ghost", length: 5.55, tire: /^Scene_-_Root/, brake: /caliper|amdb11_brake/, rules: [[/rrghost_glass/, "glass"], [/rrghost_paint$/, "body"], [/taillight|rrghost_lights_b/, "tail"], [/rrghost_lights/, LAMP], [/^Scene_-_Root/, RUBBER], [/etk_wheel/, RIM], [/rrlogo/, CHROME], [/amdb11_misc_chrome/, CHROME], [/rrghost_main|^rrghost$/, BLACK]], sort: (t, m) => (red(t.mid) && m[2] < -2.4 ? "tail" : null) },
+  phantom: { from: "rr_phantom", length: 5.98, tire: (n, m) => n === "Material.007" && m[1] < 0.72 && Math.abs(m[0]) > 0.7, rules: [[/^Material\.001$/, "glass"], [/^Material\.002$/, "body"], [/^Material\.007$/, RUBBER], [/^Material\.015$|^Material\.014$|^Material\.004$/, CHROME], [/^Material\.005$|^Material\.008$|^Material\.010$/, LAMP], [/^Material\.006$/, BLACK]], sort: (t, m) => (red(t.mid) && m[2] < -2.4 && Math.abs(m[0]) > 0.45 ? "tail" : null) },
 };
 /** A lit TAXI box on the roof. */
 function roofSign(parts, hi) {
@@ -214,7 +224,8 @@ async function bake(id, car) {
   if (car.doubled) tris = single([...tris.filter((t) => coat(t)), ...tris.filter((t) => !coat(t))]);
   if (car.top) tris = tris.filter((t) => t.v.some((v) => v.p[1] < car.top));
   /* --- wheels: the four places where rubber meets the road --- */
-  const rubber = tris.filter((t) => car.tire.test(t.name)), hubs = [];
+  const isTyre = (t) => (typeof car.tire === "function" ? car.tire(t.name, [0, 1, 2].map((a) => (t.v[0].p[a] + t.v[1].p[a] + t.v[2].p[a]) / 3)) : car.tire.test(t.name));
+  const rubber = tris.filter(isTyre), hubs = [];
   const findHubs = () => {
   hubs.length = 0;
   for (const sx of [1, -1]) for (const sz of [1, -1]) {
@@ -258,7 +269,7 @@ async function bake(id, car) {
     const e = lean.get(k); e[0] += area; e[1] += (y / l) * area; e[2] += (z / l) * area;
   });
   if (process.env.V) console.log("lean", [...lean].filter(([k]) => k.endsWith(`|${hubs.indexOf(model)}`)).map(([k, [a, y, z]]) => `${k}=${(Math.hypot(y, z) / a).toFixed(2)}`).join(" "));
-  tris.forEach((t, i) => { if (!hubOf[i] || /calip|brembo|plaquette/i.test(t.name) || (car.brake && car.brake.test(t.name))) return; const [a, y, z] = lean.get(`${t.name}|${hubs.indexOf(hubOf[i])}`); turns[i] = Math.hypot(y, z) / a < 0.3 || car.tire.test(t.name) ? 1 : 0; });
+  tris.forEach((t, i) => { if (!hubOf[i] || /calip|brembo|plaquette/i.test(t.name) || (car.brake && car.brake.test(t.name))) return; const [a, y, z] = lean.get(`${t.name}|${hubs.indexOf(hubOf[i])}`); turns[i] = Math.hypot(y, z) / a < 0.3 || isTyre(t) ? 1 : 0; });
   // What of a turning wheel shows from some angle or other: kept for the diagnostics below, which is
   // how a wheel that has been wound inside out is told from one that is simply open.
   const round = new Uint8Array(tris.length), mine = tris.map((_, i) => i).filter((i) => turns[i] && hubOf[i] === model);
@@ -266,6 +277,10 @@ async function bake(id, car) {
     const c = Math.cos(a), s = Math.sin(a), R = model.r * 1.05, list = mine.map((i) => ({ v: tris[i].v.map((v) => { const y = v.p[1] - model.y, z = v.p[2] - model.z; return { p: [v.p[0] - hubX, y * c - z * s + R, y * s + z * c] }; }) }));
     visible(list, [0.5, R * 2, R * 2, -R, R]).forEach((e, k) => { if (e) round[mine[k]] = 1; });
   }
+  // Does this model keep its alloy apart from its rubber? If it does, nothing it calls a tyre is
+  // ever turned into metal.
+  const rimOfItsOwn = tris.some((t, i) => turns[i] === 1 && hubOf[i] === model && !isTyre(t) && !/calip|brembo|plaquette|brake|rotor|disc|disco|freno/i.test(t.name) && !(car.brake && car.brake.test(t.name)));
+  if (process.env.V) console.log("rim of its own:", rimOfItsOwn);
   tris.forEach((t, i) => {
     const mid = [0, 1, 2].map((a) => (t.v[0].p[a] + t.v[1].p[a] + t.v[2].p[a]) / 3);
     let to = car.rules.find(([re]) => re.test(t.name))?.[1], look = null;
@@ -291,10 +306,20 @@ async function bake(id, car) {
     const rr = w ? Math.hypot(mid[1] - model.y, mid[2] - model.z) / model.r : 1;
     // The tyre is only the outer band. Some models paint the whole wheel with the rubber material, which
     // leaves the rim black; anything further in than that band is rim, whatever it is called.
-    const rubber = w && car.tire.test(t.name), tyre = rubber && rr > 0.72;
-    const face = w && !tyre && (!look || rubber) && !/calip|brembo|plaquette|brake|rotor|disc|disco|freno/i.test(t.name);
+    const rubber = w && isTyre(t), stop = /calip|brembo|plaquette|brake|rotor|disc|disco|freno/i.test(t.name) || (car.brake && car.brake.test(t.name));
+    // The tyre is only the outer band — unless the model has a rim of its own, in which case
+    // everything it calls rubber is rubber all the way in. Without this the inside of the
+    // sidewall comes back as bright alloy, which is a whitewall nobody asked for.
+    // The outermost band of a wheel is tyre on every car there has ever been, whatever material the
+    // modeller happened to leave it in, so settle that last rather than by name.
+    const tyre = rubber && (rr > 0.72 || rimOfItsOwn) ? true : w && rr > 0.8 && !stop;
+    // Whatever the modeller called it, a wheel is rubber on the outside and alloy within. Both of
+    // those are settled here rather than trusted from the model: rims ship painted black and tyres
+    // ship as bright metal, and each of those reads as a hole or a hubcap of chrome where the
+    // wheel should be. Only the brakes are left as they come.
+    const face = w && !tyre && !stop;
     t.v.forEach((v, a) => {
-      let col = face && rubber ? t.c[a].slice(0, 3) : f[0] ?? t.c[a].slice(0, 3), rough = f[1], metal = f[2];
+      let col = tyre ? RUBBER[0] : f[0] ?? t.c[a].slice(0, 3), rough = tyre ? RUBBER[1] : f[1], metal = tyre ? RUBBER[2] : f[2];
       if (face) {
         const lum = 0.3 * col[0] + 0.6 * col[1] + 0.1 * col[2];
         if (lum < 0.3) {
@@ -309,6 +334,24 @@ async function bake(id, car) {
       parts[name].push([...(w ? [v.p[0] - hubX, v.p[1] - model.y, v.p[2] - model.z] : v.p), ...v.n, ...col, rough, metal]);
     });
   });
+  // Paint takes the colour of the car, so what is baked into the skin has to be shading and not
+  // paint. A good many models ship their paint as plain black, meaning "colour me in later", and
+  // multiplying the car's colour by that gives a car that can only ever be black. Lift the whole
+  // skin until its average is nearly white, so the car comes out the colour it is painted, while
+  // one panel stays lighter or darker than the next exactly as the modeller left it.
+  let skin = 0, area = 0;
+  for (const e of parts.body) {
+    const y = 0.3 * e[6] + 0.6 * e[7] + 0.1 * e[8];
+    skin += y;
+    area++;
+  }
+  skin = area ? skin / area : 0;
+  const wash = skin < 0.002 ? 0 : Math.min(200, 0.95 / skin);
+  // Paint that is black all over, or very nearly, was left that way by a modeller who meant for it
+  // to be coloured in later. Brighten only the black and keep whatever shading there is.
+  if (skin < 0.05) for (const e of parts.body) for (let k = 6; k < 9; k++) e[k] = e[k] < 0.05 ? 0.95 : Math.min(1, e[k] * wash);
+  else if (wash !== 1) for (const e of parts.body) for (let k = 6; k < 9; k++) e[k] = Math.min(1, e[k] * wash);
+  if (process.env.V) console.log("skin was", skin.toFixed(3), "washed by", wash.toFixed(2));
   if (process.env.V) console.log(Object.entries(stats).map(([k, [n, to]]) => `${k}:${n}>${to}`).join(" "));
   if (process.env.V) console.log("lifted:", JSON.stringify(lift));
   faceWheel(parts.wheel);

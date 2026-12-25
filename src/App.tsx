@@ -17,6 +17,7 @@ const INITIAL_TELEMETRY: Telemetry = {
   mode: "foot",
   speedMph: 0,
   vehicleName: null,
+  vehiclePrice: null,
   location: "Vesper Beach",
   street: null,
   prompt: null,

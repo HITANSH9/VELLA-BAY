@@ -11,11 +11,12 @@ import { binary } from "./assets";
 /** What kind of car it is: decides how it sounds and how people treat it. */
 export type CarType = "sedan" | "sports" | "suv" | "hatch" | "pickup" | "taxi" | "van" | "muscle";
 export type CarModel =
-  | "bmw" | "etron" | "corolla" | "taxi"
-  | "revuelto" | "laferrari" | "r8" | "amggt" | "supra" | "nissanz" | "skyline" | "rx7"
-  | "challenger" | "mustang"
-  | "cayenne" | "gwagon" | "tesla" | "volvo"
-  | "f150" | "sprinter";
+  | "bmw" | "etron" | "corolla" | "taxi" | "crownvic" | "prius" | "ghost" | "phantom"
+  | "revuelto" | "laferrari" | "r8" | "amggt" | "supra" | "nissanz" | "skyline" | "rx7" | "gt3rs" | "ae86"
+  | "challenger" | "mustang" | "charger"
+  | "cayenne" | "gwagon" | "tesla" | "volvo" | "tahoe"
+  | "f150" | "sprinter"
+  | "swift" | "golf";
 
 export interface CarSpec {
   type: CarType;
@@ -39,44 +40,64 @@ export interface CarSpec {
   grip: number;
   /** Relative mass, used in collisions. */
   mass: number;
-  /** How many of them there are among a hundred cars. */
-  share: number;
+  /** What one of these costs, in dollars. Decides how thick on the ground it is. */
+  price: number;
   /** Colours it is usually seen in; any colour if left out. */
   paints?: readonly string[];
 }
 
 /** Sizes are those of the real cars; measures of the wheels come out of tools/bake-cars.mjs. */
 export const CAR_SPECS: Record<CarModel, CarSpec> = {
-  bmw: { type: "sedan", name: "BMW M5 CS", length: 4.98, width: 1.9, height: 1.46, wheelBase: 2.96, wheelR: 0.34, wheelX: 0.78, maxSpeed: 50, accel: 8.8, brake: 16, steer: 0.61, grip: 1.12, mass: 1.15, share: 8, paints: ["#33383b", "#33383b", "#111416", "#e9e6df", "#1d3a5c", "#56603f", "#7c1d1d"] },
-  etron: { type: "sedan", name: "Audi RS e-tron GT", length: 4.99, width: 1.96, height: 1.39, wheelBase: 2.9, wheelR: 0.37, wheelX: 0.83, maxSpeed: 48, accel: 9.2, brake: 16, steer: 0.61, grip: 1.12, mass: 1.3, share: 6, paints: ["#e9e6df", "#8f969b", "#23272b", "#7c1d1d", "#23607a", "#3f4a3c"] },
-  corolla: { type: "sedan", name: "Toyota Corolla", length: 4.63, width: 1.79, height: 1.45, wheelBase: 2.69, wheelR: 0.32, wheelX: 0.77, maxSpeed: 34, accel: 5, brake: 13, steer: 0.63, grip: 0.98, mass: 0.9, share: 14, paints: ["#e9e6df", "#c9ccce", "#8f969b", "#23272b", "#111416", "#1c3f63", "#7c1d1d"] },
-  taxi: { type: "taxi", name: "Toyota Corolla Taxi", length: 4.63, width: 1.79, height: 1.6, wheelBase: 2.69, wheelR: 0.32, wheelX: 0.77, maxSpeed: 36, accel: 5.4, brake: 13, steer: 0.62, grip: 1, mass: 0.95, share: 11, paints: ["#f0a80f"] },
-  revuelto: { type: "sports", name: "Lamborghini Revuelto", length: 4.95, width: 2.03, height: 1.23, wheelBase: 2.9, wheelR: 0.37, wheelX: 0.92, maxSpeed: 58, accel: 11, brake: 18, steer: 0.6, grip: 1.26, mass: 1, share: 2, paints: ["#d8560c", "#e0a800", "#3f7d1e", "#111416", "#e9e6df"] },
-  laferrari: { type: "sports", name: "Ferrari LaFerrari", length: 4.7, width: 1.99, height: 1.12, wheelBase: 2.64, wheelR: 0.33, wheelX: 0.83, maxSpeed: 58, accel: 11.2, brake: 18, steer: 0.6, grip: 1.27, mass: 0.92, share: 2, paints: ["#a80f0c", "#a80f0c", "#d8a22e", "#111416"] },
-  r8: { type: "sports", name: "Audi R8 V10", length: 4.43, width: 1.94, height: 1.24, wheelBase: 2.66, wheelR: 0.35, wheelX: 0.78, maxSpeed: 53, accel: 9.8, brake: 17, steer: 0.6, grip: 1.2, mass: 1, share: 3, paints: ["#b3150f", "#e9e6df", "#5d6468", "#111416", "#1d4f8f"] },
-  amggt: { type: "sports", name: "Mercedes-AMG GT Black Series", length: 4.73, width: 2, height: 1.33, wheelBase: 2.67, wheelR: 0.36, wheelX: 0.82, maxSpeed: 54, accel: 9.8, brake: 17, steer: 0.6, grip: 1.2, mass: 1.02, share: 3, paints: ["#5d6468", "#d8a22e", "#111416", "#c9ccce", "#8c1512"] },
-  supra: { type: "sports", name: "Toyota GR Supra", length: 4.38, width: 1.86, height: 1.27, wheelBase: 2.47, wheelR: 0.33, wheelX: 0.79, maxSpeed: 49, accel: 8.8, brake: 16, steer: 0.61, grip: 1.15, mass: 0.95, share: 4, paints: ["#b3150f", "#e9e6df", "#111416", "#d8a22e", "#1d4f8f"] },
-  nissanz: { type: "sports", name: "Nissan Z", length: 4.38, width: 1.85, height: 1.32, wheelBase: 2.68, wheelR: 0.37, wheelX: 0.81, maxSpeed: 48, accel: 8.4, brake: 16, steer: 0.61, grip: 1.12, mass: 0.98, share: 4, paints: ["#d9a90c", "#1d4f8f", "#e9e6df", "#8c1512", "#5d6468"] },
-  skyline: { type: "sports", name: "Nissan Skyline GT-R R34", length: 4.6, width: 1.79, height: 1.34, wheelBase: 2.66, wheelR: 0.32, wheelX: 0.71, maxSpeed: 48, accel: 8.6, brake: 16, steer: 0.61, grip: 1.16, mass: 0.98, share: 3, paints: ["#173f8f", "#173f8f", "#c9ccce", "#e9e6df", "#3a2350"] },
-  rx7: { type: "sports", name: "Mazda RX-7", length: 4.29, width: 1.76, height: 1.23, wheelBase: 2.44, wheelR: 0.33, wheelX: 0.73, maxSpeed: 46, accel: 8.2, brake: 15.5, steer: 0.61, grip: 1.14, mass: 0.82, share: 3, paints: ["#d9a90c", "#b3150f", "#e9e6df", "#111416", "#23607a"] },
-  challenger: { type: "muscle", name: "Dodge Challenger Hellcat", length: 5.02, width: 1.99, height: 1.47, wheelBase: 2.96, wheelR: 0.36, wheelX: 0.82, maxSpeed: 50, accel: 9, brake: 14.5, steer: 0.6, grip: 1, mass: 1.2, share: 5, paints: ["#8c1512", "#d05c10", "#111416", "#5d6468", "#1d3a8f", "#3f6b22", "#e9e6df"] },
-  mustang: { type: "muscle", name: "Ford Mustang GT", length: 4.78, width: 1.92, height: 1.38, wheelBase: 2.72, wheelR: 0.35, wheelX: 0.78, maxSpeed: 47, accel: 8.4, brake: 14.5, steer: 0.6, grip: 1.02, mass: 1.08, share: 6, paints: ["#8c1512", "#1d3a8f", "#33383b", "#111416", "#d8a22e", "#e9e6df"] },
-  cayenne: { type: "suv", name: "Porsche Cayenne GTS", length: 4.93, width: 1.98, height: 1.67, wheelBase: 2.87, wheelR: 0.4, wheelX: 0.82, maxSpeed: 44, accel: 7.6, brake: 15, steer: 0.6, grip: 1.02, mass: 1.35, share: 7, paints: ["#1c2f52", "#111416", "#e9e6df", "#8f969b", "#4a1518"] },
-  gwagon: { type: "suv", name: "Mercedes-Benz G-Class Brabus", length: 4.87, width: 1.98, height: 2.03, wheelBase: 2.89, wheelR: 0.42, wheelX: 0.9, maxSpeed: 40, accel: 7.4, brake: 13.5, steer: 0.61, grip: 0.9, mass: 1.6, share: 5, paints: ["#111416", "#3c4433", "#e9e6df", "#5d6468", "#6b1a1a"] },
-  tesla: { type: "suv", name: "Tesla Model Y", length: 4.75, width: 1.92, height: 1.62, wheelBase: 2.89, wheelR: 0.4, wheelX: 0.77, maxSpeed: 42, accel: 8, brake: 14.5, steer: 0.61, grip: 1.02, mass: 1.25, share: 9, paints: ["#e9e6df", "#e9e6df", "#8f969b", "#111416", "#1d3a5c", "#8c1512"] },
-  volvo: { type: "suv", name: "Volvo XC60", length: 4.71, width: 1.9, height: 1.66, wheelBase: 2.89, wheelR: 0.38, wheelX: 0.81, maxSpeed: 38, accel: 6, brake: 14, steer: 0.6, grip: 0.98, mass: 1.25, share: 9, paints: ["#e9e6df", "#8f969b", "#23272b", "#1c3f63", "#4b5a53", "#5b1518"] },
-  f150: { type: "pickup", name: "Ford F-150", length: 5.9, width: 2.1, height: 1.83, wheelBase: 3.72, wheelR: 0.38, wheelX: 0.78, maxSpeed: 37, accel: 5.8, brake: 12.5, steer: 0.62, grip: 0.9, mass: 1.5, share: 8, paints: ["#e9e6df", "#23272b", "#7c1d1d", "#1c3f63", "#8f969b", "#3f4a3c"] },
-  sprinter: { type: "van", name: "Mercedes-Benz Sprinter", length: 5.7, width: 1.8, height: 2.29, wheelBase: 3.55, wheelR: 0.32, wheelX: 0.72, maxSpeed: 33, accel: 4.6, brake: 12, steer: 0.62, grip: 0.85, mass: 1.55, share: 6, paints: ["#eceae4", "#eceae4", "#eceae4", "#8f969b", "#1c3f63", "#23272b"] },
+  bmw: { type: "sedan", name: "BMW M5 CS", length: 4.98, width: 1.9, height: 1.46, wheelBase: 2.96, wheelR: 0.34, wheelX: 0.78, maxSpeed: 50, accel: 8.8, brake: 16, steer: 0.61, grip: 1.12, mass: 1.15, price: 142000, paints: ["#33383b", "#33383b", "#111416", "#e9e6df", "#1d3a5c", "#56603f", "#7c1d1d"] },
+  etron: { type: "sedan", name: "Audi RS e-tron GT", length: 4.99, width: 1.96, height: 1.39, wheelBase: 2.9, wheelR: 0.37, wheelX: 0.83, maxSpeed: 48, accel: 9.2, brake: 16, steer: 0.61, grip: 1.12, mass: 1.3, price: 145000, paints: ["#e9e6df", "#8f969b", "#23272b", "#7c1d1d", "#23607a", "#3f4a3c"] },
+  corolla: { type: "sedan", name: "Toyota Corolla", length: 4.63, width: 1.79, height: 1.45, wheelBase: 2.69, wheelR: 0.32, wheelX: 0.77, maxSpeed: 34, accel: 5, brake: 13, steer: 0.63, grip: 0.98, mass: 0.9, price: 23000, paints: ["#e9e6df", "#c9ccce", "#8f969b", "#23272b", "#111416", "#1c3f63", "#7c1d1d"] },
+  taxi: { type: "taxi", name: "Toyota Corolla Taxi", length: 4.63, width: 1.79, height: 1.6, wheelBase: 2.69, wheelR: 0.32, wheelX: 0.77, maxSpeed: 36, accel: 5.4, brake: 13, steer: 0.62, grip: 1, mass: 0.95, price: 25000, paints: ["#f0a80f"] },
+  revuelto: { type: "sports", name: "Lamborghini Revuelto", length: 4.95, width: 2.03, height: 1.23, wheelBase: 2.9, wheelR: 0.37, wheelX: 0.92, maxSpeed: 58, accel: 11, brake: 18, steer: 0.6, grip: 1.26, mass: 1, price: 600000, paints: ["#d8560c", "#e0a800", "#3f7d1e", "#111416", "#e9e6df"] },
+  laferrari: { type: "sports", name: "Ferrari LaFerrari", length: 4.7, width: 1.99, height: 1.12, wheelBase: 2.64, wheelR: 0.33, wheelX: 0.83, maxSpeed: 58, accel: 11.2, brake: 18, steer: 0.6, grip: 1.27, mass: 0.92, price: 1400000, paints: ["#a80f0c", "#a80f0c", "#d8a22e", "#111416"] },
+  r8: { type: "sports", name: "Audi R8 V10", length: 4.43, width: 1.94, height: 1.24, wheelBase: 2.66, wheelR: 0.35, wheelX: 0.78, maxSpeed: 53, accel: 9.8, brake: 17, steer: 0.6, grip: 1.2, mass: 1, price: 165000, paints: ["#b3150f", "#e9e6df", "#5d6468", "#111416", "#1d4f8f"] },
+  amggt: { type: "sports", name: "Mercedes-AMG GT Black Series", length: 4.73, width: 2, height: 1.33, wheelBase: 2.67, wheelR: 0.36, wheelX: 0.82, maxSpeed: 54, accel: 9.8, brake: 17, steer: 0.6, grip: 1.2, mass: 1.02, price: 325000, paints: ["#5d6468", "#d8a22e", "#111416", "#c9ccce", "#8c1512"] },
+  supra: { type: "sports", name: "Toyota GR Supra", length: 4.38, width: 1.86, height: 1.27, wheelBase: 2.47, wheelR: 0.33, wheelX: 0.79, maxSpeed: 49, accel: 8.8, brake: 16, steer: 0.61, grip: 1.15, mass: 0.95, price: 55000, paints: ["#b3150f", "#e9e6df", "#111416", "#d8a22e", "#1d4f8f"] },
+  nissanz: { type: "sports", name: "Nissan Z", length: 4.38, width: 1.85, height: 1.32, wheelBase: 2.68, wheelR: 0.37, wheelX: 0.81, maxSpeed: 48, accel: 8.4, brake: 16, steer: 0.61, grip: 1.12, mass: 0.98, price: 45000, paints: ["#d9a90c", "#1d4f8f", "#e9e6df", "#8c1512", "#5d6468"] },
+  skyline: { type: "sports", name: "Nissan Skyline GT-R R34", length: 4.6, width: 1.79, height: 1.34, wheelBase: 2.66, wheelR: 0.32, wheelX: 0.71, maxSpeed: 48, accel: 8.6, brake: 16, steer: 0.61, grip: 1.16, mass: 0.98, price: 110000, paints: ["#173f8f", "#173f8f", "#c9ccce", "#e9e6df", "#3a2350"] },
+  rx7: { type: "sports", name: "Mazda RX-7", length: 4.29, width: 1.76, height: 1.23, wheelBase: 2.44, wheelR: 0.33, wheelX: 0.73, maxSpeed: 46, accel: 8.2, brake: 15.5, steer: 0.61, grip: 1.14, mass: 0.82, price: 45000, paints: ["#d9a90c", "#b3150f", "#e9e6df", "#111416", "#23607a"] },
+  challenger: { type: "muscle", name: "Dodge Challenger Hellcat", length: 5.02, width: 1.99, height: 1.47, wheelBase: 2.96, wheelR: 0.36, wheelX: 0.82, maxSpeed: 50, accel: 9, brake: 14.5, steer: 0.6, grip: 1, mass: 1.2, price: 72000, paints: ["#8c1512", "#d05c10", "#111416", "#5d6468", "#1d3a8f", "#3f6b22", "#e9e6df"] },
+  mustang: { type: "muscle", name: "Ford Mustang GT", length: 4.78, width: 1.92, height: 1.38, wheelBase: 2.72, wheelR: 0.35, wheelX: 0.78, maxSpeed: 47, accel: 8.4, brake: 14.5, steer: 0.6, grip: 1.02, mass: 1.08, price: 45000, paints: ["#8c1512", "#1d3a8f", "#33383b", "#111416", "#d8a22e", "#e9e6df"] },
+  cayenne: { type: "suv", name: "Porsche Cayenne GTS", length: 4.93, width: 1.98, height: 1.67, wheelBase: 2.87, wheelR: 0.4, wheelX: 0.82, maxSpeed: 44, accel: 7.6, brake: 15, steer: 0.6, grip: 1.02, mass: 1.35, price: 90000, paints: ["#1c2f52", "#111416", "#e9e6df", "#8f969b", "#4a1518"] },
+  gwagon: { type: "suv", name: "Mercedes-Benz G-Class Brabus", length: 4.87, width: 1.98, height: 2.03, wheelBase: 2.89, wheelR: 0.42, wheelX: 0.85, maxSpeed: 40, accel: 7.4, brake: 13.5, steer: 0.61, grip: 0.9, mass: 1.6, price: 500000, paints: ["#111416", "#3c4433", "#e9e6df", "#5d6468", "#6b1a1a"] },
+  tesla: { type: "suv", name: "Tesla Model Y", length: 4.75, width: 1.92, height: 1.62, wheelBase: 2.89, wheelR: 0.4, wheelX: 0.77, maxSpeed: 42, accel: 8, brake: 14.5, steer: 0.61, grip: 1.02, mass: 1.25, price: 45000, paints: ["#e9e6df", "#e9e6df", "#8f969b", "#111416", "#1d3a5c", "#8c1512"] },
+  volvo: { type: "suv", name: "Volvo XC60", length: 4.71, width: 1.9, height: 1.66, wheelBase: 2.89, wheelR: 0.38, wheelX: 0.81, maxSpeed: 38, accel: 6, brake: 14, steer: 0.6, grip: 0.98, mass: 1.25, price: 50000, paints: ["#e9e6df", "#8f969b", "#23272b", "#1c3f63", "#4b5a53", "#5b1518"] },
+  f150: { type: "pickup", name: "Ford F-150", length: 5.9, width: 2.1, height: 1.83, wheelBase: 3.72, wheelR: 0.38, wheelX: 0.745, maxSpeed: 37, accel: 5.8, brake: 12.5, steer: 0.62, grip: 0.9, mass: 1.5, price: 55000, paints: ["#e9e6df", "#23272b", "#7c1d1d", "#1c3f63", "#8f969b", "#3f4a3c"] },
+  swift: { type: "hatch", name: "Suzuki Swift", length: 3.85, width: 1.76, height: 1.6, wheelBase: 2.45, wheelR: 0.33, wheelX: 0.75, maxSpeed: 40, accel: 5.6, brake: 13, steer: 0.64, grip: 1, mass: 0.82, price: 16000, paints: ["#b3150f", "#e9e6df", "#1d4f8f", "#d8a22e", "#23272b", "#2f7d4f"] },
+  ae86: { type: "hatch", name: "Toyota AE86 Trueno", length: 4.2, width: 1.66, height: 1.26, wheelBase: 2.38, wheelR: 0.31, wheelX: 0.71, maxSpeed: 42, accel: 5.8, brake: 13.5, steer: 0.65, grip: 1.06, mass: 0.84, price: 18000, paints: ["#e9e6df", "#e9e6df", "#111416", "#b3150f", "#1c3f63"] },
+  crownvic: { type: "sedan", name: "Ford Crown Victoria", length: 5.39, width: 2, height: 1.5, wheelBase: 2.97, wheelR: 0.35, wheelX: 0.83, maxSpeed: 45, accel: 5.6, brake: 13, steer: 0.6, grip: 0.92, mass: 1.25, price: 9000, paints: ["#111416", "#e9e6df", "#e9e6df", "#3c4433", "#1c3f63", "#6b5a3c"] },
+  prius: { type: "sedan", name: "Toyota Prius", length: 4.54, width: 1.8, height: 1.6, wheelBase: 2.75, wheelR: 0.33, wheelX: 0.76, maxSpeed: 38, accel: 5.2, brake: 13, steer: 0.62, grip: 0.94, mass: 1.05, price: 28000, paints: ["#e9e6df", "#c9ccce", "#8f969b", "#1c3f63", "#23272b", "#3f4a3c"] },
+  golf: { type: "hatch", name: "Volkswagen Golf GTI", length: 4.28, width: 1.82, height: 1.44, wheelBase: 2.69, wheelR: 0.38, wheelX: 0.72, maxSpeed: 45, accel: 7.2, brake: 15, steer: 0.62, grip: 1.08, mass: 0.98, price: 27000, paints: ["#b3150f", "#e9e6df", "#23272b", "#1d4f8f", "#5d6468", "#2f7d4f"] },
+  tahoe: { type: "suv", name: "Chevrolet Tahoe", length: 5.35, width: 1.94, height: 1.74, wheelBase: 3.18, wheelR: 0.4, wheelX: 0.83, maxSpeed: 44, accel: 6.4, brake: 13.5, steer: 0.6, grip: 0.92, mass: 1.7, price: 58000, paints: ["#111416", "#e9e6df", "#23272b", "#5d6468", "#1c2f52", "#4a1518"] },
+  charger: { type: "muscle", name: "Dodge Charger Hellcat", length: 5.1, width: 1.96, height: 1.49, wheelBase: 3.04, wheelR: 0.37, wheelX: 0.85, maxSpeed: 50, accel: 8.8, brake: 15, steer: 0.6, grip: 1.02, mass: 1.28, price: 72000, paints: ["#8c1512", "#111416", "#d05c10", "#5d6468", "#1d3a8f", "#e9e6df"] },
+  gt3rs: { type: "sports", name: "Porsche 911 GT3 RS", length: 4.57, width: 1.9, height: 1.35, wheelBase: 2.45, wheelR: 0.39, wheelX: 0.77, maxSpeed: 56, accel: 10.4, brake: 18, steer: 0.6, grip: 1.3, mass: 0.95, price: 240000, paints: ["#b3150f", "#e9e6df", "#c9ccce", "#111416", "#3f7d1e", "#d8a22e"] },
+  ghost: { type: "sedan", name: "Rolls-Royce Ghost", length: 5.55, width: 2.02, height: 1.56, wheelBase: 3.34, wheelR: 0.41, wheelX: 0.8, maxSpeed: 54, accel: 8.6, brake: 15.5, steer: 0.59, grip: 1.04, mass: 1.5, price: 350000, paints: ["#111416", "#1c2f52", "#c9ccce", "#e9e6df", "#20302a", "#4a1518"] },
+  phantom: { type: "sedan", name: "Rolls-Royce Phantom", length: 5.98, width: 2.02, height: 1.62, wheelBase: 3.75, wheelR: 0.4, wheelX: 0.82, maxSpeed: 52, accel: 8, brake: 15, steer: 0.57, grip: 1, mass: 1.8, price: 460000, paints: ["#111416", "#e9e6df", "#1c2f52", "#c9ccce", "#3a2f2a", "#4a1518"] },
+  sprinter: { type: "van", name: "Mercedes-Benz Sprinter", length: 5.7, width: 1.8, height: 2.29, wheelBase: 3.55, wheelR: 0.32, wheelX: 0.87, maxSpeed: 33, accel: 4.6, brake: 12, steer: 0.62, grip: 0.85, mass: 1.55, price: 48000, paints: ["#eceae4", "#eceae4", "#eceae4", "#8f969b", "#1c3f63", "#23272b"] },
 };
 
 export const MODELS = Object.keys(CAR_SPECS) as CarModel[];
 const PAINTS = ["#e9e6df", "#e9e6df", "#c9ccce", "#8f969b", "#5d6468", "#23272b", "#111416", "#7c1d1d", "#b32a20", "#1c3f63", "#23607a", "#d8a22e", "#55683f", "#5e3550", "#c9b592", "#2f5148", "#d96a2b"];
-const SHARES = MODELS.reduce((n, m) => n + CAR_SPECS[m].share, 0);
+/**
+ * How common each car is, out of a hundred, worked out from what it costs rather than
+ * set by hand: the cheaper the car the thicker it lies on the street, so there is a Corolla
+ * on every kerb and a Rolls-Royce is an event. The very cheapest are counted as if they
+ * cost twenty thousand, or one banger would take over the whole city, and the very dearest
+ * are held just high enough to be met now and again rather than never.
+ */
+const SHARE: Record<CarModel, number> = (() => {
+  const weight = (m: CarModel): number => Math.max(0.035, (30000 / Math.max(CAR_SPECS[m].price, 20000)) ** 1.35), all = MODELS.reduce((n, m) => n + weight(m), 0);
+  return Object.fromEntries(MODELS.map((m) => [m, (100 * weight(m)) / all])) as Record<CarModel, number>;
+})();
 
 /** Draws the same two numbers whatever comes out, so the city that is built afterwards never shifts. */
 export function randomCar(rnd: () => number): { model: CarModel; color: string } {
-  let k = rnd() * SHARES;
-  const model = MODELS.find((m) => (k -= CAR_SPECS[m].share) < 0) ?? "corolla", paints = CAR_SPECS[model].paints ?? PAINTS;
+  let k = rnd() * 100;
+  const model = MODELS.find((m) => (k -= SHARE[m]) < 0) ?? "corolla", paints = CAR_SPECS[model].paints ?? PAINTS;
   return { model, color: paints[Math.floor(rnd() * paints.length)] };
 }
 
@@ -404,7 +425,12 @@ function cluster(geo: THREE.BufferGeometry, test: (x: number, y: number, z: numb
  */
 function lampPlan(g: CarGeo, s: CarSpec): LampPlan {
   const L = s.length, H = s.height, W = s.width;
-  const [tl, tr] = cluster(g.tail[0], () => true);
+  // A lamp cluster is only believed if it really is where a lamp goes. Some models carry a
+  // single stray triangle in the tail lamps, which would otherwise be taken for the lamp itself
+  // and put the brake light in the middle of the car; anything not out at the back is thrown
+  // over in favour of the car's own measures below.
+  const behind = (c: { mid: THREE.Vector3; out: THREE.Vector3 } | null): typeof c => (c && c.mid.z < -L * 0.25 && Math.abs(c.mid.x) > W * 0.15 ? c : null);
+  const [tl, tr] = cluster(g.tail[0], () => true).map(behind);
   const fall = (sx: number): THREE.Vector3 => new THREE.Vector3(sx * W * 0.32, H * 0.6, -L * 0.42);
   const tailL = tl?.mid ?? fall(1), tailR = tr?.mid ?? fall(-1);
   const [hl, hr] = cluster(g.detail[0], (_x, y, z, r, gr, b, rough) => z > L * 0.22 && y > H * 0.26 && y < H * 0.94 && 0.3 * r + 0.6 * gr + 0.1 * b > 0.5 && rough < 0.45);

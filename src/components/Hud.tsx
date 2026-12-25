@@ -245,7 +245,8 @@ export default function Hud({ game, telemetry: t, isTouch, onOpenMenu, onOpenMap
                 <span className="font-display text-[76px] leading-[0.95] tabular-nums">{t.speedMph}</span>
                 <span className="text-[17px] font-bold">mph</span>
               </div>
-              <div className="hud-text mt-1 text-[15px] font-bold">{health <= 0 ? `${t.vehicleName}, wrecked` : t.vehicleName}</div>
+              <div className="hud-text mt-1 text-[15px] font-bold">{health <= 0 ? `${t.vehicleName}, wrecked` : t.vehicleName}
+                {t.vehiclePrice !== null && <span className="ml-2 font-semibold tabular-nums text-cream/70">${t.vehiclePrice.toLocaleString("en-US")}</span>}</div>
               <div className="relative mt-2 h-[7px] w-[190px] rounded-[2px] bg-ink/75" role="img" aria-label={`Car condition ${health}%`}>
                 <div className="h-full rounded-[2px] transition-[width] duration-300" style={{ width: `${health}%`, background: vital(health) }} />
               </div>

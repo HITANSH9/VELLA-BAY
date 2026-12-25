@@ -17,7 +17,7 @@ import { findRoute, type RouteResult } from "./routing";
 import { CombatSfx } from "./sfx";
 import { WATER_Y, clamp, groundY, pierSurfaceY, terrainGradient, terrainHeight } from "./terrain";
 import { TrafficSystem, dampAngle, type RoadHazard, type TrafficCar } from "./traffic";
-import { BLINK_DUTY, BLINK_HZ, Fleet, TYRE, Vehicle, driverSeat, driverShirt, randomCar } from "./vehicles";
+import { BLINK_DUTY, BLINK_HZ, CAR_SPECS, Fleet, TYRE, Vehicle, driverSeat, driverShirt, randomCar } from "./vehicles";
 import { COMBO, SLOTS, WEAPONS, falloffAt, type GunId, type WeaponDef, type WeaponId, AID_PRICE, ARMOUR_PRICE, ARMOUR_SOAK, GUNS, START_CASH } from "./weapons";
 import { buildWorld, type WorldBuild } from "./world";
 
@@ -58,6 +58,8 @@ export interface Telemetry {
   mode: GameMode;
   speedMph: number;
   vehicleName: string | null;
+  /** What the car is worth in dollars: the dearer it is, the rarer it is in the city. */
+  vehiclePrice: number | null;
   location: string;
   street: string | null;
   prompt: string | null;
@@ -441,6 +443,24 @@ export class OpenWorldGame {
       const { model, color } = randomCar(Math.random);
       const v = new Vehicle(model === "taxi" ? "corolla" : model, model === "taxi" ? "#c9ccce" : color);
       v.place(s.x, s.z, s.yaw + (Math.random() - 0.5) * 0.05, groundY(s.x, s.z));
+      this.park(v);
+    }
+    // Two Rolls-Royces are put where they can be counted on: one down on the seafront by the pier, one
+    // across town by Casa Luna. Everywhere else what a car costs decides how rare it is — a Ghost comes up
+    // in about one car in seven hundred — so without these two the player could drive all day and never
+    // meet one. They are the only cars in the city that are promised rather than hoped for.
+    for (const [model, near] of [["ghost", "pier"], ["phantom", "luna"]] as const) {
+      const at = VENUES.find((v) => v.id === near);
+      if (!at) continue;
+      let best: { x: number; z: number; yaw: number } | null = null, bestD = Infinity;
+      for (const s of this.world.parkingSpots) {
+        if (this.parked.some((o) => Math.hypot(o.x - s.x, o.z - s.z) < 3)) continue;
+        const d = (s.x - at.x) ** 2 + (s.z - at.z) ** 2;
+        if (d < bestD) { bestD = d; best = s; }
+      }
+      if (!best) continue;
+      const v = new Vehicle(model, (CAR_SPECS[model].paints ?? ["#111416"])[0]);
+      v.place(best.x, best.z, best.yaw, groundY(best.x, best.z));
       this.park(v);
     }
     this.traffic = new TrafficSystem(this.fleet);
@@ -2719,6 +2739,7 @@ export class OpenWorldGame {
       indicatorLit: !!v && v.signal !== 0 && (((now / 1000) * BLINK_HZ + v.signalT) % 1) < BLINK_DUTY,
       brakeLights: !!v?.braking,
       vehicleName: v ? v.name : null,
+      vehiclePrice: v ? CAR_SPECS[v.model].price : null,
       location: this.locationAt(x, z),
       street: streetAt(x, z),
       prompt: v ? null : this.counter >= 0 ? `${VENUES[this.counter].kind === "food" ? "Order" : "Shop"} at ${VENUES[this.counter].name}` : this.near ? `Drive the ${this.near.v.name}` : null,
