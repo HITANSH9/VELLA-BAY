@@ -105,7 +105,7 @@ export function randomCar(rnd: () => number): { model: CarModel; color: string }
 /*  Baked models                                                       */
 /* ------------------------------------------------------------------ */
 
-type PartName = "body" | "glass" | "detail" | "cabin" | "tail" | "wheel";
+type PartName = "body" | "glass" | "detail" | "cabin" | "tail" | "head" | "turn" | "wheel";
 /** Corners, indices, and where each packed list sits in the file. */
 type Span = readonly [number, number];
 interface PartMeta {
@@ -116,8 +116,13 @@ interface PartMeta {
   c: Span;
   x: Span;
 }
-/** Each part twice: as seen up close, and from down the road. Cabins only exist up close. */
-type CarGeo = Record<PartName, [THREE.BufferGeometry, THREE.BufferGeometry | null]>;
+/**
+ * Each part twice: as seen up close, and from down the road. Cabins only exist up close.
+ * `turnSides` is the model's own indicator lamps, split into the car's left (+x) and right (−x).
+ */
+type CarGeo = Record<PartName, [THREE.BufferGeometry, THREE.BufferGeometry | null]> & {
+  turnSides: [[THREE.BufferGeometry, THREE.BufferGeometry | null], [THREE.BufferGeometry, THREE.BufferGeometry | null]];
+};
 
 function loadCar(type: CarModel): CarGeo {
   const data = binary(`cars/${type}.bin`), head = new DataView(data).getUint32(0, true), base = 4 + head;
@@ -150,7 +155,36 @@ function loadCar(type: CarModel): CarGeo {
     g.setIndex(new THREE.BufferAttribute(new Uint16Array(new Uint32Array(ix.buffer)), 1));
     return g;
   };
-  return Object.fromEntries(Object.entries(parts).map(([k, l]) => [k, l.map(build)])) as CarGeo;
+  const geo = Object.fromEntries(Object.entries(parts).map(([k, l]) => [k, l.map(build)])) as unknown as CarGeo;
+  geo.turnSides = [0, 1].map((side) => geo.turn.map((g) => (g ? halfOf(g, side) : null))) as CarGeo["turnSides"];
+  return geo;
+}
+
+/**
+ * One side of a set of lamps. A model's indicators come as one part, and each side has to light
+ * on its own, so the triangles are dealt out by which side of the car they sit on.
+ */
+function halfOf(g: THREE.BufferGeometry, side: number): THREE.BufferGeometry {
+  const p = g.getAttribute("position").array as Float32Array, src = g.index?.array, count = src ? src.length : p.length / 3;
+  const pos = g.getAttribute("position"), nor = g.getAttribute("normal"), col = g.getAttribute("color"), mat = g.getAttribute("aSurface");
+  const keep: number[] = [];
+  for (let i = 0; i + 2 < count; i += 3) {
+    const a = src ? src[i] : i, b = src ? src[i + 1] : i + 1, c = src ? src[i + 2] : i + 2;
+    const x = (p[a * 3] + p[b * 3] + p[c * 3]) / 3;
+    if ((side === 0 ? x >= 0 : x < 0) || (x === 0 && side === 0)) keep.push(a, b, c);
+  }
+  const out = new THREE.BufferGeometry(), n = keep.length;
+  const pp = new Float32Array(n * 3), nn = new Float32Array(n * 3), cc = new Float32Array(n * 3), mm = new Float32Array(n * 2);
+  keep.forEach((from, i) => {
+    for (let k = 0; k < 3; k++) { pp[i * 3 + k] = pos.array[from * 3 + k]; nn[i * 3 + k] = nor.array[from * 3 + k]; cc[i * 3 + k] = col.array[from * 3 + k]; }
+    mm[i * 2] = mat.array[from * 2];
+    mm[i * 2 + 1] = mat.array[from * 2 + 1];
+  });
+  out.setAttribute("position", new THREE.BufferAttribute(pp, 3));
+  out.setAttribute("normal", new THREE.BufferAttribute(nn, 3));
+  out.setAttribute("color", new THREE.BufferAttribute(cc, 3));
+  out.setAttribute("aSurface", new THREE.BufferAttribute(mm, 2));
+  return out;
 }
 
 /** Tinted glass you can see through, except where the sky or the sun shines back off it. */
@@ -320,7 +354,7 @@ export class Vehicle {
   /** Knocked-loose traffic, cleaned up once far away. */
   transient = false;
   /** Own meshes, present once the car is driven or dented. */
-  own: { group: THREE.Group; body: THREE.Mesh; tail: THREE.MeshBasicMaterial } | null = null;
+  own: { group: THREE.Group; body: THREE.Mesh; tail: THREE.MeshBasicMaterial; head: THREE.MeshBasicMaterial; turn: [THREE.MeshBasicMaterial, THREE.MeshBasicMaterial] } | null = null;
   private crushed: Float32Array | null = null;
 
   constructor(readonly model: CarModel, readonly color: string) {
@@ -389,6 +423,13 @@ export interface LampPlan {
   turn: readonly [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
   /** Roughly how wide one lamp is. */
   size: number;
+  /** The model brought headlamps of its own, so there is nothing to draw in their place. */
+  hasHead: boolean;
+  /** The model brought indicators of its own. */
+  hasTurn: boolean;
+  /** Which corners the model carries its own indicators at: front left, front right, rear left, rear right.
+   *  A model may have them at one end only, in which case the other end still needs a lamp drawn. */
+  turnOwn: readonly [boolean, boolean, boolean, boolean];
 }
 
 const sat = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
@@ -416,6 +457,40 @@ function cluster(geo: THREE.BufferGeometry, test: (x: number, y: number, z: numb
 }
 
 /**
+ * Where a model's own indicators are: front left, front right, rear left, rear right. A car carries
+ * them at both ends, so the one part the model came with is quartered by which side and which end
+ * each corner sits on. A quarter with nothing in it falls back to where an indicator would go.
+ */
+function quad(geo: THREE.BufferGeometry, W: number, L: number, H: number, headL: THREE.Vector3, headR: THREE.Vector3, tl: { out: THREE.Vector3 } | null, tr: { out: THREE.Vector3 } | null): [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3] {
+  const p = geo.getAttribute("position").array as Float32Array;
+  const q = [[0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]];
+  for (let i = 0, n = p.length / 3; i < n; i++) {
+    const k = (p[i * 3] >= 0 ? 0 : 1) + (p[i * 3 + 2] >= 0 ? 0 : 2);
+    q[k][0] += p[i * 3]; q[k][1] += p[i * 3 + 1]; q[k][2] += p[i * 3 + 2]; q[k][3]++;
+  }
+  const out = (pt: THREE.Vector3, by: number): number => Math.sign(pt.x || 1) * Math.min(W * 0.47, Math.abs(pt.x) + by);
+  const spare = [
+    new THREE.Vector3(out(headL, W * 0.1), headL.y - H * 0.05, headL.z - 0.05),
+    new THREE.Vector3(out(headR, W * 0.1), headR.y - H * 0.05, headR.z - 0.05),
+    tl ? new THREE.Vector3(out(tl.out, W * 0.02), tl.out.y, tl.out.z + 0.04) : new THREE.Vector3(W * 0.4, H * 0.6, -L * 0.4),
+    tr ? new THREE.Vector3(out(tr.out, W * 0.02), tr.out.y, tr.out.z + 0.04) : new THREE.Vector3(-W * 0.4, H * 0.6, -L * 0.4),
+  ];
+  return [0, 1, 2, 3].map((k) => (q[k][3] >= 3 ? new THREE.Vector3(q[k][0] / q[k][3], q[k][1] / q[k][3], q[k][2] / q[k][3]) : spare[k])) as [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
+}
+
+/**
+ * Which indicator corners the model actually carries lamps at, by counting the corners of its own
+ * indicator part in each quarter of the car. A model with lamps at the front only still needs a
+ * drawn lamp at the back, and the other way round.
+ */
+function turnCorners(geo: THREE.BufferGeometry): [boolean, boolean, boolean, boolean] {
+  const p = geo.getAttribute("position").array as Float32Array;
+  const n = [0, 0, 0, 0];
+  for (let i = 0, c = p.length / 3; i < c; i++) n[(p[i * 3] >= 0 ? 0 : 1) + (p[i * 3 + 2] >= 0 ? 0 : 2)]++;
+  return n.map((v) => v >= 12) as [boolean, boolean, boolean, boolean];
+}
+
+/**
  * Where the lamps are on one model. The tail lamps are a part of their own, so
  * they are measured. Headlamps are picked out of the trim by their glass — bright,
  * smooth and at the front — and on the models that hide theirs behind a cover the
@@ -433,8 +508,14 @@ function lampPlan(g: CarGeo, s: CarSpec): LampPlan {
   const [tl, tr] = cluster(g.tail[0], () => true).map(behind);
   const fall = (sx: number): THREE.Vector3 => new THREE.Vector3(sx * W * 0.32, H * 0.6, -L * 0.42);
   const tailL = tl?.mid ?? fall(1), tailR = tr?.mid ?? fall(-1);
-  const [hl, hr] = cluster(g.detail[0], (_x, y, z, r, gr, b, rough) => z > L * 0.22 && y > H * 0.26 && y < H * 0.94 && 0.3 * r + 0.6 * gr + 0.1 * b > 0.5 && rough < 0.45);
   const guess = (sx: number): THREE.Vector3 => new THREE.Vector3(sx * W * 0.36, H * 0.47, L * 0.42);
+  // The headlamps the modeller built, measured. Where a model has them this is where they really
+  // are — not where a car of this shape usually keeps them — so the glow sits on the lamp itself.
+  const hasHead = (g.head[0].index?.count ?? 0) >= 90;
+  const hasTurn = g.turnSides[0][0].getAttribute("position").count >= 12 && g.turnSides[1][0].getAttribute("position").count >= 12;
+  const nose = (c: { mid: THREE.Vector3; out: THREE.Vector3 } | null): typeof c => (c && c.mid.z > L * 0.25 && Math.abs(c.mid.x) > W * 0.12 ? c : null);
+  const [bl, br] = hasHead ? cluster(g.head[0], () => true).map(nose) : [null, null];
+  const [hl, hr] = hasHead && bl && br ? [bl, br] : cluster(g.detail[0], (_x, y, z, r, gr, b, rough) => z > L * 0.22 && y > H * 0.26 && y < H * 0.94 && 0.3 * r + 0.6 * gr + 0.1 * b > 0.5 && rough < 0.45);
   const headL = hl?.mid ?? guess(1), headR = hr?.mid ?? guess(-1);
   // Indicators sit outboard of the headlamps, and at the outer end of each tail lamp.
   const out = (p: THREE.Vector3, by: number): number => Math.sign(p.x || 1) * Math.min(W * 0.47, Math.abs(p.x) + by);
@@ -442,13 +523,18 @@ function lampPlan(g: CarGeo, s: CarSpec): LampPlan {
   return {
     head: [headL, headR],
     tail: [tailL, tailR],
-    turn: [
+    turn: hasTurn ? quad(g.turn[0], W, L, H, headL, headR, tl, tr) : [
       new THREE.Vector3(out(headL, W * 0.1), headL.y - H * 0.05, headL.z - 0.05),
       new THREE.Vector3(out(headR, W * 0.1), headR.y - H * 0.05, headR.z - 0.05),
       back(tl, 1),
       back(tr, -1),
     ],
     size: sat(W * 0.1, 0.11, 0.26),
+    // A lamp the modeller built is lit directly; only a car that came without one has a lamp drawn
+    // where the lamp would be, so that nothing is left dark for want of a model.
+    hasHead,
+    hasTurn,
+    turnOwn: turnCorners(g.turn[0]),
   };
 }
 
@@ -487,13 +573,14 @@ const _m = new THREE.Matrix4(), _w = new THREE.Matrix4(), _q = new THREE.Quatern
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1), _c = new THREE.Color();
 const _sphere = new THREE.Sphere(new THREE.Vector3(), 3.4), _frustum = new THREE.Frustum(), _pv = new THREE.Matrix4();
 const _l = new THREE.Vector3(), _eye = new THREE.Quaternion();
+const _head = new THREE.Color(), _tl = new THREE.Color(), _tr = new THREE.Color();
 
 export class Fleet {
   readonly group = new THREE.Group();
   private readonly all = new Set<Vehicle>();
   private readonly geos = {} as Record<CarModel, CarGeo>;
   /** One set for close up and one for further off. */
-  private readonly batches: Array<{ far: number; body: THREE.InstancedMesh; glass: THREE.InstancedMesh; detail: THREE.InstancedMesh; cabin: THREE.InstancedMesh | null; tail: THREE.InstancedMesh; wheel: THREE.InstancedMesh; n: number; w: number }> = [];
+  private readonly batches: Array<{ far: number; body: THREE.InstancedMesh; glass: THREE.InstancedMesh; detail: THREE.InstancedMesh; cabin: THREE.InstancedMesh | null; tail: THREE.InstancedMesh; head: THREE.InstancedMesh; turnL: THREE.InstancedMesh; turnR: THREE.InstancedMesh; wheel: THREE.InstancedMesh; n: number; w: number }> = [];
   /** Models whose windows are too dark to look through. */
   private readonly dark = new Set<CarModel>();
   private readonly drivers: THREE.InstancedMesh;
@@ -513,6 +600,10 @@ export class Fleet {
   // Through the gaps between the spokes you look at the inside of the barrel and the backs of the spokes: a wheel has to be drawn from both sides or it comes out full of holes.
   private readonly wheelMat = trimMaterial(true);
   private readonly tailMat = new THREE.MeshBasicMaterial();
+  // The car's own headlamps and indicators, lit. They keep their own colours — a lens is still a
+  // lens when it is off — and the instance colour is what brightens them.
+  private readonly headMat = new THREE.MeshBasicMaterial({ vertexColors: true });
+  private readonly turnMat = new THREE.MeshBasicMaterial({ vertexColors: true });
   /** Interiors knocked up for models that came without one, one per model. */
   private readonly tubs = new Map<CarModel, THREE.BufferGeometry>();
   private readonly tubMat = new THREE.MeshStandardMaterial({ color: 0x1b1d1f, roughness: 0.82, metalness: 0.05 });
@@ -547,7 +638,11 @@ export class Fleet {
         this.batches.push({
           far: f, n: 0, w: 0,
           body: mk(at("body"), this.paint, CAP, true), glass: mk(at("glass"), clear ? this.clearMat : this.glassMat, CAP, false), detail: mk(at("detail"), this.detailMat, CAP, false),
-          cabin: clear ? mk(at("cabin"), this.detailMat, CAP, false) : null, tail: mk(at("tail"), this.tailMat, CAP, false), wheel: mk(at("wheel"), this.wheelMat, CAP * 4, f === 0),
+          cabin: clear ? mk(at("cabin"), this.detailMat, CAP, false) : null, tail: mk(at("tail"), this.tailMat, CAP, false),
+          head: mk(at("head"), this.headMat, CAP, false),
+          turnL: mk(g.turnSides[0][f] as THREE.BufferGeometry, this.turnMat, CAP, false),
+          turnR: mk(g.turnSides[1][f] as THREE.BufferGeometry, this.turnMat, CAP, false),
+          wheel: mk(at("wheel"), this.wheelMat, CAP * 4, f === 0),
         });
       }
     }
@@ -586,6 +681,9 @@ export class Fleet {
       this.group.remove(v.own.group);
       if (v.own.body.geometry !== this.geos[v.model].body[0]) v.own.body.geometry.dispose();
       (v.own.body.material as THREE.Material).dispose();
+      v.own.tail.dispose();
+      v.own.head.dispose();
+      for (const m of v.own.turn) m.dispose();
       v.own = null;
     }
   }
@@ -596,7 +694,8 @@ export class Fleet {
     const g = this.geos[v.model], group = new THREE.Group();
     const paint = this.paint.clone();
     paint.color.set(v.color);
-    const tail = new THREE.MeshBasicMaterial();
+    const tail = new THREE.MeshBasicMaterial(), head = new THREE.MeshBasicMaterial({ vertexColors: true });
+    const turn: [THREE.MeshBasicMaterial, THREE.MeshBasicMaterial] = [new THREE.MeshBasicMaterial({ vertexColors: true }), new THREE.MeshBasicMaterial({ vertexColors: true })];
     const body = new THREE.Mesh(g.body[0], paint);
     const detail = new THREE.Mesh(g.detail[0], this.detailMat);
     body.castShadow = detail.castShadow = body.receiveShadow = true;
@@ -604,6 +703,7 @@ export class Fleet {
     // driving has to be visible, so the player's own car gets a cabin knocked up for it.
     const hollow = this.dark.has(v.model), dark = hollow && v.role !== "player";
     group.add(body, detail, new THREE.Mesh(g.glass[0], dark ? this.glassMat : this.clearMat), new THREE.Mesh(g.tail[0], tail));
+    group.add(new THREE.Mesh(g.head[0], head), new THREE.Mesh(g.turnSides[0][0], turn[0]), new THREE.Mesh(g.turnSides[1][0], turn[1]));
     if (!hollow) group.add(new THREE.Mesh(g.cabin[0], this.detailMat));
     else if (!dark) {
       this.tubs.set(v.model, this.tubs.get(v.model) ?? cabinGeometry(v.spec));
@@ -611,7 +711,7 @@ export class Fleet {
     }
     group.matrixAutoUpdate = false;
     this.group.add(group);
-    v.own = { group, body, tail };
+    v.own = { group, body, tail, head, turn };
   }
 
   /** Burnt-out shell: scorched paint, blackened windows, dead lights. */
@@ -664,7 +764,13 @@ export class Fleet {
     const reach = sat(sp.length / 4.7, 0.7, 1.35);
     if (v.heads) {
       for (const p of plan.head) {
-        this.lens(at.copy(p).applyMatrix4(_m), 1, size * 1.15, 0.62, WHITE_ON);
+        // The lamp itself is the model's own, already lit above; a halo around it is the light it
+        // throws, which no model carries.
+        at.copy(p);
+        // A drawn lamp stands a little proud of the panel: the measured point is the middle of the
+        // lamp the modeller built, and a quad buried in that lamp would never be seen.
+        if (!plan.hasHead) { at.z += 0.05; this.lens(at.applyMatrix4(_m), 1, size * 1.15, 0.62, WHITE_ON); }
+        else at.applyMatrix4(_m);
         this.halo(at, size * 5.2, size * 3.4, _c.setRGB(0.5, 0.48, 0.42), false, eye);
       }
       // Two beams run together into one pool of light on the road ahead.
@@ -674,7 +780,9 @@ export class Fleet {
       const side = v.signal < 0 ? [0, 2] : [1, 3];
       for (const i of side) {
         const front = i < 2;
-        this.lens(at.copy(plan.turn[i]).applyMatrix4(_m), front ? 1 : -1, size * 0.92, 0.8, AMBER_ON);
+        at.copy(plan.turn[i]);
+        if (!plan.turnOwn[i]) { at.z += front ? 0.05 : -0.05; this.lens(at.applyMatrix4(_m), front ? 1 : -1, size * 0.92, 0.8, AMBER_ON); }
+        else at.applyMatrix4(_m);
         this.halo(at, size * 4.4, size * 4.4, _c.setRGB(0.85, 0.3, 0.02), false, eye);
       }
     }
@@ -704,10 +812,21 @@ export class Fleet {
       // Tail lamps: dimly lit with the sidelights on, bright under braking.
       const glow = v.wrecked ? 0.01 : v.braking ? 3.1 : v.heads ? 0.85 : 0.3;
       _c.setRGB(glow, glow * 0.018, glow * 0.012);
+      // The car's own headlamps: a lens like any other lamp until they are switched on.
+      const lit = v.heads && !v.wrecked, burn = v.wrecked ? 0.06 : 1;
+      _head.setRGB(lit ? 2.7 : burn, lit ? 2.6 : burn, lit ? 2.4 : burn);
+      // And its own indicators, each side on its own, brighter while they are flashing.
+      const flash = v.signal !== 0 && !v.wrecked && ((time * BLINK_HZ + v.signalT) % 1) < BLINK_DUTY;
+      const left = flash && v.signal < 0, right = flash && v.signal > 0;
+      _tl.setRGB(left ? 4.2 : burn, left ? 4.2 : burn, left ? 4.2 : burn);
+      _tr.setRGB(right ? 4.2 : burn, right ? 4.2 : burn, right ? 4.2 : burn);
       if (v.own) {
         v.own.group.matrix.copy(_m);
         v.own.group.matrixWorldNeedsUpdate = true;
         v.own.tail.color.copy(_c);
+        v.own.head.color.copy(_head);
+        v.own.turn[0].color.copy(_tl);
+        v.own.turn[1].color.copy(_tr);
       } else {
         const n = b.n;
         if (n >= CAP) continue;
@@ -718,6 +837,12 @@ export class Fleet {
         b.cabin?.setMatrixAt(n, _m);
         b.tail.setMatrixAt(n, _m);
         b.tail.setColorAt(n, _c);
+        b.head.setMatrixAt(n, _m);
+        b.head.setColorAt(n, _head);
+        b.turnL.setMatrixAt(n, _m);
+        b.turnL.setColorAt(n, _tl);
+        b.turnR.setMatrixAt(n, _m);
+        b.turnR.setColorAt(n, _tr);
         b.body.setColorAt(n, _c.set(v.color));
       }
       const R = v.spec.wheelR, wx = v.spec.wheelX, wz = v.spec.wheelBase / 2;
@@ -748,7 +873,7 @@ export class Fleet {
       if (m.instanceColor) m.instanceColor.needsUpdate = true;
     };
     for (const b of this.batches) {
-      for (const m of [b.body, b.glass, b.detail, b.tail]) done(m, b.n);
+      for (const m of [b.body, b.glass, b.detail, b.tail, b.head, b.turnL, b.turnR]) done(m, b.n);
       if (b.cabin) done(b.cabin, b.n);
       done(b.wheel, b.w);
     }

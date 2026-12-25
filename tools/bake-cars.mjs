@@ -28,15 +28,15 @@ const CHROME = [[0.72, 0.73, 0.74], 0.14, 1], BLACK = [[0.012, 0.012, 0.013], 0.
  * material is: a part name, "drop", or a look for the trim. First match wins; the rest is trim as it comes.
  */
 const CARS = {
-  revuelto: { from: "revu2", length: 4.95, tire: /^Tire$/, rules: [[/Headlight_glass|Turning_light_glass/, "drop"], [/Taillight|Tail_light/, "tail"], [/^Body$/, "body"], [/^Windows$/, "glass"], [/^Tire$/, RUBBER], [/Headlight_li|^Light$|Turning_light_/, LAMP], [/^mirror$/, CHROME]] },
+  revuelto: { from: "revu2", length: 4.95, tire: /^Tire$/, rules: [[/Headlight_glass/, "drop"], [/Taillight|Tail_light/, "tail"], [/^Body$/, "body"], [/^Windows$/, "glass"], [/^Tire$/, RUBBER], [/Turning_light/, "turn"], [/Headlight_li|^Light$/, LAMP], [/^mirror$/, CHROME]] },
   laferrari: { from: "laferrari", length: 4.7, tire: /^tread/, rules: [[/head_lights_glasses|Logos|logo|sticker/, "drop"], [/Rear_headlights|break_lights_glasses|red_light/, "tail"], [/^Body$/, "body"], [/^Glasses$/, "glass"], [/^tread/, RUBBER], [/side_mirrors/, CHROME], [/^rim/, RIM], [/headlights|run_lights/, LAMP]] },
   r8: { from: "r8", length: 4.43, tire: /^Metallic_2$/, rules: [[/material_9|Badge/, "drop"], [/R1Mtl|Drl2/, "tail"], [/^Metallic_3$/, "body"], [/^Translucent$/, "glass"], [/^Metallic_2$/, RUBBER], [/Drl1/, LAMP]] },
   amggt: { from: "amggt", length: 4.73, tire: /^Tiresb/, rules: [[/glass_clear|glass_red|tiretext/, "drop"], [/^carpaint/, "body"], [/windowsglass/, "glass"], [/^Tiresb/, RUBBER], [/^Chrome_1$/, RIM], [/^Brake$/, [[0.5, 0.02, 0.015], 0.35, 0.1]], [/^blackfabric/, BLACK], [/frontlight/, LAMP], [/^mirror$/, CHROME]], sort: (t, m) => (red(t.mid) && m[2] < -1.95 && Math.abs(m[0]) > 0.42 ? "tail" : null) },
-  supra: { from: "supra", length: 4.38, tire: /_tire/, rules: [[/glass_clear|_chrome|glass_bump|Untitled|glass_orange/, "drop"], [/glass_red|glassRed|lightingRed/, "tail"], [/_carpaint/, "body"], [/glass_dark/, "glass"], [/_tire/, RUBBER], [/reflectLed/, LAMP], [/rimB/, RIM]] },
-  nissanz: { from: "zproto", length: 4.38, tire: /Material.002/, rules: [[/Material.009|4909/, "drop"], [/Material.012/, "tail"], [/Material.001/, "body"], [/Material.005/, "glass"], [/Material.002/, RUBBER], [/Material.010/, LAMP], [/Material.008/, CHROME]] },
+  supra: { from: "supra", length: 4.38, tire: /_tire/, rules: [[/glass_clear|_chrome|glass_bump|Untitled/, "drop"], [/glass_orange/, AMBER], [/glass_red|glassRed|lightingRed/, "tail"], [/_carpaint/, "body"], [/glass_dark/, "glass"], [/_tire/, RUBBER], [/reflectLed/, LAMP], [/rimB/, RIM]] },
+  nissanz: { from: "zproto", length: 4.38, tire: /Material.002/, rules: [[/Material.009/, LAMP], [/4909/, "drop"], [/Material.012/, "tail"], [/Material.001/, "body"], [/Material.005/, "glass"], [/Material.002/, RUBBER], [/Material.010/, CHROME], [/Material.008/, CHROME]] },
   skyline: { from: "r34", length: 4.6, tire: /Material.010/, rules: [[/^Material$|Material.032/, "drop"], [/Material.009|Material.015/, "tail"], [/Material.001/, "body"], [/Material.006/, "glass"], [/Material.010/, RUBBER], [/Material.012/, RIM]] },
-  rx7: { from: "rx7", length: 4.29, tire: /Material.011/, rules: [[/Material.008|Material.002/, "drop"], [/Material.017|Material.019/, "tail"], [/Material.007/, "body"], [/Material.001/, "glass"], [/Material.011/, RUBBER], [/Material.014/, RIM]] },
-  challenger: { from: "hellcat", length: 5.02, tire: /_tire/, rules: [[/clearglass|_yellow|orangeglass/, "drop"], [/redglass/, "tail"], [/carpaint_001/, "body"], [/windowglass|darkglass/, "glass"], [/_tire/, RUBBER], [/lightglass/, LAMP], [/mirror/, CHROME]] },
+  rx7: { from: "rx7", length: 4.29, tire: /Material.011/, sort: (t, m) => (t.name === "Material.009" && m[2] > 1.55 && m[1] < 0.68 ? "body" : null), rules: [[/Material.002/, "glass"], [/Material.008/, "drop"], [/Material.017|Material.019/, "tail"], [/Material.007/, "body"], [/Material.001/, "glass"], [/Material.011/, RUBBER], [/Material.014/, RIM]] },
+  challenger: { from: "hellcat", length: 5.02, tire: /_tire/, rules: [[/clearglass/, "drop"], [/orangeglass|_yellow/, AMBER], [/redglass/, "tail"], [/carpaint_001/, "body"], [/windowglass|darkglass/, "glass"], [/_tire/, RUBBER], [/lightglass/, LAMP], [/mirror/, CHROME]] },
   mustang: { from: "must15", flip: true, length: 4.78, tire: /Rubber_Black/, rules: [[/GlassTransparent|Front_Glass/, "drop"], [/RedGlass/, "tail"], [/CARPAINT/, "body"], [/Window_Glass/, "glass"], [/Rubber/, RUBBER], [/^Light$/, LAMP], [/Indicator/, AMBER], [/Chrome|Mirror/, CHROME]] },
   bmw: { from: "m5", length: 4.98, tire: /TEX.038/, rules: [[/TEX.014|TEX.016/, "drop"], [/TEX.012|TEX.010/, "tail"], [/TEX.005/, "body"], [/TEX.017/, "glass"], [/TEX.038/, RUBBER], [/TEX.018/, CHROME]] },
   etron: { from: "etron", still: true, skip: /Ground/, length: 4.99, tire: /^rubber/, rules: [[/HeadlightsGlass|NumberPlate/, "drop"], [/3850|BrakeLights2/, "tail"], [/^BodyMain/, "body"], [/Windows/, "glass"], [/^rubber/, RUBBER], [/LedLights/, LAMP]] },
@@ -44,14 +44,14 @@ const CARS = {
   taxi: { from: "corolla", length: 4.63, tire: /Pneu/, extra: roofSign, rules: [[/Vermelho/, "tail"], [/Pintura/, "body"], [/Vidros$/, "glass"], [/Pneu/, RUBBER], [/Laranja/, AMBER], [/Espelhos/, CHROME], [/_Roda$/, RIM]] },
   cayenne: { from: "cayenne", doubled: true, skip: /edge_color|^material$/, length: 4.93, tire: /_Tires/, rules: [[/LightsGlass|Logo|Badges|Defog/, "drop"], [/_Reflectors|RedMain/, "tail"], [/Mahogany/, "body"], [/_Windows/, "glass"], [/_Tires/, RUBBER], [/DRLs/, LAMP], [/Mirrors|Chrome1/, CHROME], [/Rims1/, RIM]] },
   gwagon: { from: "g900", length: 4.87, tire: /plastic5_1[56]/, rules: [[/ExtWindowsGlass$|ExtWindowsGlass_1/, "drop"], [/bodypaint|plastic5_8/, "body"], [/IntWindows|ExtWindowsGlass_0/, "glass"], [/plastic5_1[56]/, RUBBER]], sort: (t, m) => (red(t.mid) && m[2] < -1.9 ? "tail" : null) },
-  tesla: { from: "modely", length: 4.75, tire: /TireMtl/, rules: [[/Taillight/, "tail"], [/Paint1/, "body"], [/^Glass/, "glass"], [/TireMtl/, RUBBER], [/Headlight/, LAMP], [/Chrome/, CHROME], [/RimMtl/, RIM]] },
+  tesla: { from: "modely", length: 4.75, tire: /TireMtl/, sort: (t, m) => (m[2] > 1.2 && Math.abs(m[0]) > 0.55 && t.mid[0] > 0.2 && t.mid[1] > 0.04 && t.mid[2] < t.mid[0] * 0.62 && t.mid[0] > t.mid[1] * 1.1 ? "body" : null), rules: [[/Taillight/, "tail"], [/Paint1/, "body"], [/^Glass/, "glass"], [/TireMtl/, RUBBER], [/Headlight/, LAMP], [/Chrome/, CHROME], [/RimMtl/, RIM]] },
   volvo: { from: "xc60", length: 4.71, tire: /Pneu/, rules: [[/Vermelho/, "tail"], [/Pintura/, "body"], [/Vidros/, "glass"], [/Pneu/, RUBBER], [/Espelhos/, CHROME], [/_Roda_1/, RIM]] },
   f150: { from: "f150", doubled: true, hubX: 0.78, sort: (t, m) => (t.name === "Color_002" && m[2] < -2.55 && m[1] > 0.9 && m[1] < 1.36 ? "body" : null), skip: /^edge_color/, length: 5.9, tire: /Color_007$/, rules: [[/Red_Glass|0135_DarkGray_2/, "drop"], [/DarkRed|0020_Red|material_42/, "tail"], [/_ford|ford_|Ford_Body/, "body"], [/window_glass|Glass_Blue/, "glass"], [/Color_007$/, RUBBER], [/0131|chrome/, CHROME]] },
   sprinter: { from: "van", doubled: true, lens: 0.3, length: 5.7, tire: /^Tires/, rules: [[/TailLights_Glass|Sprinter_glass|License/, "drop"], [/Color_A07|Color_A06/, "tail"], [/CarPaint|FrontColor/, "body"], [/Windows/, "glass"], [/Tires/, RUBBER], [/Color_B05/, AMBER], [/Color_M02/, CHROME]] },
-  swift: { from: "swift", length: 3.85, tire: /TYRE_(SHADOW|WALL)/, brake: /BREAKS|BRAKE/, rules: [[/HEADLIGHT_GLASS|WHITEGLASS|WHITE_BULB|DEFOGER|REARCAM|License/, "drop"], [/TAILLIGHT_(CHROME|READGLASS|RED_REFLECTORS|READ_GLASS)|BREAKLIGHT/, "tail"], [/Pearl_Ablaze_Red/, "body"], [/PARTS_GLASS/, "glass"], [/TYRE_(SHADOW|WALL)/, RUBBER], [/WHEEL_(BLACK|CHROME)/, RIM], [/ORRANGE_BULB/, AMBER], [/HEADLIGHT_(HALOGEN|LED|CHROME|GLOSSY)|SHINEYCHROME/, LAMP], [/ORVM|MIRROR|CHROME/, CHROME], [/BLACKPLASTIC|GAPFILL|AIRCROSS/, BLACK]] },
+  swift: { from: "swift", length: 3.85, tire: /TYRE_(SHADOW|WALL)/, brake: /BREAKS|BRAKE/, rules: [[/HEADLIGHT_GLASS|WHITEGLASS|DEFOGER|REARCAM|License/, "drop"], [/WHITE_BULB/, LAMP], [/TAILLIGHT_(CHROME|READGLASS|RED_REFLECTORS|READ_GLASS)|BREAKLIGHT/, "tail"], [/Pearl_Ablaze_Red/, "body"], [/PARTS_GLASS/, "glass"], [/TYRE_(SHADOW|WALL)/, RUBBER], [/WHEEL_(BLACK|CHROME)/, RIM], [/ORRANGE_BULB/, AMBER], [/HEADLIGHT_(HALOGEN|LED|CHROME|GLOSSY)|SHINEYCHROME/, LAMP], [/ORVM|MIRROR|CHROME/, CHROME], [/BLACKPLASTIC|GAPFILL|AIRCROSS/, BLACK]] },
   ae86: { from: "ae86", length: 4.2, tire: /^TireMaterial$/, brake: /BrakeCaliper|Brake_Disc/, rules: [[/LicensePlate|^Trueno$/, "drop"], [/^Primary$/, "body"], [/^Windows$/, "glass"], [/^TireMaterial$/, RUBBER], [/^RimMaterial$/, RIM], [/^Reflector$/, LAMP], [/^Mirror$/, CHROME], [/^Trim1$|^Secondary$|^Shadow$|TailightFrame/, BLACK]], sort: (t, m) => (t.name === "LampCovers" ? (m[2] < -1.5 ? "tail" : LAMP) : red(t.mid) && m[2] < -1.6 ? "tail" : null) },
   crownvic: { from: "crownvic", length: 5.39, tire: /^wheels_and_parts$/, rules: [[/^plate$|taxi_sign/, "drop"], [/^main_frame$/, "body"], [/^glass/, "glass"], [/^wheels_and_parts$/, RUBBER]], sort: (t, m) => (red(t.mid) && m[2] < -2.2 ? "tail" : null) },
-  prius: { from: "prius", flip: true, length: 4.54, tire: /^Wheel0021Mtl/, rules: [[/Light_glass|Lightglass|^Light0041Mtl|Reverse|Badgeok|Glass0031|guong_trong/, "drop"], [/^Color\.002$/, "body"], [/^Windows/, "glass"], [/^Wheel0021Mtl/, RUBBER], [/^Rims/, RIM], [/^Headlight|^Head_light/, LAMP], [/^Brake\.005$/, [[0.42, 0.04, 0.03], 0.35, 0]], [/^Blinker/, AMBER], [/^Mirror/, CHROME], [/^Wheel1Mtl/, BLACK]] },
+  prius: { from: "prius", flip: true, length: 4.54, tire: /^Wheel0021Mtl/, rules: [[/Light_glass|Lightglass|Reverse|Badgeok|Glass0031|guong_trong/, "drop"], [/^Light0041Mtl/, LAMP], [/^Color\.002$/, "body"], [/^Windows/, "glass"], [/^Wheel0021Mtl/, RUBBER], [/^Rims/, RIM], [/^Headlight|^Head_light/, LAMP], [/^Brake\.005$/, [[0.42, 0.04, 0.03], 0.35, 0]], [/^Blinker/, AMBER], [/^Mirror/, CHROME], [/^Wheel1Mtl/, BLACK]] },
   golf: { from: "golf", length: 4.28, tire: /^Index_0_2$/, rules: [[/^Paint_Color$/, "body"], [/^Index_0_3$/, "glass"], [/^Index_0_2$/, RUBBER], [/^metal_white$/, CHROME]], sort: (t, m) => (red(t.mid) && m[2] < -1.6 ? "tail" : null) },
   tahoe: { from: "tahoe", length: 5.35, tire: /^tyre$/, brake: /inter01/, rules: [[/^sticker$/, "drop"], [/^default$/, "body"], [/^Material__7388$/, "glass"], [/^inter01$/, "cabin"], [/^tyre$/, RUBBER], [/^tree$/, "tail"], [/^frlight$/, LAMP], [/^Chrome$/, CHROME], [/^blackplast|^stuf$/, BLACK]] },
   charger: { from: "charger", length: 5.1, tire: /^pzero/, brake: /Brake_Disc|^BRAKE/, rules: [[/EXT_Red|EXT_Redeye/, "drop"], [/^tailred$|red_80_percent_alpha/, "tail"], [/^SKIN_0[01]$/, "body"], [/^Glass$|^EXT_Glass$/, "glass"], [/^pzero/, RUBBER], [/^Wheel_(Front|Rear)_Rims|^Wheel_Rear_Chrome/, RIM], [/^Headlight_Reflector|^light1?$|Headlight/, LAMP], [/^indi$/, AMBER], [/Chrome|^Mirror/, CHROME], [/EXT_Plastic|INTEXT_Plastic|EXT_Rubber|EXT_Black_Glass|^frame$|undercarriage|BRAKE_Plastic|^black$/, BLACK]] },
@@ -68,9 +68,17 @@ function roofSign(parts, hi) {
   add(P(1, 0, 1), P(1, 0, -1), P(0.86, 1, -0.5), P(0.86, 1, 0.5), [0.95, 0.3, 0], L, 0);
   add(P(-1, 0, -1), P(-1, 0, 1), P(-0.86, 1, 0.5), P(-0.86, 1, -0.5), [-0.95, 0.3, 0], L, 0);
 }
+/**
+ * Modellers name their lamps outright more often than not — signal_L, lowbeam, highbeam,
+ * Blinker, Farol — and those are exactly the ones that are nothing but a bulb hidden in behind
+ * the lens, which no amount of looking at the picture would ever find.
+ */
+const TURN_NAME = /sign[ae]l|signal|blinker|indicat|turn_?light|^indi$|intermit|giro/i;
+const PAINT_NAME = /carpaint|car_paint|paint|pintura|^body$|^Body$|BodyMain|carroceria|karosserie|lack/i;
+const HEAD_NAME = /headlight|head_light|lowbeam|highbeam|drl|daytime|farol|^faro$|phare|scheinwerfer|frontlight|frlight|backlight|run_?lights|^ledlights/i;
 function red(c) { return c[0] > 0.12 && c[1] < c[0] * 0.35 && c[2] < c[0] * 0.4; }
 function pale(c) { return Math.min(...c) > 0.35; }
-const BUDGET = { body: [14000, 2200], glass: [1100, 260], detail: [11000, 1900], cabin: [3200, 0], tail: [900, 140], wheel: [3400, 420] };
+const BUDGET = { body: [14000, 2200], glass: [1100, 260], detail: [11000, 1900], cabin: [3200, 0], tail: [900, 140], head: [1100, 200], turn: [800, 160], wheel: [3400, 420] };
 
 for (const id of ONLY && ONLY !== "all" ? ONLY.split(",") : Object.keys(CARS)) await bake(id, CARS[id]);
 
@@ -223,6 +231,23 @@ async function bake(id, car) {
   for (const t of tris) for (const v of t.v) if (!done.has(v)) { done.add(v); v.p = turn(v.p.map((e, a) => (e - (a === 1 ? lo[1] : (lo[a] + hi[a]) / 2)) * s)); v.n = turn(v.n); }
   if (car.doubled) tris = single([...tris.filter((t) => coat(t)), ...tris.filter((t) => !coat(t))]);
   if (car.top) tris = tris.filter((t) => t.v.some((v) => v.p[1] < car.top));
+  // How big the car now is, in its own space: half the width, the height, half the length.
+  // The lamps the modeller built are found by where they sit within that.
+  const ext = [0, 0, 0];
+  for (const t of tris) for (const v of t.v) { ext[0] = Math.max(ext[0], Math.abs(v.p[0])); ext[1] = Math.max(ext[1], v.p[1]); ext[2] = Math.max(ext[2], Math.abs(v.p[2])); }
+  // What the car is painted. A yellow car has to be told apart from an amber indicator, and the
+  // only honest way to do that is to know what colour the paint is and refuse anything that
+  // matches it — otherwise a gold Nissan Z turns into one enormous turn signal.
+  const paint = [0, 0, 0];
+  let paintN = 0;
+  for (const t of tris) {
+    let to = car.rules.find(([re]) => re.test(t.name))?.[1];
+    if (Array.isArray(to)) to = "detail";
+    if (car.sort) { const m3 = [0, 1, 2].map((a) => (t.v[0].p[a] + t.v[1].p[a] + t.v[2].p[a]) / 3); const o = car.sort(t, m3); if (Array.isArray(o)) to = "detail"; else if (o) to = o; }
+    if (to === "body" || PAINT_NAME.test(t.name)) { paintN++; for (let a = 0; a < 3; a++) paint[a] += t.mid[a]; }
+  }
+  if (paintN) for (let a = 0; a < 3; a++) paint[a] /= paintN;
+  const painted = (c) => paintN > 40 && Math.hypot(c[0] - paint[0], c[1] - paint[1], c[2] - paint[2]) < 0.16;
   /* --- wheels: the four places where rubber meets the road --- */
   const isTyre = (t) => (typeof car.tire === "function" ? car.tire(t.name, [0, 1, 2].map((a) => (t.v[0].p[a] + t.v[1].p[a] + t.v[2].p[a]) / 3)) : car.tire.test(t.name));
   const rubber = tris.filter(isTyre), hubs = [];
@@ -257,7 +282,7 @@ async function bake(id, car) {
   const pane = tris.map((t) => car.rules.find(([re]) => re.test(t.name))?.[1] === "glass"), lens = tris.map((t, i) => { const m = middle(t); return pane[i] && m[1] < hi[1] * (car.lens ?? 0.62) && (m[2] > hi[2] - size[2] * 0.15 || m[2] < lo[2] + size[2] * 0.12); });
   tris = tris.filter((t, i) => !lens[i] && car.rules.find(([re]) => re.test(t.name))?.[1] !== "drop");
   const seen = visible(tris, size), open = tris.filter((t) => car.rules.find(([re]) => re.test(t.name))?.[1] !== "glass"), through = visible(open, size), inside = new Set(open.filter((_, i) => through[i]));
-  const model = hubs.find((h) => h.sx > 0 && h.sz > 0 === !car.still) ?? hubs[0], parts = { body: [], glass: [], detail: [], cabin: [], tail: [], wheel: [] }, stats = {};
+  const model = hubs.find((h) => h.sx > 0 && h.sz > 0 === !car.still) ?? hubs[0], parts = { body: [], glass: [], detail: [], cabin: [], tail: [], head: [], turn: [], wheel: [] }, stats = {};
   const outer = model ? model.x1 : 0, hubX = model ? (car.hubX ?? (model.x0 + model.x1) / 2) : 0;
   // What turns: everything inside the tyre that goes all the way round. Brakes and arch linings sit on one side, so they stay with the car.
   const rule = (t) => car.rules.find(([re]) => re.test(t.name))?.[1], hubOf = tris.map((t) => (rule(t) === "body" ? null : hubs.find((q) => t.v.every((v) => Math.hypot(v.p[1] - q.y, v.p[2] - q.z) < q.r * 1.04 && v.p[0] > q.x0 - 0.03 && v.p[0] < q.x1 + 0.04)) ?? null));
@@ -290,14 +315,45 @@ async function bake(id, car) {
     if (to === "drop") return;
     const w = turns[i] === 1;
     if (w && hubOf[i] !== model) return;
+    const f0 = look ?? [null, t.r, t.m];
+    // The lamps the modeller already built. Every car has them, whether or not it was given a
+    // material of its own — a good many keep theirs in with the trim and paint them into one
+    // picture — so they are picked out three ways: by the name the modeller gave the material,
+    // by the colour the texture has there, and by where they sit. Nothing here is invented. It is
+    // the headlight and the indicator that are already on the model, lifted into parts of their
+    // own so they can be lit rather than sitting there as painted trim.
+    let name = w ? "wheel" : to;
+    if (!w && (to === "detail" || (to === "body" && (TURN_NAME.test(t.name) || HEAD_NAME.test(t.name))))) {
+      const c = t.mid, lum = 0.3 * c[0] + 0.6 * c[1] + 0.1 * c[2], rough = f0[1] ?? t.r;
+      const fore = mid[2] > ext[2] * 0.55, aft = mid[2] < -ext[2] * 0.55;
+      const wing = Math.abs(mid[0]) > ext[0] * 0.4, wingLoose = Math.abs(mid[0]) > ext[0] * 0.3, height = mid[1] > ext[1] * 0.26 && mid[1] < ext[1] * 0.84;
+      const amber = c[0] > 0.2 && c[1] > 0.04 && c[2] < c[0] * 0.62 && c[0] > c[1] * 1.1 && !painted(c);
+      const saidTurn = TURN_NAME.test(t.name) || look === AMBER, saidHead = HEAD_NAME.test(t.name) || look === LAMP;
+      // A name is what the modeller called the lamp, so it settles what a thing is — but only
+      // where a lamp can actually be. Half these models keep front and rear lights in one
+      // material, and taking that at its word puts headlamps in the boot and indicators half way
+      // down the sill.
+      // Colour alone never recruits what sits inside a wheel: an orange caliper is outboard, at lamp
+      // height and at both ends of the car, and would otherwise be taken for the indicators.
+      if (saidTurn && (fore || aft) && height && wingLoose) name = "turn";
+      else if (saidHead && fore && height && wingLoose) name = "head";
+      else if (amber && wing && (fore || aft) && height && !hubOf[i]) name = "turn";
+      else if (!look && lum > 0.4 && rough < 0.5 && fore && wing && height && !painted(c) && !hubOf[i]) name = "head";
+    }
+    const lamp = name === "head" || name === "turn";
     // A turning wheel keeps everything that goes all the way round — the barrel and the backs of the
     // spokes are what you see through the gaps, so they must not be thrown away as "never visible".
-    if (!w && !seen[i]) {
+    // A lamp is kept for the same reason: the bulb and its reflector sit behind the lens, where
+    // nothing can see them, and throwing them away is why the indicators on these cars could not
+    // be made to light up.
+    if (!w && !seen[i] && !lamp) {
       if (!inside.has(t) || mid[1] < 0.35) return;
       if (to === "detail") to = "cabin";
     }
     if (w && to !== "detail") to = "detail";
-    const f = look ?? [null, t.r, t.m], name = w ? "wheel" : to;
+    const f = f0;
+    if (!lamp && name === "detail" && to === "cabin") name = "cabin";
+    to = name === "wheel" ? to : name;
     (stats[t.name] ??= [0, name])[0]++;
     keep[i] = name === "wheel" ? 1 : 2;
     // A wheel face that comes out near black is a hole in the side of the car, and nothing of the rim can
