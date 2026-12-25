@@ -465,7 +465,7 @@ const sat = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi
  */
 function cluster(geo: THREE.BufferGeometry, test: (x: number, y: number, z: number, r: number, g: number, b: number, rough: number) => boolean): Array<{ mid: THREE.Vector3; out: THREE.Vector3 } | null> {
   const p = geo.getAttribute("position").array as Float32Array, c = geo.getAttribute("color").array as Float32Array, m = geo.getAttribute("aSurface").array as Float32Array;
-  const side = [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0]];
+  const side = [[0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0]];
   for (let i = 0, n = p.length / 3; i < n; i++) {
     const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2];
     if (!test(x, y, z, c[i * 3], c[i * 3 + 1], c[i * 3 + 2], m[i * 2])) continue;
@@ -474,9 +474,12 @@ function cluster(geo: THREE.BufferGeometry, test: (x: number, y: number, z: numb
     s[1] += y;
     s[2] += z;
     s[3]++;
-    s[4] = Math.max(s[4], Math.abs(x));
+    // The outermost corner itself, height and all: the mean height of a whole tail lamp runs
+    // from its high brake strip to its low trim, which puts a rear indicator on the glass above
+    // the lamp (or in the diffuser below it) instead of at the lamp's outer end.
+    if (Math.abs(x) >= s[4]) { s[4] = Math.abs(x); s[5] = y; s[6] = z; }
   }
-  return side.map((s) => (s[3] >= 3 ? { mid: new THREE.Vector3(s[0] / s[3], s[1] / s[3], s[2] / s[3]), out: new THREE.Vector3(s[4] * (s[0] >= 0 ? 1 : -1), s[1] / s[3], s[2] / s[3]) } : null));
+  return side.map((s) => (s[3] >= 3 ? { mid: new THREE.Vector3(s[0] / s[3], s[1] / s[3], s[2] / s[3]), out: new THREE.Vector3(s[4] * (s[0] >= 0 ? 1 : -1), s[5], s[6]) } : null));
 }
 
 /**
@@ -493,8 +496,8 @@ function quad(geo: THREE.BufferGeometry, W: number, L: number, H: number, headL:
   }
   const out = (pt: THREE.Vector3, by: number): number => Math.sign(pt.x || 1) * Math.min(W * 0.47, Math.abs(pt.x) + by);
   const spare = [
-    new THREE.Vector3(out(headL, W * 0.1), headL.y - H * 0.05, headL.z - 0.05),
-    new THREE.Vector3(out(headR, W * 0.1), headR.y - H * 0.05, headR.z - 0.05),
+    new THREE.Vector3(out(headL, W * 0.05), headL.y - H * 0.02, headL.z),
+    new THREE.Vector3(out(headR, W * 0.05), headR.y - H * 0.02, headR.z),
     tl ? new THREE.Vector3(out(tl.out, W * 0.02), tl.out.y, tl.out.z + 0.04) : new THREE.Vector3(W * 0.4, H * 0.6, -L * 0.4),
     tr ? new THREE.Vector3(out(tr.out, W * 0.02), tr.out.y, tr.out.z + 0.04) : new THREE.Vector3(-W * 0.4, H * 0.6, -L * 0.4),
   ];
@@ -538,8 +541,22 @@ function lampPlan(g: CarGeo, s: CarSpec): LampPlan {
   const hasTurn = g.turnSides[0][0].getAttribute("position").count >= 12 && g.turnSides[1][0].getAttribute("position").count >= 12;
   const nose = (c: { mid: THREE.Vector3; out: THREE.Vector3 } | null): typeof c => (c && c.mid.z > L * 0.25 && Math.abs(c.mid.x) > W * 0.12 ? c : null);
   const [bl, br] = hasHead ? cluster(g.head[0], () => true).map(nose) : [null, null];
-  const [hl, hr] = hasHead && bl && br ? [bl, br] : cluster(g.detail[0], (_x, y, z, r, gr, b, rough) => z > L * 0.22 && y > H * 0.26 && y < H * 0.94 && 0.3 * r + 0.6 * gr + 0.1 * b > 0.5 && rough < 0.45);
-  const headL = hl?.mid ?? guess(1), headR = hr?.mid ?? guess(-1);
+  // Where a model brought no headlamps of its own, they are still on it — in with the trim,
+  // painted into the same boots as everything else. The lamp housings are the bright, smooth
+  // bits out at the front corners, so the middle is taken over the outboard band only: averaging
+  // every bright vertex at the nose drags the point to the grille and bumper in between them.
+  const corner = (sx: number): THREE.Vector3 | null => {
+    const gp = g.detail[0].getAttribute("position").array as Float32Array, gc = g.detail[0].getAttribute("color").array as Float32Array, gm = g.detail[0].getAttribute("aSurface").array as Float32Array;
+    let x = 0, y = 0, z = 0, n = 0;
+    for (let i = 0, c = gp.length / 3; i < c; i++) {
+      const px = gp[i * 3], py = gp[i * 3 + 1], pz = gp[i * 3 + 2];
+      if (Math.sign(px || sx) !== sx || Math.abs(px) < W * 0.27) continue;
+      if (!(pz > L * 0.22 && py > H * 0.26 && py < H * 0.94 && 0.3 * gc[i * 3] + 0.6 * gc[i * 3 + 1] + 0.1 * gc[i * 3 + 2] > 0.5 && gm[i * 2] < 0.45)) continue;
+      x += px; y += py; z += pz; n++;
+    }
+    return n >= 12 ? new THREE.Vector3(x / n, y / n, z / n) : null;
+  };
+  const headL = (hasHead && bl ? bl.mid : corner(1)) ?? guess(1), headR = (hasHead && br ? br.mid : corner(-1)) ?? guess(-1);
   // Indicators sit outboard of the headlamps, and at the outer end of each tail lamp.
   const out = (p: THREE.Vector3, by: number): number => Math.sign(p.x || 1) * Math.min(W * 0.47, Math.abs(p.x) + by);
   const back = (t: { out: THREE.Vector3 } | null, sx: number): THREE.Vector3 => (t ? new THREE.Vector3(out(t.out, W * 0.02), t.out.y, t.out.z + 0.04) : new THREE.Vector3(sx * W * 0.4, H * 0.6, -L * 0.4));
@@ -547,8 +564,8 @@ function lampPlan(g: CarGeo, s: CarSpec): LampPlan {
     head: [headL, headR],
     tail: [tailL, tailR],
     turn: hasTurn ? quad(g.turn[0], W, L, H, headL, headR, tl, tr) : [
-      new THREE.Vector3(out(headL, W * 0.1), headL.y - H * 0.05, headL.z - 0.05),
-      new THREE.Vector3(out(headR, W * 0.1), headR.y - H * 0.05, headR.z - 0.05),
+      new THREE.Vector3(out(headL, W * 0.05), headL.y - H * 0.02, headL.z),
+      new THREE.Vector3(out(headR, W * 0.05), headR.y - H * 0.02, headR.z),
       back(tl, 1),
       back(tr, -1),
     ],
@@ -674,7 +691,7 @@ export class Fleet {
 
     // Lamps: a bright lens where the lamp itself is lit, and a soft additive glow around it.
     const pane = new THREE.PlaneGeometry(1, 1);
-    this.lenses = mk(pane, new THREE.MeshBasicMaterial(), CAP * 6, false);
+    this.lenses = mk(pane, new THREE.MeshBasicMaterial({ map: glowTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), CAP * 6, false);
     this.lenses.renderOrder = 2;
     this.glow = mk(pane, new THREE.MeshBasicMaterial({ map: glowTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), CAP * 10, false);
     this.glow.renderOrder = 3;
@@ -794,7 +811,7 @@ export class Fleet {
         // lamp the modeller built, and a quad buried in that lamp would never be seen.
         if (!plan.hasHead) { at.z += 0.05; this.lens(at.applyMatrix4(_m), 1, size * 1.15, 0.62, WHITE_ON); }
         else at.applyMatrix4(_m);
-        this.halo(at, size * 5.2, size * 3.4, _c.setRGB(0.5, 0.48, 0.42), false, eye);
+        this.halo(at, size * 2.5, size * 1.8, _c.setRGB(0.3, 0.29, 0.26), false, eye);
       }
       // Two beams run together into one pool of light on the road ahead.
       this.halo(at.set(0, 0.04, sp.length * 0.5 + 3.1 * reach).applyMatrix4(_m), sp.width * 2.5, 8.4 * reach, _c.setRGB(0.26, 0.25, 0.21), true, eye);
@@ -806,11 +823,11 @@ export class Fleet {
         at.copy(plan.turn[i]);
         if (!plan.turnOwn[i]) { at.z += front ? 0.05 : -0.05; this.lens(at.applyMatrix4(_m), front ? 1 : -1, size * 0.92, 0.8, AMBER_ON); }
         else at.applyMatrix4(_m);
-        this.halo(at, size * 4.4, size * 4.4, _c.setRGB(0.85, 0.3, 0.02), false, eye);
+        this.halo(at, size * 2.1, size * 2.1, _c.setRGB(0.5, 0.18, 0.01), false, eye);
       }
     }
     if (v.braking) {
-      for (const p of plan.tail) this.halo(at.copy(p).applyMatrix4(_m), size * 4.6, size * 3, _c.setRGB(0.8, 0.05, 0.02), false, eye);
+      for (const p of plan.tail) this.halo(at.copy(p).applyMatrix4(_m), size * 2.6, size * 1.8, _c.setRGB(0.62, 0.04, 0.016), false, eye);
       // Brake lights are bright enough to redden the road right behind the car.
       this.halo(at.set(0, 0.04, -sp.length * 0.5 - 0.5).applyMatrix4(_m), sp.width * 1.5, 2.4, _c.setRGB(0.3, 0.02, 0.01), true, eye);
     }
