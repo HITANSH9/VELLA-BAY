@@ -46,6 +46,8 @@ const KEYS: Array<{ title: string; rows: Row[] }> = [
     rows: [
       ["Drive, brake and steer", "W", "A", "S", "D"],
       ["Handbrake", "Space"],
+      ["Indicate left / right", "Q", "R"],
+      ["Headlights", "L"],
       ["Horn", "H"],
       ["Get out", "E"],
     ],

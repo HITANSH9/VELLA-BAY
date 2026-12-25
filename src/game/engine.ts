@@ -2,7 +2,7 @@ import * as THREE from "three";
 import { rayAgent, type V3, type Zone } from "./ballistics";
 import { CameraRig } from "./camera";
 import { CarSound, type DriveState, type Listener, type Passing } from "./carsound";
-import { FIST, animateCharacter, createCharacterRig, type CharacterRig } from "./character";
+import { FIST, SEATED_HEAD, animateCharacter, createCharacterRig, poseDriving, type CharacterRig } from "./character";
 import { stepCar } from "./driving";
 import { EffectsSystem, type SkidEnd } from "./effects";
 import { HAZE } from "./environment";
@@ -17,7 +17,7 @@ import { findRoute, type RouteResult } from "./routing";
 import { CombatSfx } from "./sfx";
 import { WATER_Y, clamp, groundY, pierSurfaceY, terrainGradient, terrainHeight } from "./terrain";
 import { TrafficSystem, dampAngle, type RoadHazard, type TrafficCar } from "./traffic";
-import { Fleet, TYRE, Vehicle, randomCar } from "./vehicles";
+import { BLINK_DUTY, BLINK_HZ, Fleet, TYRE, Vehicle, driverSeat, driverShirt, randomCar } from "./vehicles";
 import { COMBO, SLOTS, WEAPONS, falloffAt, type GunId, type WeaponDef, type WeaponId, AID_PRICE, ARMOUR_PRICE, ARMOUR_SOAK, GUNS, START_CASH } from "./weapons";
 import { buildWorld, type WorldBuild } from "./world";
 
@@ -68,6 +68,14 @@ export interface Telemetry {
   vehicleHealth: number | null;
   /** Front-wheel angle in degrees, positive to the right. */
   wheels: number;
+  /** Headlights and tail lamps are on. */
+  headlights: boolean;
+  /** Which indicator is going: −1 left, 0 neither, 1 right. */
+  indicator: -1 | 0 | 1;
+  /** True in the lit half of the flash, so the dashboard tell-tale blinks with the lamp. */
+  indicatorLit: boolean;
+  /** True while the brake lights are lit. */
+  brakeLights: boolean;
   /** True while the mouse is captured for free look. */
   mouseLook: boolean;
   /** Player vitals and combat state. */
@@ -315,6 +323,9 @@ export class OpenWorldGame {
   private meal: { dish: Dish; t: number; healed: number; bites: number } | null = null;
   private readonly plate = new THREE.Mesh<THREE.BufferGeometry, THREE.Material>(new THREE.BufferGeometry(), dishMaterial());
   private readonly grip = new THREE.Vector3();
+  private readonly seatAt = new THREE.Vector3();
+  private readonly seatQ = new THREE.Quaternion();
+  private readonly seatE = new THREE.Euler();
   /* weapon wheel */
   private readonly wheel: WheelView = { open: false, slots: [], pick: "fists", held: "fists", x: 0, y: 0 };
   private pace = 1;
@@ -376,6 +387,8 @@ export class OpenWorldGame {
   private readonly carsound = new CarSound();
   private readonly ear: Listener = { x: 0, z: 0, vx: 0, vz: 0, rx: 1, rz: 0 };
   private readonly passing: Passing[] = [];
+  /** The wheel has been turned since the signal went on, so it may cancel itself. */
+  private signalTurned = false;
   private readonly driven: DriveState = { type: "sedan", maxSpeed: 36, speed: 0, pedal: 0, reverse: false, squeal: 0, spin: false, firm: true, alive: true };
 
   constructor(private readonly container: HTMLElement) {
@@ -566,12 +579,15 @@ export class OpenWorldGame {
       if (!e.repeat) this.openWheel();
       return;
     }
-    if (!/^(Key[WASDEGHFCVZXRQ]|Digit[1-4]|Comma|Period|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space)$/.test(e.code)) return;
+    if (!/^(Key[WASDEGHFCVZXRQL]|Digit[1-4]|Comma|Period|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space)$/.test(e.code)) return;
     e.preventDefault();
     this.wakeAudio();
     if (e.code === "KeyV") return void (e.repeat || this.recenterView());
     if (e.code === "KeyE") return void (e.repeat || this.triggerInteract());
     if (e.code === "KeyG" || e.code === "KeyH") return void (e.repeat || (this.car ? this.setHorn(true) : this.triggerGreet()));
+    if (e.code === "KeyL") return void (e.repeat || this.lights());
+    // At the wheel Q and R are the indicators, either side of the horn; on foot they are the weapons.
+    if (this.car && (e.code === "KeyQ" || e.code === "KeyR")) return void (e.repeat || this.indicate(e.code === "KeyQ" ? -1 : 1));
     if (e.code === "KeyR") return void (e.repeat || this.triggerReload());
     if (e.code === "KeyF") {
       this.keyFire = true;
@@ -820,6 +836,24 @@ export class OpenWorldGame {
     this.wakeAudio();
     this.carsound.hornHeld(true, this.car.spec.type);
     this.npcs.horn(this.car.x, this.car.z);
+  }
+
+  /** Headlights, and with them the tail lamps. They are left as they were set. */
+  lights(): void {
+    const v = this.car;
+    if (!v) return;
+    v.heads = !v.heads;
+    this.signalTurned = false;
+    this.tone(v.heads ? [520, 700] : [620, 440], 0.06, 0.05);
+  }
+
+  /** Indicate a turn: press once for the left or the right, again to cancel. */
+  indicate(side: -1 | 1): void {
+    const v = this.car;
+    if (!v) return;
+    v.signal = v.signal === side ? 0 : side;
+    this.signalTurned = false;
+    this.tone([900, 900], 0.05, 0.04);
   }
 
   triggerInteract(): void {
@@ -1115,7 +1149,7 @@ export class OpenWorldGame {
     if (t) {
       this.traffic.detach(t);
       const c = Math.cos(v.yaw), s = Math.sin(v.yaw);
-      this.npcs.eject(v.x + c * 1.9, v.z - s * 1.9, c, -s);
+      this.npcs.eject(v.x + c * 1.9, v.z - s * 1.9, c, -s, undefined, driverShirt(v));
     } else this.parked.splice(this.parked.indexOf(v), 1);
     v.role = "player";
     v.transient = false;
@@ -1128,7 +1162,7 @@ export class OpenWorldGame {
     this.reloadT = this.pressT = this.faceT = 0;
     this.swing = null;
     this.aiming = false;
-    this.rig.root.visible = false;
+    this.rig.root.visible = true;
     this.near = null;
     this.skid.fill(null);
     this.setView(v.yaw + Math.PI, 1.4, DRIVE_DIST);
@@ -1142,6 +1176,10 @@ export class OpenWorldGame {
     if (!spot) return;
     this.park(v);
     v.braking = false;
+    // Parked cars are left dark, as they are found.
+    v.heads = false;
+    v.signal = 0;
+    this.signalTurned = false;
     this.car = null;
     this.mode = "foot";
     this.drifting = false;
@@ -1306,6 +1344,15 @@ export class OpenWorldGame {
       drift ||= r.drifting;
       this.travel(v, h);
       this.contacts(v, true);
+    }
+    // Like a real one, the indicator cancels itself once the wheel has been turned and straightened.
+    if (v.signal !== 0) {
+      const into = v.steerInput * v.signal;
+      if (into > 0.3) this.signalTurned = true;
+      else if (this.signalTurned && into < 0.07) {
+        v.signal = 0;
+        this.signalTurned = false;
+      }
     }
     this.squat += (clamp((v.speed - before) / dt, -14, 9) * -0.0052 - this.squat) * Math.min(1, 7 * dt);
     this.settle(v, dt, this.squat, clamp(v.speed * v.yawRate * 0.0044, -0.075, 0.075));
@@ -1843,6 +1890,8 @@ export class OpenWorldGame {
       const v = this.car;
       this.park(v);
       v.braking = false;
+      v.heads = false;
+      v.signal = 0;
       v.transient = true;
       this.car = null;
       this.mode = "foot";
@@ -2407,11 +2456,31 @@ export class OpenWorldGame {
 
   /* ---------------- the hero's body ---------------- */
 
+  /**
+   * At the wheel. The car carries the same body that was walking about a moment
+   * ago — same face, same jacket — sat down in the driver's seat: the head goes
+   * where `SEATS` puts it for this kind of car, and the hips, hands and legs hang
+   * off it. Nothing about the character changes on getting in.
+   */
+  private seatDriver(v: Vehicle, dt: number): void {
+    const r = this.rig;
+    poseDriving(r, dt, v.steerInput, Math.abs(v.speed), v.spec.height);
+    // Car space → world, the same way the fleet places the car itself.
+    this.seatQ.setFromEuler(this.seatE.set(v.pitch, v.yaw, v.roll, "YXZ"));
+    driverSeat(v, this.seatAt);
+    this.seatAt.y -= SEATED_HEAD;
+    this.seatAt.applyQuaternion(this.seatQ);
+    r.root.position.set(v.x + this.seatAt.x, v.y + this.seatAt.y, v.z + this.seatAt.z);
+    r.root.quaternion.copy(this.seatQ);
+    r.root.visible = true;
+    r.root.updateMatrixWorld(true);
+  }
+
   /** Carry the gun in hand and pose the hero every frame. */
   private poseHero(dt: number): void {
     this.waving = Math.max(0, this.waving - dt);
     this.heroKick = Math.max(0, this.heroKick - dt * 8);
-    if (this.car) return;
+    if (this.car) return void this.seatDriver(this.car, dt);
     const w = WEAPONS[this.weapon], speed = Math.hypot(this.walkX, this.walkZ), s = this.swing, def = s ? COMBO[s.step] : null;
     const gun = w.kind === "gun" && !this.down && !this.meal ? (this.weapon as GunId) : null, t = this.sinceShot;
     // The pump comes back after the shot; a slide snaps, and stays open on an empty magazine.
@@ -2645,6 +2714,10 @@ export class OpenWorldGame {
     return {
       mode: this.mode,
       speedMph: Math.round((v ? Math.hypot(v.vx, v.vz) : Math.hypot(this.walkX, this.walkZ)) * 2.237),
+      headlights: !!v?.heads,
+      indicator: v ? v.signal : 0,
+      indicatorLit: !!v && v.signal !== 0 && (((now / 1000) * BLINK_HZ + v.signalT) % 1) < BLINK_DUTY,
+      brakeLights: !!v?.braking,
       vehicleName: v ? v.name : null,
       location: this.locationAt(x, z),
       street: streetAt(x, z),

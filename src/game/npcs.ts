@@ -2272,10 +2272,12 @@ export class NpcSystem {
   }
 
   /** The driver of a borrowed car climbs out and gets clear. */
-  eject(x: number, z: number, dx: number, dz: number, lines: readonly string[] = ["Hey! That's my car!", "I'm still paying for that!", "Bring it back with fuel in it!"]): void {
+  /** `shirt` is what the driver was wearing at the wheel, so he is the same man out of the car. */
+  eject(x: number, z: number, dx: number, dz: number, lines: readonly string[] = ["Hey! That's my car!", "I'm still paying for that!", "Bring it back with fuel in it!"], shirt?: string): void {
     if (this.world.grid.blocked(x, z, 0.4)) return;
     const a = this.make("commuter", "Driver", "walk", "none", x, z, Math.atan2(dx, dz));
     if (!a) return;
+    if (shirt) a.look.top = shirt;
     this.scare(a, dx, dz, 0.35, 5, true);
     a.talk = 8;
     this.say(a, "Lost their car", this.pick(lines), "startled");

@@ -47,10 +47,35 @@ const ON_FOOT = (armed: boolean): Array<[string, string]> => [
 const DRIVING: Array<[string, string]> = [
   ["Drive and steer", "WASD"],
   ["Handbrake", "Space"],
+  ["Indicate left / right", "Q / R"],
+  ["Headlights", "L"],
   ["Look back", "C"],
   ["Horn", "H"],
   ["Get out", "E"],
 ];
+
+/** The tell-tales of a dashboard: lamps, indicators and the brake lights. */
+function Telltales({ t }: { t: Telemetry }) {
+  if (!t.headlights && !t.indicator && !t.brakeLights) return null;
+  const arrow = (on: boolean, flip: boolean): ReactNode => (
+    <svg viewBox="0 0 24 16" className={`h-[15px] w-[22px] ${flip ? "-scale-x-100" : ""}`} aria-hidden>
+      <path d="M2 8 L11 2 L11 5.5 L22 5.5 L22 10.5 L11 10.5 L11 14 Z" fill={on ? "#4ade80" : "#2b3a30"} opacity={on ? 1 : 0.5} />
+    </svg>
+  );
+  return (
+    <div className="mb-1.5 flex items-center gap-2.5" role="img" aria-label={`Lights: ${t.headlights ? "on" : "off"}${t.indicator ? `, indicating ${t.indicator < 0 ? "left" : "right"}` : ""}`}>
+      {arrow(t.indicator < 0 && t.indicatorLit, false)}
+      {t.headlights && (
+        <svg viewBox="0 0 24 16" className="h-[15px] w-[22px]" aria-hidden>
+          <path d="M13 3 h4 a5 5 0 0 1 0 10 h-4 z" fill="#7dd3fc" />
+          <path d="M2 4 h8 M2 8 h8 M2 12 h8" stroke="#7dd3fc" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      )}
+      {t.brakeLights && <span className="h-[9px] w-[9px] rounded-full bg-[#ff4d3d] shadow-[0_0_8px_#ff4d3d]" aria-hidden />}
+      {arrow(t.indicator > 0 && t.indicatorLit, true)}
+    </div>
+  );
+}
 
 /** Keys worth knowing. Shown the first time on foot and the first time in a car, then gone. */
 function Hints({ rows }: { rows: Array<[string, string]> }) {
@@ -215,6 +240,7 @@ export default function Hud({ game, telemetry: t, isTouch, onOpenMenu, onOpenMap
             <>
               {drove === 1 && <div className="mb-7"><Hints rows={DRIVING} /></div>}
               {t.drifting && <div className="hud-text mb-1 font-display text-[24px] leading-none tracking-[0.02em] tabular-nums text-gold">Drift {t.driftTime.toFixed(1)}s</div>}
+              <Telltales t={t} />
               <div className="hud-text flex items-baseline gap-2">
                 <span className="font-display text-[76px] leading-[0.95] tabular-nums">{t.speedMph}</span>
                 <span className="text-[17px] font-bold">mph</span>

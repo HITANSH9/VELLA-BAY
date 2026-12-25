@@ -166,6 +166,9 @@ export class TrafficCar {
     const d = along(edge, s);
     this.yaw = Math.atan2(d.dx, d.dz);
     this.vehicle.role = "traffic";
+    // A few drive with their lights on in the daytime. Taken off the car's own number rather
+    // than the city's dice, so who is on the road never shifts what gets built afterwards.
+    this.vehicle.heads = vehicle.shirt % 9 < 2;
     this.vehicle.place(this.px(), this.pz(), this.yaw, 0);
     this.vehicle.speed = this.speed;
   }
@@ -562,12 +565,27 @@ export class TrafficSystem {
       v.pitch = v.roll = v.y = 0;
       v.spin += (car.speed / v.spec.wheelR) * dt;
       v.braking = car.slowing;
+      v.signal = this.signalFor(car);
       car.idle = car.speed < 0.3 && car.back <= 0 ? car.idle + dt : 0;
       if (Math.abs(v.x - avoid.x) < 150 && Math.abs(v.z - avoid.z) < 150) this.grumble(car, was, dt);
     }
     // A knot of cars that cannot untangle itself is cleared once the player is well away from it.
     const jam = this.cars.find((c) => c.idle > 45 && Math.hypot(c.vehicle.x - avoid.x, c.vehicle.z - avoid.z) > 150);
     if (jam) this.fleet.remove(this.detach(jam));
+  }
+
+  /**
+   * Which way this driver is indicating: they signal as soon as they have picked
+   * their way through the junction and keep it on until the turn is done, the way
+   * anybody does. −1 left, 1 right, 0 not indicating.
+   */
+  private signalFor(car: TrafficCar): -1 | 0 | 1 {
+    const from = car.edge, to = car.state === "turn" && car.turn ? car.turn.next : car.plannedNext;
+    if (!to) return 0;
+    if (Math.acos(clamp(from.ex * to.dx + from.ez * to.dz, -1, 1)) < 0.62) return 0;
+    // Crossing the old heading with the new one: negative is a turn to the right.
+    const cross = from.ez * to.dx - from.ex * to.dz;
+    return cross < -0.2 ? 1 : cross > 0.2 ? -1 : 0;
   }
 
   /* ---------------------------------------------------------------- */

@@ -87,6 +87,58 @@ export function createCharacterRig(): CharacterRig {
   return { root, bones, guns: { pistol: holster("pistol"), smg: holster("smg"), shotgun: holster("shotgun") }, pose: new Pose(), phase: 0, time: 0, move: 0, run: 0, ready: 0, fists: 0, strafe: 0, air: 0, airTime: 0, land: 0, fall: 0, lead: 0, speed: 0, accel: 0, turn: 0, yaw: 0, saved: new Float32Array(POSE_SIZE) };
 }
 
+/**
+ * Sitting height of the pelvis above the root, and how far the middle of the head
+ * ends up above the root with the body in this pose. A car seat is placed by the
+ * head — that is the part you see through the glass — so the rest of the body
+ * hangs from here.
+ */
+export const SEATED_HIP = 0.42;
+export const SEATED_HEAD = SEATED_HIP + 0.71;
+
+/**
+ * Seated at the wheel: the same body in the same clothes as on foot. Only the
+ * joint angles change — pelvis down into the seat, thighs forward, shins hanging,
+ * hands out to the rim — so nobody turns into a stranger on getting in. `turn` is
+ * the steering wheel, −1 left … 1 right: the eyes go into the corner first, the
+ * shoulders follow, and the arms cross over as the wheel does.
+ */
+export function poseDriving(rig: CharacterRig, dt: number, turn: number, pace: number, room = 1.5): void {
+  const p = rig.pose.reset(), k = 1 - Math.exp(-7 * dt), t = (rig.time += dt);
+  rig.strafe += (clamp(turn, -1, 1) - rig.strafe) * k;
+  const w = rig.strafe, settle = clamp(pace / 30, 0, 1), breath = Math.sin(t * 1.4);
+  // How much height there is between the seat and the roof. In a low sports car the
+  // legs go out in front of you; up in a van they hang.
+  const low = clamp((1.66 - room) / 0.5, 0, 1);
+  p.hipY = SEATED_HIP;
+  // Settled back into the seat, pressed further by speed; the shoulders come forward again.
+  p.hipPitch = -0.26 - 0.04 * settle;
+  p.spinePitch = 0.3 + 0.012 * breath;
+  p.hipYaw = w * 0.1;
+  p.spineYaw = w * 0.14;
+  p.spineRoll = -w * 0.06;
+  p.headYaw = w * 0.38 + 0.05 * Math.sin(t * 0.31);
+  p.headPitch = 0.05;
+  // Thighs out along the seat, shins down to the pedals — or, in a low car, legs
+  // stretched out under the dashboard.
+  p.hip[0] = p.hip[1] = 1.46 + 0.3 * low;
+  p.hipOut[0] = p.hipOut[1] = 0.1;
+  p.knee[0] = p.knee[1] = 1.52 - 0.78 * low;
+  p.foot[0] = p.foot[1] = -0.3 + 0.26 * low;
+  // Hands on the rim: as the wheel turns, one arm reaches and the other folds.
+  p.arm[0] = 1.06 + 0.26 * w + 0.012 * breath;
+  p.arm[1] = 1.06 - 0.26 * w + 0.012 * breath;
+  p.armOut[0] = 0.2 - 0.1 * w;
+  p.armOut[1] = 0.2 + 0.1 * w;
+  p.elbow[0] = 1.12 - 0.16 * w;
+  p.elbow[1] = 1.12 + 0.16 * w;
+  p.twist[0] = 0.42 + 0.2 * w;
+  p.twist[1] = 0.42 - 0.2 * w;
+  for (const id of ["pistol", "smg", "shotgun"] as const) rig.guns[id].group.visible = false;
+  rig.ready = rig.fists = rig.move = rig.run = rig.air = rig.land = 0;
+  applyPose(rig);
+}
+
 export function applyPose(rig: CharacterRig): void {
   const { bones: b, pose: p } = rig;
   b.hips.position.y = p.hipY + 0.03;

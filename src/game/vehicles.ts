@@ -185,6 +185,44 @@ function driverGeometry(): THREE.BufferGeometry {
   return g;
 }
 
+/**
+ * A plain interior for a car whose model has none: floor, seats, dashboard and a
+ * parcel shelf, in the car's own measures. Only ever fitted to the car the player
+ * is driving, so that the person at the wheel can be seen through the glass.
+ */
+function cabinGeometry(s: CarSpec): THREE.BufferGeometry {
+  const parts: THREE.BufferGeometry[] = [], w = s.width / 2, l = s.length / 2, h = s.height;
+  const box = (sx: number, sy: number, sz: number, x: number, y: number, z: number): void => {
+    parts.push(new THREE.BoxGeometry(sx, sy, sz).translate(x, y, z));
+  };
+  const floor = h * 0.22, cushion = h * 0.32, back = h * 0.72, seatZ = s.wheelBase * 0.1, wide = s.width * 0.36;
+  // Floor and the tunnel down the middle of it.
+  box(s.width * 0.9, 0.06, s.length * 0.52, 0, floor, 0);
+  box(s.width * 0.14, 0.16, s.length * 0.44, 0, floor + 0.08, 0);
+  // Dashboard across the front of the cabin, and the shelf under the rear window.
+  box(s.width * 0.86, h * 0.2, 0.34, 0, h * 0.6, l - s.length * 0.34);
+  box(s.width * 0.82, 0.08, s.length * 0.2, 0, h * 0.52, -l + s.length * 0.14);
+  // Two front seats and the bench behind them.
+  for (const x of [-1, 1]) {
+    box(wide, 0.14, 0.52, x * w * 0.44, cushion, seatZ);
+    box(wide, (back - cushion) * 1.05, 0.14, x * w * 0.44, (back + cushion) / 2, seatZ - 0.26);
+    box(wide * 0.6, 0.2, 0.12, x * w * 0.44, back + 0.14, seatZ - 0.3);
+  }
+  box(s.width * 0.8, 0.14, 0.5, 0, cushion, seatZ - 0.95);
+  box(s.width * 0.8, (back - cushion) * 0.8, 0.14, 0, (back + cushion) / 2 - 0.06, seatZ - 1.24);
+  const g = new THREE.BufferGeometry();
+  for (const name of ["position", "normal"] as const) {
+    const size = 3, all = parts.map((q) => (q.index ? q.toNonIndexed() : q).getAttribute(name).array as Float32Array), out = new Float32Array(all.reduce((n, a) => n + a.length, 0));
+    let at = 0;
+    for (const a of all) {
+      out.set(a, at);
+      at += a.length;
+    }
+    g.setAttribute(name, new THREE.BufferAttribute(out, size));
+  }
+  return g;
+}
+
 /** Skin stays skin; only the shirt takes the colour of the instance. */
 function driverMaterial(): THREE.MeshStandardMaterial {
   const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
@@ -196,6 +234,11 @@ function driverMaterial(): THREE.MeshStandardMaterial {
 }
 
 const SHIRTS = ["#2b3442", "#7a2a26", "#d6d2c6", "#3d5240", "#1a1b1e", "#5a6f86", "#8a6d49", "#43324c"];
+
+/** What the driver of this car is wearing, so whoever climbs out of it is dressed the same. */
+export function driverShirt(v: Vehicle): string {
+  return SHIRTS[Math.floor(Math.abs(v.shirt)) % SHIRTS.length];
+}
 
 /** Chrome, rubber, plastic and lamps in one material: how shiny each is comes with the vertices. */
 function trimMaterial(double = false): THREE.MeshStandardMaterial {
@@ -237,6 +280,12 @@ export class Vehicle {
   /** Which shirt the driver wears. */
   readonly shirt = Math.floor(Math.random() * 97);
   braking = false;
+  /** Headlights and tail lamps lit. */
+  heads = false;
+  /** Turn signal: −1 left, 0 off, 1 right. */
+  signal: -1 | 0 | 1 = 0;
+  /** Its own beat for the indicator flash, so the cars of the city never blink in step. */
+  signalT = Math.random();
   role: "player" | "parked" | "traffic" = "parked";
   health = 100;
   /** Seconds until a burning car goes up; 0 while it is not on fire. */
@@ -306,8 +355,94 @@ export class Vehicle {
 }
 
 /* ------------------------------------------------------------------ */
-/*  Drawing                                                            */
+/*  Lamps                                                              */
 /* ------------------------------------------------------------------ */
+
+/** Where a car's lamps are, in the car's own space. */
+export interface LampPlan {
+  /** Headlamps: left (+x) and right. */
+  head: readonly [THREE.Vector3, THREE.Vector3];
+  /** Tail lamps: left and right. */
+  tail: readonly [THREE.Vector3, THREE.Vector3];
+  /** Indicators: front left, front right, rear left, rear right. */
+  turn: readonly [THREE.Vector3, THREE.Vector3, THREE.Vector3, THREE.Vector3];
+  /** Roughly how wide one lamp is. */
+  size: number;
+}
+
+const sat = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+
+/**
+ * Of the corners of `geo` that pass `test`: their middle, and the outermost of
+ * them, for the left and the right of the car. The middle says where a lamp is;
+ * the outermost corner says where its indicator goes, which matters on the cars
+ * that carry a third brake lamp in the middle of the rear window.
+ */
+function cluster(geo: THREE.BufferGeometry, test: (x: number, y: number, z: number, r: number, g: number, b: number, rough: number) => boolean): Array<{ mid: THREE.Vector3; out: THREE.Vector3 } | null> {
+  const p = geo.getAttribute("position").array as Float32Array, c = geo.getAttribute("color").array as Float32Array, m = geo.getAttribute("aSurface").array as Float32Array;
+  const side = [[0, 0, 0, 0, 0], [0, 0, 0, 0, 0]];
+  for (let i = 0, n = p.length / 3; i < n; i++) {
+    const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2];
+    if (!test(x, y, z, c[i * 3], c[i * 3 + 1], c[i * 3 + 2], m[i * 2])) continue;
+    const s = side[x >= 0 ? 0 : 1];
+    s[0] += x;
+    s[1] += y;
+    s[2] += z;
+    s[3]++;
+    s[4] = Math.max(s[4], Math.abs(x));
+  }
+  return side.map((s) => (s[3] >= 3 ? { mid: new THREE.Vector3(s[0] / s[3], s[1] / s[3], s[2] / s[3]), out: new THREE.Vector3(s[4] * (s[0] >= 0 ? 1 : -1), s[1] / s[3], s[2] / s[3]) } : null));
+}
+
+/**
+ * Where the lamps are on one model. The tail lamps are a part of their own, so
+ * they are measured. Headlamps are picked out of the trim by their glass — bright,
+ * smooth and at the front — and on the models that hide theirs behind a cover the
+ * car's own measures say where they go instead: across the cars that do show them
+ * they sit within a few centimetres of a third of the way in from each wing, just
+ * under half the height up, and four fifths of the way to the nose.
+ */
+function lampPlan(g: CarGeo, s: CarSpec): LampPlan {
+  const L = s.length, H = s.height, W = s.width;
+  const [tl, tr] = cluster(g.tail[0], () => true);
+  const fall = (sx: number): THREE.Vector3 => new THREE.Vector3(sx * W * 0.32, H * 0.6, -L * 0.42);
+  const tailL = tl?.mid ?? fall(1), tailR = tr?.mid ?? fall(-1);
+  const [hl, hr] = cluster(g.detail[0], (_x, y, z, r, gr, b, rough) => z > L * 0.22 && y > H * 0.26 && y < H * 0.94 && 0.3 * r + 0.6 * gr + 0.1 * b > 0.5 && rough < 0.45);
+  const guess = (sx: number): THREE.Vector3 => new THREE.Vector3(sx * W * 0.36, H * 0.47, L * 0.42);
+  const headL = hl?.mid ?? guess(1), headR = hr?.mid ?? guess(-1);
+  // Indicators sit outboard of the headlamps, and at the outer end of each tail lamp.
+  const out = (p: THREE.Vector3, by: number): number => Math.sign(p.x || 1) * Math.min(W * 0.47, Math.abs(p.x) + by);
+  const back = (t: { out: THREE.Vector3 } | null, sx: number): THREE.Vector3 => (t ? new THREE.Vector3(out(t.out, W * 0.02), t.out.y, t.out.z + 0.04) : new THREE.Vector3(sx * W * 0.4, H * 0.6, -L * 0.4));
+  return {
+    head: [headL, headR],
+    tail: [tailL, tailR],
+    turn: [
+      new THREE.Vector3(out(headL, W * 0.1), headL.y - H * 0.05, headL.z - 0.05),
+      new THREE.Vector3(out(headR, W * 0.1), headR.y - H * 0.05, headR.z - 0.05),
+      back(tl, 1),
+      back(tr, -1),
+    ],
+    size: sat(W * 0.1, 0.11, 0.26),
+  };
+}
+
+/** Soft round falloff: the glow around a lamp and the pool it throws on the road. */
+function glowTexture(): THREE.DataTexture {
+  const S = 64, px = new Uint8Array(S * S * 4);
+  for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) {
+    const d = Math.min(1, Math.hypot(((i + 0.5) / S) * 2 - 1, ((j + 0.5) / S) * 2 - 1)), o = (j * S + i) * 4;
+    px[o] = px[o + 1] = px[o + 2] = 255;
+    px[o + 3] = Math.round(255 * (1 - d) ** 2.4);
+  }
+  const t = new THREE.DataTexture(px, S, S);
+  t.magFilter = t.minFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
+const AMBER_ON = new THREE.Color(3.4, 1.15, 0.06), WHITE_ON = new THREE.Color(2.6, 2.55, 2.3);
+/** How fast indicators flash, and how much of each flash the lamp is lit. */
+export const BLINK_HZ = 1.55, BLINK_DUTY = 0.46;
 
 /** Tyre width. */
 export const TYRE = 0.23;
@@ -317,9 +452,15 @@ const SEATS: Record<CarType, readonly [number, number, number]> = {
   sedan: [0.37, 0.27, 0.02], sports: [0.36, 0.25, -0.12], suv: [0.38, 0.32, 0.08], hatch: [0.36, 0.28, 0.05], pickup: [0.4, 0.32, 0.45], taxi: [0.37, 0.4, 0.02], van: [0.42, 0.68, 1.2], muscle: [0.38, 0.27, -0.2],
 };
 const _turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
+/** Middle of the driver's head in the car's own space, for anybody who has to be put there. */
+export function driverSeat(v: Vehicle, out: THREE.Vector3): THREE.Vector3 {
+  const seat = SEATS[v.spec.type];
+  return out.set(seat[0], v.spec.height - seat[1], seat[2]);
+}
 const _m = new THREE.Matrix4(), _w = new THREE.Matrix4(), _q = new THREE.Quaternion(), _qw = new THREE.Quaternion(), _e = new THREE.Euler();
 const _p = new THREE.Vector3(), _s = new THREE.Vector3(), _one = new THREE.Vector3(1, 1, 1), _c = new THREE.Color();
 const _sphere = new THREE.Sphere(new THREE.Vector3(), 3.4), _frustum = new THREE.Frustum(), _pv = new THREE.Matrix4();
+const _l = new THREE.Vector3(), _eye = new THREE.Quaternion();
 
 export class Fleet {
   readonly group = new THREE.Group();
@@ -331,6 +472,14 @@ export class Fleet {
   private readonly dark = new Set<CarModel>();
   private readonly drivers: THREE.InstancedMesh;
   private readonly contact: THREE.InstancedMesh;
+  /** Lit lamp lenses, and the glow around them and on the road. Only ever drawn alight. */
+  private readonly lenses: THREE.InstancedMesh;
+  private readonly glow: THREE.InstancedMesh;
+  /** Where each model's lamps are. */
+  private readonly plans = {} as Record<CarModel, LampPlan>;
+  /** How many lamp lenses and glows are drawn this frame. */
+  private lampN = 0;
+  private glowN = 0;
   private readonly paint: THREE.MeshStandardMaterial;
   private readonly glassMat: THREE.MeshStandardMaterial;
   private readonly clearMat: THREE.MeshStandardMaterial;
@@ -338,6 +487,9 @@ export class Fleet {
   // Through the gaps between the spokes you look at the inside of the barrel and the backs of the spokes: a wheel has to be drawn from both sides or it comes out full of holes.
   private readonly wheelMat = trimMaterial(true);
   private readonly tailMat = new THREE.MeshBasicMaterial();
+  /** Interiors knocked up for models that came without one, one per model. */
+  private readonly tubs = new Map<CarModel, THREE.BufferGeometry>();
+  private readonly tubMat = new THREE.MeshStandardMaterial({ color: 0x1b1d1f, roughness: 0.82, metalness: 0.05 });
   private readonly soot = new THREE.MeshStandardMaterial({ color: 0x141211, roughness: 0.95 });
 
   constructor(scene: THREE.Scene, low: boolean) {
@@ -374,6 +526,14 @@ export class Fleet {
       }
     }
     this.drivers = mk(driverGeometry(), driverMaterial(), CAP, false);
+    for (const t of MODELS) this.plans[t] = lampPlan(this.geos[t], CAR_SPECS[t]);
+
+    // Lamps: a bright lens where the lamp itself is lit, and a soft additive glow around it.
+    const pane = new THREE.PlaneGeometry(1, 1);
+    this.lenses = mk(pane, new THREE.MeshBasicMaterial(), CAP * 6, false);
+    this.lenses.renderOrder = 2;
+    this.glow = mk(pane, new THREE.MeshBasicMaterial({ map: glowTexture(), transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }), CAP * 10, false);
+    this.glow.renderOrder = 3;
 
     // Soft contact shadow that grounds the car even in shade.
     const W = 48, H = 96, px = new Uint8Array(W * H * 4);
@@ -414,9 +574,15 @@ export class Fleet {
     const body = new THREE.Mesh(g.body[0], paint);
     const detail = new THREE.Mesh(g.detail[0], this.detailMat);
     body.castShadow = detail.castShadow = body.receiveShadow = true;
-    const dark = this.dark.has(v.model);
+    // Three models came without an interior, so their glass is left dark — but the person
+    // driving has to be visible, so the player's own car gets a cabin knocked up for it.
+    const hollow = this.dark.has(v.model), dark = hollow && v.role !== "player";
     group.add(body, detail, new THREE.Mesh(g.glass[0], dark ? this.glassMat : this.clearMat), new THREE.Mesh(g.tail[0], tail));
-    if (!dark) group.add(new THREE.Mesh(g.cabin[0], this.detailMat));
+    if (!hollow) group.add(new THREE.Mesh(g.cabin[0], this.detailMat));
+    else if (!dark) {
+      this.tubs.set(v.model, this.tubs.get(v.model) ?? cabinGeometry(v.spec));
+      group.add(new THREE.Mesh(this.tubs.get(v.model) as THREE.BufferGeometry, this.tubMat));
+    }
     group.matrixAutoUpdate = false;
     this.group.add(group);
     v.own = { group, body, tail };
@@ -436,11 +602,69 @@ export class Fleet {
     detail.material = this.soot;
     if (cabin) cabin.material = this.soot;
     glass.material = this.soot;
+    // Fitted interiors are shared between cars, so they keep their own material.
+  }
+
+  /** A lit lamp itself, facing out of the nose (`face` 1) or the tail (−1) of the car. */
+  private lens(at: THREE.Vector3, face: number, size: number, tall: number, colour: THREE.Color): void {
+    if (this.lampN >= this.lenses.instanceMatrix.count) return;
+    _qw.setFromEuler(_e.set(0, face > 0 ? 0 : Math.PI, 0, "XYZ")).premultiply(_q);
+    _w.compose(at, _qw, _s.set(size, size * tall, 1));
+    this.lenses.setMatrixAt(this.lampN, _w);
+    this.lenses.setColorAt(this.lampN++, colour);
+  }
+
+  /** The glow around a lit lamp, turned to the eye — or `flat`, the pool it throws on the road. */
+  private halo(at: THREE.Vector3, wide: number, tall: number, colour: THREE.Color, flat: boolean, eye: THREE.Quaternion): void {
+    if (this.glowN >= this.glow.instanceMatrix.count) return;
+    if (flat) _qw.setFromEuler(_e.set(-Math.PI / 2, 0, 0, "XYZ")).premultiply(_q);
+    else _qw.copy(eye);
+    _w.compose(at, _qw, _s.set(wide, tall, 1));
+    this.glow.setMatrixAt(this.glowN, _w);
+    this.glow.setColorAt(this.glowN++, colour);
+  }
+
+  /**
+   * Everything a car lights up: the headlamps and what they throw on the road,
+   * the indicators while they flash, and the tail lamps — bright under braking.
+   * Nothing at all is drawn for a lamp that is off, so an unlit car looks exactly
+   * as it did before.
+   */
+  private lights(v: Vehicle, eye: THREE.Quaternion, time: number): void {
+    if (v.wrecked) return;
+    const plan = this.plans[v.model], size = plan.size, sp = v.spec, at = _l;
+    const flash = v.signal !== 0 && ((time * BLINK_HZ + v.signalT) % 1) < BLINK_DUTY;
+    if (!v.heads && !flash && !v.braking) return;
+    const reach = sat(sp.length / 4.7, 0.7, 1.35);
+    if (v.heads) {
+      for (const p of plan.head) {
+        this.lens(at.copy(p).applyMatrix4(_m), 1, size * 1.15, 0.62, WHITE_ON);
+        this.halo(at, size * 5.2, size * 3.4, _c.setRGB(0.5, 0.48, 0.42), false, eye);
+      }
+      // Two beams run together into one pool of light on the road ahead.
+      this.halo(at.set(0, 0.04, sp.length * 0.5 + 3.1 * reach).applyMatrix4(_m), sp.width * 2.5, 8.4 * reach, _c.setRGB(0.26, 0.25, 0.21), true, eye);
+    }
+    if (flash) {
+      const side = v.signal < 0 ? [0, 2] : [1, 3];
+      for (const i of side) {
+        const front = i < 2;
+        this.lens(at.copy(plan.turn[i]).applyMatrix4(_m), front ? 1 : -1, size * 0.92, 0.8, AMBER_ON);
+        this.halo(at, size * 4.4, size * 4.4, _c.setRGB(0.85, 0.3, 0.02), false, eye);
+      }
+    }
+    if (v.braking) {
+      for (const p of plan.tail) this.halo(at.copy(p).applyMatrix4(_m), size * 4.6, size * 3, _c.setRGB(0.8, 0.05, 0.02), false, eye);
+      // Brake lights are bright enough to redden the road right behind the car.
+      this.halo(at.set(0, 0.04, -sp.length * 0.5 - 0.5).applyMatrix4(_m), sp.width * 1.5, 2.4, _c.setRGB(0.3, 0.02, 0.01), true, eye);
+    }
   }
 
   sync(camera: THREE.PerspectiveCamera): void {
     _frustum.setFromProjectionMatrix(_pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
     for (const b of this.batches) b.n = b.w = 0;
+    this.lampN = this.glowN = 0;
+    _eye.setFromRotationMatrix(camera.matrixWorld);
+    const time = performance.now() / 1000;
     let shade = 0, heads = 0;
     for (const v of this.all) {
       const d = Math.hypot(v.x - camera.position.x, v.z - camera.position.z);
@@ -451,7 +675,8 @@ export class Fleet {
       _q.setFromEuler(_e.set(v.pitch, v.yaw, v.roll, "YXZ"));
       _m.compose(_p.set(v.x, v.y, v.z), _q, _one);
       const b = this.batches[MODELS.indexOf(v.model) * 2 + (d < 34 ? 0 : 1)];
-      const glow = v.wrecked ? 0.01 : v.braking ? 1.9 : 0.36;
+      // Tail lamps: dimly lit with the sidelights on, bright under braking.
+      const glow = v.wrecked ? 0.01 : v.braking ? 3.1 : v.heads ? 0.85 : 0.3;
       _c.setRGB(glow, glow * 0.018, glow * 0.012);
       if (v.own) {
         v.own.group.matrix.copy(_m);
@@ -478,16 +703,17 @@ export class Fleet {
         _w.compose(_p.set(left ? wx : -wx, R, front ? wz : -wz), _qw, _one).premultiply(_m);
         b.wheel.setMatrixAt(b.w++, _w);
       }
-      if (d < 34 && v.role !== "parked" && !v.wrecked && !this.dark.has(v.model) && heads < CAP) {
+      if (d < 34 && v.role !== "parked" && v.role !== "player" && !v.wrecked && !this.dark.has(v.model) && heads < CAP) {
         const seat = SEATS[v.spec.type];
         _w.makeTranslation(seat[0], v.spec.height - seat[1], seat[2]).premultiply(_m);
         this.drivers.setMatrixAt(heads, _w);
-        this.drivers.setColorAt(heads++, _c.set(SHIRTS[Math.floor(Math.abs(v.shirt)) % SHIRTS.length]));
+        this.drivers.setColorAt(heads++, _c.set(driverShirt(v)));
       }
       if (d < 160) {
         _w.compose(_p.set(0, 0.02, 0), _qw.identity(), _s.set(v.spec.width * 1.45, 1, v.spec.length * 1.2)).premultiply(_m);
         this.contact.setMatrixAt(shade++, _w);
       }
+      if (d < 190) this.lights(v, _eye, time);
     }
     const done = (m: THREE.InstancedMesh, n: number): void => {
       m.count = n;
@@ -502,5 +728,7 @@ export class Fleet {
     }
     done(this.contact, shade);
     done(this.drivers, heads);
+    done(this.lenses, this.lampN);
+    done(this.glow, this.glowN);
   }
 }
