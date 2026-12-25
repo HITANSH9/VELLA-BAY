@@ -156,6 +156,29 @@ function loadCar(type: CarModel): CarGeo {
     return g;
   };
   const geo = Object.fromEntries(Object.entries(parts).map(([k, l]) => [k, l.map(build)])) as unknown as CarGeo;
+  // A bake from before a part existed — the headlamp and indicator parts are the newest — has no
+  // entry for it at all. A browser serving a cached older file next to newer code used to die here
+  // reading `.map` of undefined, taking the whole city down. Fill what is missing with a dummy
+  // triangle: the lamp plan then finds no lamps of the model's own and draws its fallback lamps,
+  // exactly as it does for a model that never had any.
+  const dummy = (): THREE.BufferGeometry => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array([0, 0.5, 0, 0.001, 0.5, 0, 0, 0.5, 0.001]), 3));
+    g.setAttribute("normal", new THREE.BufferAttribute(new Float32Array([0, 1, 0, 0, 1, 0, 0, 1, 0]), 3));
+    g.setAttribute("color", new THREE.BufferAttribute(new Float32Array(9), 3));
+    g.setAttribute("aSurface", new THREE.BufferAttribute(new Float32Array([0.5, 0, 0.5, 0, 0.5, 0]), 2));
+    g.setIndex([0, 1, 2]);
+    return g;
+  };
+  for (const k of ["body", "glass", "detail", "cabin", "tail", "head", "turn", "wheel"] as PartName[]) {
+    const l = geo[k];
+    if (!l) geo[k] = [dummy(), dummy()];
+    else {
+      if (!l[0]) l[0] = dummy();
+      if (l[1] === undefined) l[1] = null;
+      if (!l[1] && k !== "cabin") l[1] = dummy();
+    }
+  }
   geo.turnSides = [0, 1].map((side) => geo.turn.map((g) => (g ? halfOf(g, side) : null))) as CarGeo["turnSides"];
   return geo;
 }
