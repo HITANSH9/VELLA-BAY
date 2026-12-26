@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Armory from "@/components/Armory";
 import Diner from "@/components/Diner";
+import Dealership from "@/components/Dealership";
 import GameCanvas from "@/components/GameCanvas";
 import Hud from "@/components/Hud";
 import Intro from "@/components/Intro";
@@ -203,6 +204,7 @@ export default function App() {
           {mapOpen && <WorldMap game={game} onClose={closeMap} />}
           {telemetry.shopping === "guns" && <Armory game={game} onClose={closeShop} />}
           {telemetry.shopping === "food" && <Diner game={game} onClose={closeShop} />}
+          {telemetry.shopping === "cars" && <Dealership game={game} onClose={closeShop} />}
           <WeaponWheel game={game} />
           {menuOpen && <PauseMenu
             isTouch={isTouch}

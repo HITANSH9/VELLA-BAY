@@ -8,7 +8,7 @@ import { ColliderGrid } from "./collision";
 import { buildEnvironment, type Environment } from "./environment";
 import { ChunkedGeo, WHITE, rgb, type RGB } from "./geo";
 import { buildPavements, buildStreets, buildTerrain } from "./ground";
-import { BLOCKS, BOARDWALK, CANAL, HIGHWAY, HIGHWAY_EXITS, KERB, LAKE, OUTER, PARK_PATHS, PIER, SEGMENTS, SIDEWALK, SPAWN, TOWN, blockNear, canalCut, inCanal, isRoadAt, kerbAt, HELIPADS, shopAt, type Block } from "./layout";
+import { BLOCKS, BOARDWALK, CANAL, HIGHWAY, HIGHWAY_EXITS, KERB, LAKE, OUTER, PARK_PATHS, PIER, SEGMENTS, SIDEWALK, SPAWN, TOWN, blockNear, canalCut, inCanal, isRoadAt, kerbAt, HELIPADS, VENUES, shopAt, type Block } from "./layout";
 import type { InstancePool, PoolItem } from "./pools";
 import { PropField, buildProps } from "./props";
 import { buildRaceMarks } from "./races";
@@ -648,6 +648,37 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
       group.add(booth);
       const fx = Math.sin(spot.yaw), fz = Math.cos(spot.yaw);
       letters("SPRAY · $200", spot.x + fx * 4.3, gy + 3.05, spot.z + fz * 4.3, 4.6, 0.9, spot.yaw + Math.PI);
+    }
+  }
+
+  // Sol Motors: an open showroom canopy on the Sunset Flats lot, the counter at the shop line.
+  {
+    const dv = VENUES.find((v) => v.kind === "cars");
+    if (dv) {
+      const gy = groundY(dv.x, dv.z);
+      const lot = new THREE.Group();
+      lot.position.set(dv.x, gy, dv.z);
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x2b3540, roughness: 0.5, metalness: 0.4 });
+      const postGeo = new THREE.BoxGeometry(0.3, 4.4, 0.3);
+      for (const [px, pz] of [[-6.5, -5], [6.5, -5], [-6.5, 5], [6.5, 5]] as const) {
+        const post = new THREE.Mesh(postGeo, postMat);
+        post.position.set(px, 2.2, pz);
+        post.castShadow = true;
+        lot.add(post);
+      }
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(15, 0.25, 12), new THREE.MeshStandardMaterial({ color: 0x22404f, roughness: 0.45, metalness: 0.3 }));
+      roof.position.y = 4.5;
+      roof.castShadow = true;
+      lot.add(roof);
+      const counter = new THREE.Mesh(new THREE.BoxGeometry(7, 1.1, 0.9), new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.6 }));
+      counter.position.set(0, 0.55, -2.6);
+      counter.castShadow = counter.receiveShadow = true;
+      lot.add(counter);
+      const glass = new THREE.Mesh(new THREE.BoxGeometry(13.4, 3.4, 0.08), new THREE.MeshStandardMaterial({ color: 0x9fc4cc, roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.22 }));
+      glass.position.set(0, 1.9, -5.4);
+      lot.add(glass);
+      group.add(lot);
+      letters("SOL MOTORS", dv.x, gy + 4.55, dv.z + 6.05, 12, 1.5, 0);
     }
   }
 

@@ -18,7 +18,7 @@ import { CombatSfx } from "./sfx";
 import { WATER_Y, clamp, groundY, pierSurfaceY, terrainGradient, terrainHeight } from "./terrain";
 import { TrafficSystem, dampAngle, type RoadHazard, type TrafficCar } from "./traffic";
 import { RACES, type RaceDef } from "./races";
-import { BLINK_DUTY, BLINK_HZ, CAR_SPECS, Fleet, TYRE, Vehicle, driverSeat, driverShirt, randomCar } from "./vehicles";
+import { BLINK_DUTY, BLINK_HZ, CAR_SPECS, Fleet, TYRE, Vehicle, driverSeat, driverShirt, randomCar, type CarModel } from "./vehicles";
 import { COMBO, SLOTS, WEAPONS, falloffAt, type GunId, type WeaponDef, type WeaponId, AID_PRICE, ARMOUR_PRICE, ARMOUR_SOAK, GUNS, START_CASH } from "./weapons";
 import { buildWorld, type WorldBuild } from "./world";
 
@@ -116,7 +116,7 @@ export interface Telemetry {
   armour: number;
   owned: WeaponId[];
   /** Which kind of counter the player is being served at. */
-  shopping: "guns" | "food" | null;
+  shopping: "guns" | "food" | "cars" | null;
   /** Seconds left of quicker recovery and of quicker feet, and what is being eaten. */
   fed: number;
   energy: number;
@@ -154,6 +154,8 @@ export interface MapSnapshot {
   raceStart: [number, number] | null;
   /** Every race's start line, for pins on the map. */
   raceStarts: Array<[number, number]>;
+  /** The car you own, when it is parked somewhere and not the one you are driving. */
+  mine: [number, number] | null;
   /** Rivals still on the course, for red dots. */
   raceRivals: Array<[number, number]>;
   /** The law: foot cops and hunting cruisers, for blue dots. */
@@ -214,6 +216,8 @@ interface SaveData {
   armour: number;
   owned: WeaponId[];
   mags: Partial<Record<WeaponId, { mag: number; reserve: number }>>;
+  /** The car you own: model, paint, where it was left and how much of it is left. */
+  car: { m: string; c: string; x: number; z: number; yaw: number; hp: number } | null;
 }
 
 /** Seconds a click is remembered, so a shot asked for a moment early still fires. */
@@ -458,6 +462,9 @@ export class OpenWorldGame {
   private sprayT = 0;
   /** Seconds until progress is written out again. */
   private saveT = 0;
+  /** The car you bought at Sol Motors, and its saved state until the fleet is ready to place it. */
+  private myCar: Vehicle | null = null;
+  private savedCar: SaveData["car"] = null;
   private sprayIn = false;
   private race: {
     def: RaceDef;
@@ -528,6 +535,8 @@ export class OpenWorldGame {
     const hero = new Vehicle("revuelto", "#d8560c");
     hero.place(SPAWN.carX, SPAWN.carZ, SPAWN.carYaw, 0);
     this.park(hero);
+    this.spawnSavedCar();
+    this.buildDisplayCars();
     for (const s of this.world.parkingSpots.slice(0, PARKED)) {
       const { model, color } = randomCar(Math.random);
       const v = new Vehicle(model === "taxi" ? "corolla" : model, model === "taxi" ? "#c9ccce" : color);
@@ -1122,6 +1131,95 @@ export class OpenWorldGame {
     }
     m.reserve += q.rounds;
     return { ok: true, text: `+${q.rounds} ${w.shells ? "shells" : "rounds"}` };
+  }
+
+  /** What the dealership needs to know: your cash and the car you own (with its trade-in value). */
+  dealerInfo(): { cash: number; mine: { model: CarModel; color: string; trade: number } | null } {
+    return { cash: this.cash, mine: this.ownedCar() };
+  }
+
+  ownedCar(): { model: CarModel; color: string; trade: number } | null {
+    return this.myCar ? { model: this.myCar.model, color: this.myCar.color, trade: Math.round(this.myCar.spec.price * 0.5) } : null;
+  }
+
+  /** Buy a car at Sol Motors: the old one is traded in at half its price, the new one waits out front. */
+  buyCar(model: CarModel, color: string): { ok: boolean; text: string } {
+    const spec = CAR_SPECS[model];
+    const trade = this.myCar ? Math.round(this.myCar.spec.price * 0.5) : 0;
+    const cost = spec.price - trade;
+    if (cost > this.cash) {
+      this.sfx.dry();
+      return { ok: false, text: `$${cost - this.cash} short` };
+    }
+    this.cash -= cost;
+    this.sfx.till();
+    if (this.myCar) {
+      const old = this.myCar;
+      const i = this.parked.indexOf(old);
+      if (i >= 0) this.parked.splice(i, 1);
+      this.fleet.remove(old);
+      this.myCar = null;
+    }
+    const dealer = VENUES.find((v) => v.kind === "cars");
+    const bx = (dealer?.x ?? 233) + 31, bz = (dealer?.z ?? 512) + 9;
+    const v = new Vehicle(model, color);
+    v.place(bx, bz, 0, groundY(bx, bz));
+    this.park(v);
+    this.myCar = v;
+    this.saveProgress();
+    this.say(`${spec.name} is yours · parked out front`);
+    return { ok: true, text: trade > 0 ? `Traded in · $${trade} back` : "Paid in full" };
+  }
+
+  /** A standalone car for the showroom stand, with its own geometry the stand may throw away. */
+  carPreview(model: CarModel, color: string): THREE.Group {
+    const v = new Vehicle(model, color);
+    v.role = "parked";
+    this.fleet.personalise(v);
+    const group = v.own!.group;
+    this.fleet.group.remove(group);
+    group.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      m.geometry = m.geometry.clone();
+      // The stand's lamps are not the sun: brighten a copy of each material so the paint reads.
+      const mat = m.material as THREE.MeshStandardMaterial | undefined;
+      if (mat && "color" in mat) {
+        m.material = mat.clone();
+        (m.material as THREE.MeshStandardMaterial).color.multiplyScalar(1.9);
+      }
+    });
+    return group;
+  }
+
+  private spawnSavedCar(): void {
+    const s = this.savedCar;
+    if (!s) return;
+    this.savedCar = null;
+    const v = new Vehicle(s.m as CarModel, s.c);
+    v.place(s.x, s.z, s.yaw, groundY(s.x, s.z));
+    v.health = s.hp;
+    this.park(v);
+    if (v.health <= 0.05) this.fleet.char(v);
+    this.myCar = v;
+  }
+
+  /** The cars on show at Sol Motors: dressed, but not anybody's to drive away. */
+  private buildDisplayCars(): void {
+    const dealer = VENUES.find((v) => v.kind === "cars");
+    if (!dealer) return;
+    const show: Array<[CarModel, number]> = [["corolla", -7], ["bmw", 0], ["etron", 7], ["revuelto", 14], ["crownvic", 21]];
+    for (const [model, dx] of show) {
+      const v = new Vehicle(model, (CAR_SPECS[model].paints ?? ["#111416"])[0]);
+      v.role = "parked";
+      this.fleet.personalise(v);
+      const grp = v.own?.group;
+      if (!grp) continue;
+      const x = dealer.x + dx, z = dealer.z + 9;
+      grp.position.set(x, groundY(x, z), z);
+      grp.rotation.set(0, 0, 0);
+      grp.updateMatrix();
+    }
   }
 
   private earn(amount: number, why: string): void {
@@ -2097,6 +2195,9 @@ export class OpenWorldGame {
         armour: Math.max(0, Math.min(100, Math.round(this.armour))),
         owned: [...this.owned],
         mags: Object.fromEntries(SLOTS.map((id) => [id, { mag: this.mags[id].mag, reserve: this.mags[id].reserve }])),
+        car: this.myCar
+          ? { m: this.myCar.model, c: this.myCar.color, x: this.myCar.x, z: this.myCar.z, yaw: this.myCar.yaw, hp: this.myCar.health }
+          : null,
       };
       localStorage.setItem(SAVE_KEY, JSON.stringify(data));
     } catch {
@@ -2113,6 +2214,16 @@ export class OpenWorldGame {
       if (typeof d.cash === "number" && Number.isFinite(d.cash)) this.cash = Math.max(0, Math.floor(d.cash));
       if (typeof d.armour === "number" && Number.isFinite(d.armour)) this.armour = Math.max(0, Math.min(100, d.armour));
       if (Array.isArray(d.owned)) for (const id of d.owned) if (id in WEAPONS) this.owned.add(id);
+      if (d.car && typeof d.car === "object" && d.car.m in CAR_SPECS && Number.isFinite(d.car.x) && Number.isFinite(d.car.z)) {
+        this.savedCar = {
+          m: d.car.m,
+          c: typeof d.car.c === "string" ? d.car.c : "#c9ccce",
+          x: clamp(d.car.x, -700, 700),
+          z: clamp(d.car.z, -700, 700),
+          yaw: Number.isFinite(d.car.yaw) ? d.car.yaw : 0,
+          hp: Number.isFinite(d.car.hp) ? clamp(d.car.hp, 0, 100) : 100,
+        };
+      }
       if (d.mags) {
         for (const id of SLOTS) {
           const m = d.mags[id];
@@ -3539,6 +3650,7 @@ export class OpenWorldGame {
       photo: this.photo,
       raceStart: this.raceStartOf(v ? v.x : this.pos.x, v ? v.z : this.pos.z),
       raceStarts: RACES.map((d) => [d.startX, d.startZ] as [number, number]),
+      mine: this.myCar && this.car !== this.myCar ? [this.myCar.x, this.myCar.z] : null,
       raceRivals: this.race ? this.race.rivals.filter((r) => !r.racerDone).map((r) => [r.vehicle.x, r.vehicle.z] as [number, number]) : [],
       police: [
         ...this.npcs.agents.filter((a) => a.cop && a.hp > 0).map((a) => [a.x, a.z] as [number, number]),

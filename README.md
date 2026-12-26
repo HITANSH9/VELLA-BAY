@@ -3,7 +3,8 @@
 A small open-world city in the browser, lived through a full day-night
 cycle: rain fronts roll in off the bay, street races run at marked start
 lines, and the wanted level brings cruisers after you — shake the heat at a
-SPRAY booth. Walk around, take any car you like, and see where it goes.
+SPRAY booth. Buy a car of your own at Sol Motors on the Sunset Flats lot,
+or just take any car you like, and see where it goes.
 Built with Vite, TypeScript, React and three.js.
 
 ## Running it

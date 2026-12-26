@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { OpenWorldGame } from "@/game/engine";
 import { HELIPADS, MAP_EXTENT, VENUES } from "@/game/layout";
-import { drawArrow, drawMeal, drawNorth, drawPad, drawPin, drawPistol, drawRoute, getMapFor, SEA } from "@/game/mapcanvas";
+import { drawArrow, drawCar, drawMeal, drawNorth, drawPad, drawPin, drawPistol, drawRoute, getMapFor, SEA } from "@/game/mapcanvas";
 
 /** Metres from the centre to the side of the dial. */
 const REACH = 132;
@@ -94,7 +94,7 @@ export default function Minimap({ game }: { game: OpenWorldGame }) {
       drawNorth(g, W / 2 + nx * edge, H / 2 + ny * edge, size * 0.044);
       // Gun shops and restaurants: in place when they are on the dial, and the nearest of each held at its edge.
       const pinned: Array<[number, number]> = [];
-      for (const kind of ["guns", "food"] as const) {
+      for (const kind of ["guns", "food", "cars"] as const) {
         const list = VENUES.filter((v) => v.kind === kind), far = list.map((p) => Math.hypot(p.x - s.x, p.z - s.z)), next = far.indexOf(Math.min(...far));
         list.forEach((p, i) => {
           const r = size * 0.052;
@@ -108,12 +108,16 @@ export default function Minimap({ game }: { game: OpenWorldGame }) {
             else x = hit[0] + (hit[0] > W / 2 ? -1 : 1) * r * 2.3;
           }
           if (off) pinned.push([x, y]);
-          (kind === "guns" ? drawPistol : drawMeal)(g, x, y, r, off ? 0.8 : 1);
+          (kind === "guns" ? drawPistol : kind === "food" ? drawMeal : drawCar)(g, x, y, r, off ? 0.8 : 1);
         });
       }
       if (s.raceStart) {
         const [x, y] = hold(...to(s.raceStart[0], s.raceStart[1]));
         drawPin(g, x, Math.max(y, size * 0.1), size * 0.035, now / 1000);
+      }
+      if (s.mine) {
+        const [x, y] = hold(...to(s.mine[0], s.mine[1]));
+        drawCar(g, x, y, size * 0.042, 1);
       }
       for (const [rx, rz] of s.raceStarts ?? []) {
         const [x, y] = hold(...to(rx, rz));

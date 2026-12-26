@@ -471,6 +471,32 @@ export function drawMeal(g: CanvasRenderingContext2D, x: number, y: number, s: n
   if (label) caption(g, label, x, y + s + 9 * dpr, dpr, "#ffd9cd");
 }
 
+/** Top-down car in a badge: the dealership mark, and your own car on the dial. */
+export function drawCar(g: CanvasRenderingContext2D, x: number, y: number, s: number, alpha = 1, label = "", dpr = 1): void {
+  g.save();
+  g.globalAlpha = alpha;
+  g.translate(x, y);
+  g.beginPath();
+  g.arc(0, 0, s, 0, 7);
+  g.fillStyle = "#1d3a4a";
+  g.fill();
+  g.lineWidth = Math.max(1.2, s * 0.14);
+  g.strokeStyle = "#ffd23e";
+  g.stroke();
+  const k = (s * 1.3) / 24;
+  g.scale(k, k);
+  g.translate(-12, -12);
+  g.fillStyle = "#ffe9b0";
+  g.beginPath();
+  g.roundRect(6.5, 2.5, 11, 19, 4);
+  g.fill();
+  g.fillStyle = "#1d3a4a";
+  g.fillRect(8.5, 7, 7, 3.4);
+  g.fillRect(8.5, 14, 7, 3);
+  g.restore();
+  if (label) caption(g, label, x, y + s + 9 * dpr, dpr, "#ffd894");
+}
+
 /** Helipad symbol: a ringed H. */
 export function drawPad(g: CanvasRenderingContext2D, x: number, y: number, s: number, label = "", dpr = 1): void {
   g.save();

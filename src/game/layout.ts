@@ -439,11 +439,11 @@ export const EATERY = { w: 16, d: 12, h: 4.4 } as const;
 /** Places to sit, in the room's own axes: x, z and the way the sitter faces. */
 export const SEATS: ReadonlyArray<readonly [number, number, number]> = [-6.62, 6.62].flatMap((x) => [0.3, 3.25].flatMap((z) => [[x, z - 0.8, 0], [x, z + 0.8, Math.PI]] as const));
 
-export type VenueId = "arms1" | "arms2" | "arms3" | "arms4" | "pier" | "tandoor" | "luna" | "koi";
+export type VenueId = "arms1" | "arms2" | "arms3" | "arms4" | "pier" | "tandoor" | "luna" | "koi" | "dealer";
 /** Anywhere with a counter to buy things at. `turn` 1 faces the door east instead of south. */
 export interface Venue extends ShopSite {
   id: VenueId;
-  kind: "guns" | "food";
+  kind: "guns" | "food" | "cars";
   turn: 0 | 1;
   w: number;
   d: number;
@@ -455,6 +455,7 @@ export const VENUES: readonly Venue[] = [
   eatery("tandoor", "Tandoor House", front("garage", 10)),
   eatery("luna", "Casa Luna", front("palm", 24)),
   eatery("koi", "Koi Noodle Bar", front("lot", 12)),
+  { id: "dealer", kind: "cars", name: "Sol Motors", ...front("lot", -32), turn: 0, w: 14, d: 12 },
 ];
 
 /** World position to the venue's own axes (door towards +z), and back. */

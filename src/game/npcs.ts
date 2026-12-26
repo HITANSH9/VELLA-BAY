@@ -551,7 +551,7 @@ export class NpcSystem {
         this.hiring[i] -= dt;
         if (this.hiring[i] > 0) return;
         const [x, z] = venueWorld(v, 0, SHOP.clerkZ);
-        const n = this.make("clerk", food ? `${v.name} Cook` : "Vela Arms Clerk", "clerk", "none", x, z, v.turn ? Math.PI / 2 : 0);
+        const n = this.make("clerk", v.kind === "cars" ? "Sol Motors Sales" : food ? `${v.name} Cook` : "Vela Arms Clerk", "clerk", "none", x, z, v.turn ? Math.PI / 2 : 0);
         if (!n) return;
         n.post = i;
         n.timer = 0;

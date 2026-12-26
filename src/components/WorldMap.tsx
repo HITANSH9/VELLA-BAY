@@ -2,7 +2,7 @@ import MealIcon from "@/components/MealIcon";
 import PistolIcon from "@/components/PistolIcon";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { HELIPADS, MAP_EXTENT, VENUES } from "@/game/layout";
-import { drawArrow, drawLabels, drawMeal, drawPad, drawPin, drawPistol, drawRoute, drawScale, getMapFor, SEA, type Box } from "@/game/mapcanvas";
+import { drawArrow, drawCar, drawLabels, drawMeal, drawPad, drawPin, drawPistol, drawRoute, drawScale, getMapFor, SEA, type Box } from "@/game/mapcanvas";
 import type { OpenWorldGame } from "@/game/engine";
 import { distance } from "./format";
 
@@ -154,7 +154,7 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
       }
       drawLabels(ctx, toScreen, zoom, dpr, taken);
       for (const { p, at } of pads) drawPad(ctx, ...at, 7.5 * mark, zoom > 1.6 ? p.name : "", dpr);
-      for (const { v, at } of spots) (v.kind === "guns" ? drawPistol : drawMeal)(ctx, ...at, 14 * mark, 1, named ? v.name : "", dpr);
+      for (const { v, at } of spots) (v.kind === "guns" ? drawPistol : v.kind === "food" ? drawMeal : drawCar)(ctx, ...at, 14 * mark, 1, named ? v.name : "", dpr);
       drawScale(ctx, 16 * dpr, H - 16 * dpr, zoom, dpr);
       if (snap.waypoint) {
         const [wx, wy] = toScreen(snap.waypoint.x, snap.waypoint.z);
@@ -298,8 +298,13 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
                 onClick={() => game.setWaypoint(v.x, v.z)}
                 className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors ${chosen(v) ? "bg-[#cfa6ff] text-ink" : "bg-cream/8 hover:bg-cream/15 md:bg-transparent"}`}
               >
-                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${v.kind === "guns" ? "bg-[#14110c] text-gold ring-[1.5px] ring-inset ring-gold" : "bg-[#c2412f] text-[#fff1dc]"}`}>
-                  {v.kind === "guns" ? <PistolIcon className="h-3.5 w-5" /> : <MealIcon className="h-4 w-4" />}
+                <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full ${v.kind === "guns" ? "bg-[#14110c] text-gold ring-[1.5px] ring-inset ring-gold" : v.kind === "food" ? "bg-[#c2412f] text-[#fff1dc]" : "bg-[#1d3a4a] text-[#ffd23e] ring-[1.5px] ring-inset ring-[#ffd23e]"}`}>
+                  {v.kind === "guns" ? <PistolIcon className="h-3.5 w-5" /> : v.kind === "food" ? <MealIcon className="h-4 w-4" /> : (
+                    <svg viewBox="0 0 24 24" className="h-4 w-4" fill="currentColor" aria-hidden="true">
+                      <path d="M5 17.5V9.2C5 7.4 6.3 6 8 6h8c1.7 0 3 1.4 3 3.2v8.3h-2.5v-1.8H7.5v1.8H5z" opacity=".95" />
+                      <path d="M7.6 12.6h8.8V10H7.6z" fill="#1d3a4a" />
+                    </svg>
+                  )}
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[15px] font-bold leading-tight">{v.name}</span>
