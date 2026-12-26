@@ -1,5 +1,5 @@
 import { Color } from "three";
-import { BEACH_PAD_Y, HELIPADS, HIGHWAY, PIER, SKYLINE, SUMMIT, inCanal, kerbAt } from "./layout";
+import { BEACH_PAD_Y, HELIPADS, HIGHWAY, LINKS, PIER, SKYLINE, SUMMIT, inCanal, kerbAt } from "./layout";
 
 /**
  * Vela Bay — terrain, coastline, biome colours and seeded randomness.
@@ -327,6 +327,14 @@ export function landHeight(x: number, z: number): number {
   if (top < SUMMIT.r && !(up && up.d <= SKYLINE.half + 2.5)) hills = lerp(SUMMIT.y, hills, sstep(SUMMIT.r - 10, SUMMIT.r, top));
 
   // Down into the sea west of the coast: gently where there is sand, as a cliff where there are hills.
+  // The link roads are built level with the city (their tarmac sits at y=0), so the ground
+  // under them stays level too. Without this the highway verge blend above drags the physics
+  // 0.6m under the mesh and cars sink halfway into every exit road.
+  for (const l of LINKS) {
+    const ex = l.ns ? 8 : HIGHWAY.half + 8, ez = l.ns ? HIGHWAY.half + 8 : 8;
+    const dx = Math.min(x - (l.x0 - ex), l.x1 + ex - x), dz = Math.min(z - (l.z0 - ez), l.z1 + ez - z);
+    if (Math.min(dx, dz) > -8) hills = lerp(hills, 0, clamp(Math.min(dx, dz) / 8, 0, 1));
+  }
   const cx = coastX(z);
   return SEA_FLOOR * (1 - sstep(cx - 58, cx + 24, x)) + hills * (hills > 4 ? sstep(cx - 14, cx + 12, x) : sstep(cx - 58, cx + 24, x));
 }
