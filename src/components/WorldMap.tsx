@@ -3,6 +3,7 @@ import PistolIcon from "@/components/PistolIcon";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { HELIPADS, MAP_EXTENT, VENUES } from "@/game/layout";
 import { drawArrow, drawCar, drawLabels, drawMeal, drawPad, drawPin, drawPistol, drawRoute, drawScale, getMapFor, SEA, type Box } from "@/game/mapcanvas";
+import { RACES } from "@/game/races";
 import type { OpenWorldGame } from "@/game/engine";
 import { distance } from "./format";
 
@@ -159,6 +160,14 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
       if (snap.waypoint) {
         const [wx, wy] = toScreen(snap.waypoint.x, snap.waypoint.z);
         drawPin(ctx, wx, wy, 11 * dpr, time);
+      }
+      for (const r of RACES) {
+        const [rx, ry] = toScreen(r.startX, r.startZ);
+        drawPin(ctx, rx, ry, 8 * mark, time);
+      }
+      if (snap.mine) {
+        const [mx, my] = toScreen(snap.mine[0], snap.mine[1]);
+        drawCar(ctx, mx, my, 11 * mark, 1, named ? "Your car" : "", dpr);
       }
       const [px, py] = toScreen(snap.x, snap.z);
       drawArrow(ctx, px, py, snap.heading, 9 * dpr);

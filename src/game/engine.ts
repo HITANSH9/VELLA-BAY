@@ -462,6 +462,8 @@ export class OpenWorldGame {
   private sprayT = 0;
   /** Seconds until progress is written out again. */
   private saveT = 0;
+  /** Last traffic density handed to the traffic system (it follows the light). */
+  private trafficCountSet = 62;
   /** The car you bought at Sol Motors, and its saved state until the fleet is ready to place it. */
   private myCar: Vehicle | null = null;
   private savedCar: SaveData["car"] = null;
@@ -2271,6 +2273,12 @@ export class OpenWorldGame {
     if (this.saveT <= 0) {
       this.saveT = 5;
       this.saveProgress();
+    }
+    // The city thins out after dark: full rush by day, a skeleton service at night.
+    const wantCars = Math.round(62 - 36 * this.world.env.dark);
+    if (Math.abs(wantCars - this.trafficCountSet) >= 2) {
+      this.trafficCountSet = wantCars;
+      this.traffic.setTrafficCount(wantCars);
     }
     const v = this.car, x = v ? v.x : this.pos.x, z = v ? v.z : this.pos.z;
     const hitters: Hitter[] = [], cars: Array<{ x: number; z: number; vx: number; vz: number }> = [], still: Box[] = [];

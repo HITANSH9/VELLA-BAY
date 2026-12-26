@@ -469,6 +469,11 @@ export class TrafficSystem {
    * Seed the map with active traffic, ensuring immediate two-way flow along
    * Ocean Drive and Downtown so cars are cruising past from frame one.
    */
+  /** How many cars the city keeps on the road (fewer after dark, set from the light). */
+  setTrafficCount(n: number): void {
+    this.targetCount = Math.max(16, Math.min(80, Math.round(n)));
+  }
+
   spawnInitial(count = 62, focus?: { x: number; z: number }): void {
     this.targetCount = count;
     // Small safety bubble just around the player's parked car.
@@ -532,7 +537,13 @@ export class TrafficSystem {
       if (d < 250) close++;
       else if (d > best && c.state === "edge" && !c.reserved && !c.pursuer && !c.racer && unseen(c.vehicle.x, c.vehicle.z, d)) { best = d; pick = c; }
     }
-    if (!pick || close >= 44) return;
+    if (!pick) return;
+    // After dark the city runs a skeleton service: surplus cars quietly leave the road.
+    if (this.cars.length > this.targetCount) {
+      this.fleet.remove(this.detach(pick));
+      return;
+    }
+    if (close >= 44) return;
     for (let k = 0; k < 12; k++) {
       const e = this.edges[this.cityEdgeIds[Math.floor(this.rng() * this.cityEdgeIds.length)]], d = far({ x: e.mx, z: e.mz });
       if (d < 110 || d > 240 || !unseen(e.mx, e.mz, d) || !unseen(e.mx - e.ex * 30, e.mz - e.ez * 30, d) || !unseen(e.mx + e.ex * 30, e.mz + e.ez * 30, d)) continue;
