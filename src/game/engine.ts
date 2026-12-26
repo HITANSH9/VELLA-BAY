@@ -127,7 +127,7 @@ export interface Telemetry {
   waypoint: { x: number; z: number; distance: number; label: string } | null;
   arrivedAt: number;
   /** Street race on offer or in progress: `live` once the flag drops, `pos` 0 while only on offer. */
-  race: { name: string; purse: number; pos: number; total: number; pct: number; live: boolean } | null;
+  race: { name: string; purse: number; pos: number; total: number; pct: number; live: boolean; best: number | null } | null;
 }
 
 export interface MapSnapshot {
@@ -199,6 +199,7 @@ const PARKED = 460;
 const LOOK_KEY = "vela-look";
 const SETTINGS = "vela-quality";
 const SAVE_KEY = "vela-bay-save-v1";
+const RACE_BEST_KEY = "vela-bay-race-best-v1";
 
 /** What survives between visits: the money, the armour, the guns and their ammunition. */
 interface SaveData {
@@ -439,6 +440,8 @@ export class OpenWorldGame {
   private raceOfferT = 0;
   private raceSayT = -99;
   private raceLineCache: { def: RaceDef; pts: Array<[number, number]> } | null = null;
+  /** Best winning time per race, seconds from the flag to the line. */
+  private raceBest: Record<string, number> = {};
   /** Pay'n spray: seconds held still inside a booth, and whether the car is in one. */
   private sprayT = 0;
   /** Seconds until progress is written out again. */
@@ -495,6 +498,7 @@ export class OpenWorldGame {
       /* storage may be blocked */
     }
     this.loadProgress();
+    this.loadRaceBest();
 
     this.rig = createCharacterRig();
     this.scene.add(this.rig.root);
@@ -1218,17 +1222,17 @@ export class OpenWorldGame {
   }
 
   /** What the HUD shows about the race on offer or in progress. */
-  private raceTelemetry(): { name: string; purse: number; pos: number; total: number; pct: number; live: boolean } | null {
+  private raceTelemetry(): { name: string; purse: number; pos: number; total: number; pct: number; live: boolean; best: number | null } | null {
     const pc = this.car;
     if (this.race) {
       const r = this.race;
       const pos = 1 + r.rivals.filter((c) => c.racerDone || c.racerS > r.playerS).length;
-      return { name: r.def.name, purse: r.def.purse, pos, total: r.rivals.length + 1, pct: clamp(r.playerS / r.def.path.length, 0, 1), live: this.time >= r.goT };
+      return { name: r.def.name, purse: r.def.purse, pos, total: r.rivals.length + 1, pct: clamp(r.playerS / r.def.path.length, 0, 1), live: this.time >= r.goT, best: this.raceBest[r.def.id] ?? null };
     }
     if (pc && !this.down && this.raceOfferT <= 0) {
       const def = RACES[this.raceIdx % RACES.length];
       if (Math.hypot(pc.x - def.startX, pc.z - def.startZ) < 130) {
-        return { name: def.name, purse: def.purse, pos: 0, total: def.rivals + 1, pct: 0, live: false };
+        return { name: def.name, purse: def.purse, pos: 0, total: def.rivals + 1, pct: 0, live: false, best: this.raceBest[def.id] ?? null };
       }
     }
     return null;
@@ -1291,7 +1295,14 @@ export class OpenWorldGame {
     r.awayT = Math.hypot(pc.x - at.x, pc.z - at.z) > 60 ? r.awayT + dt : 0;
     r.wreckT = pc.health <= 0 ? r.wreckT + dt : 0;
     if (r.playerDoneT && (!r.rivalDoneT || r.playerDoneT <= r.rivalDoneT)) {
-      this.earn(r.def.purse, `${r.def.name} won`);
+      const t = r.playerDoneT - r.goT;
+      const prev = this.raceBest[r.def.id];
+      const isBest = !prev || t < prev;
+      if (isBest) {
+        this.raceBest[r.def.id] = t;
+        this.saveRaceBest();
+      }
+      this.earn(r.def.purse, `${r.def.name} won in ${this.raceTimeText(t)}${isBest ? " · new best!" : ""}`);
       this.finishRace(true);
     } else if (r.rivalDoneT && (r.playerDoneT || this.time > r.rivalDoneT + 8)) {
       this.say(`${r.def.name} lost · beaten to the line`);
@@ -2016,6 +2027,34 @@ export class OpenWorldGame {
     } catch {
       /* a corrupt save loads as a fresh start */
     }
+  }
+
+  /** Race bests, kept with the rest of the player's progress. */
+  private saveRaceBest(): void {
+    try {
+      localStorage.setItem(RACE_BEST_KEY, JSON.stringify(this.raceBest));
+    } catch {
+      /* storage may be blocked */
+    }
+  }
+
+  private loadRaceBest(): void {
+    try {
+      const raw = localStorage.getItem(RACE_BEST_KEY);
+      if (!raw) return;
+      const d = JSON.parse(raw) as Record<string, unknown>;
+      for (const def of RACES) {
+        const v = d[def.id];
+        if (typeof v === "number" && Number.isFinite(v) && v > 0) this.raceBest[def.id] = v;
+      }
+    } catch {
+      /* a corrupt record loads as no bests yet */
+    }
+  }
+
+  /** A race time as m:ss.t. */
+  private raceTimeText(t: number): string {
+    return `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
   }
 
   private live(dt: number): void {

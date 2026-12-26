@@ -5,7 +5,7 @@ import WeaponArt from "@/components/WeaponArt";
 import type { OpenWorldGame, Telemetry } from "@/game/engine";
 import { WEAPONS } from "@/game/weapons";
 import CombatOverlay from "./CombatOverlay";
-import { clock, distance, money, vital } from "./format";
+import { clock, distance, money, raceTime, vital } from "./format";
 import Minimap from "./Minimap";
 
 interface HudProps {
@@ -142,7 +142,7 @@ export default function Hud({ game, telemetry: t, isTouch, onOpenMenu, onOpenMap
           <div className="hud-text mt-1 text-[13px] font-semibold tabular-nums text-amber-300/90" aria-label={`Street race ${t.race.name}`}>
             {t.race.live
               ? `${t.race.name} · ${["", "1st", "2nd", "3rd", "4th"][t.race.pos] ?? `${t.race.pos}th`} of ${t.race.total} · ${Math.round(t.race.pct * 100)}%`
-              : `${t.race.name} · $${t.race.purse} · stop at the line`}
+              : `${t.race.name} · $${t.race.purse} · stop at the line${t.race.best ? ` · best ${raceTime(t.race.best)}` : ""}`}
           </div>
         )}
         {t.wanted > 0 && !t.down && (
