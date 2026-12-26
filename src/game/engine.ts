@@ -198,6 +198,15 @@ const DRIVE_DIST = 7;
 const PARKED = 460;
 const LOOK_KEY = "vela-look";
 const SETTINGS = "vela-quality";
+const SAVE_KEY = "vela-bay-save-v1";
+
+/** What survives between visits: the money, the armour, the guns and their ammunition. */
+interface SaveData {
+  cash: number;
+  armour: number;
+  owned: WeaponId[];
+  mags: Partial<Record<WeaponId, { mag: number; reserve: number }>>;
+}
 
 /** Seconds a click is remembered, so a shot asked for a moment early still fires. */
 const BUFFER = 0.16;
@@ -432,6 +441,8 @@ export class OpenWorldGame {
   private raceLineCache: { def: RaceDef; pts: Array<[number, number]> } | null = null;
   /** Pay'n spray: seconds held still inside a booth, and whether the car is in one. */
   private sprayT = 0;
+  /** Seconds until progress is written out again. */
+  private saveT = 0;
   private sprayIn = false;
   private race: {
     def: RaceDef;
@@ -483,6 +494,7 @@ export class OpenWorldGame {
     } catch {
       /* storage may be blocked */
     }
+    this.loadProgress();
 
     this.rig = createCharacterRig();
     this.scene.add(this.rig.root);
@@ -1968,7 +1980,50 @@ export class OpenWorldGame {
   /*  City life                                                        */
   /* ================================================================ */
 
+  /** Write the player's progress out: cash, armour, guns and ammunition. */
+  private saveProgress(): void {
+    try {
+      const data: SaveData = {
+        cash: Math.max(0, Math.floor(this.cash)),
+        armour: Math.max(0, Math.min(100, Math.round(this.armour))),
+        owned: [...this.owned],
+        mags: Object.fromEntries(SLOTS.map((id) => [id, { mag: this.mags[id].mag, reserve: this.mags[id].reserve }])),
+      };
+      localStorage.setItem(SAVE_KEY, JSON.stringify(data));
+    } catch {
+      /* storage may be blocked: carry on unsaved */
+    }
+  }
+
+  /** Read it back. Anything malformed simply leaves the fresh-start defaults in place. */
+  private loadProgress(): void {
+    try {
+      const raw = localStorage.getItem(SAVE_KEY);
+      if (!raw) return;
+      const d = JSON.parse(raw) as Partial<SaveData>;
+      if (typeof d.cash === "number" && Number.isFinite(d.cash)) this.cash = Math.max(0, Math.floor(d.cash));
+      if (typeof d.armour === "number" && Number.isFinite(d.armour)) this.armour = Math.max(0, Math.min(100, d.armour));
+      if (Array.isArray(d.owned)) for (const id of d.owned) if (id in WEAPONS) this.owned.add(id);
+      if (d.mags) {
+        for (const id of SLOTS) {
+          const m = d.mags[id];
+          if (m && Number.isFinite(m.mag) && Number.isFinite(m.reserve)) {
+            this.mags[id].mag = Math.max(0, Math.floor(m.mag));
+            this.mags[id].reserve = Math.max(0, Math.floor(m.reserve));
+          }
+        }
+      }
+    } catch {
+      /* a corrupt save loads as a fresh start */
+    }
+  }
+
   private live(dt: number): void {
+    this.saveT -= dt;
+    if (this.saveT <= 0) {
+      this.saveT = 5;
+      this.saveProgress();
+    }
     const v = this.car, x = v ? v.x : this.pos.x, z = v ? v.z : this.pos.z;
     const hitters: Hitter[] = [], cars: Array<{ x: number; z: number; vx: number; vz: number }> = [], still: Box[] = [];
     const rest = (q: Vehicle): void => {
