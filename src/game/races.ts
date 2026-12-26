@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { HIGHWAY, RoadPath, XS, ZS } from "./layout";
+import { HIGHWAY, SKYLINE, RoadPath, XS, ZS } from "./layout";
 import { groundY } from "./terrain";
 
 /**
@@ -30,12 +30,31 @@ function race(id: string, name: string, purse: number, rivals: number, rivalSpee
   return { id, name, purse, rivals, rivalSpeed, path, startX: at0.x, startZ: at0.z };
 }
 
+/** The coast highway from Ocean Drive, then the hairpins up Skyline Road to the observatory. */
+function summitRun(): RoadPath {
+  const pts: Array<[number, number]> = [];
+  const sJ = HIGHWAY.near(-180, -352)?.s ?? 0;
+  for (let s = 0; s < sJ; s += 24) {
+    const p = HIGHWAY.at(s);
+    pts.push([p.x, p.z]);
+  }
+  pts.push([-180, -352]);
+  for (let s = 12; s < SKYLINE.length; s += 12) {
+    const p = SKYLINE.at(s);
+    pts.push([p.x, p.z]);
+  }
+  const end = SKYLINE.at(SKYLINE.length);
+  pts.push([end.x, end.z]);
+  return new RoadPath(pts, 5);
+}
+
 export const RACES: RaceDef[] = [
   race("boardwalk", "Boardwalk Blitz", 400, 1, 27, lap(0, 1, 2, 5)),
   race("downtown", "Downtown Dash", 750, 2, 29, lap(3, 1, 5, 5)),
   race("canal", "Canal Circuit", 1300, 3, 30, lap(4, 2, 8, 6)),
   race("coast", "Coast Loop", 3000, 3, 31, HIGHWAY),
   race("southside", "Southside Circuit", 1800, 3, 30, lap(0, 6, 3, 8)),
+  race("summit", "Summit Run", 1600, 2, 25, summitRun()),
 ];
 
 /** Checkered strips painted across the road at every race's start line (and the highway finish). */
