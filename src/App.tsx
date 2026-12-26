@@ -30,6 +30,7 @@ const INITIAL_TELEMETRY: Telemetry = {
   headlights: false,
     clock: "16:42",
     wet: 0,
+    race: null,
   indicator: 0,
   indicatorLit: false,
   brakeLights: false,

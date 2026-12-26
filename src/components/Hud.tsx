@@ -138,6 +138,13 @@ export default function Hud({ game, telemetry: t, isTouch, onOpenMenu, onOpenMap
       <div className={`absolute flex flex-col items-end ${isTouch ? "right-[4.4rem] top-3" : "right-6 top-5"}`}>
         <div className={`hud-text font-display leading-none tabular-nums text-[#9be08f] ${isTouch ? "text-[24px]" : "text-[34px]"}`}>{money(t.cash)}</div>
         <div className="hud-text mt-1 text-[13px] font-semibold tabular-nums text-cream/70" aria-label={`Time ${t.clock}`}>{t.clock}{t.wet > 0.25 && <span className="text-sky-200/80"> · rain</span>}</div>
+        {t.race && (
+          <div className="hud-text mt-1 text-[13px] font-semibold tabular-nums text-amber-300/90" aria-label={`Street race ${t.race.name}`}>
+            {t.race.live
+              ? `${t.race.name} · ${["", "1st", "2nd", "3rd", "4th"][t.race.pos] ?? `${t.race.pos}th`} of ${t.race.total} · ${Math.round(t.race.pct * 100)}%`
+              : `${t.race.name} · $${t.race.purse} · stop at the line`}
+          </div>
+        )}
         {t.wanted > 0 && !t.down && (
           <div className="mt-2 flex" role="status" aria-label={`Wanted level ${t.wanted} of 5`}>
             {[1, 2, 3, 4, 5].map((n) => (

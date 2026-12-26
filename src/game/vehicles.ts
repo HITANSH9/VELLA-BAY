@@ -380,7 +380,11 @@ export class Vehicle {
   own: { group: THREE.Group; body: THREE.Mesh; tail: THREE.MeshBasicMaterial; head: THREE.MeshBasicMaterial; turn: [THREE.MeshBasicMaterial, THREE.MeshBasicMaterial] } | null = null;
   private crushed: Float32Array | null = null;
 
-  constructor(readonly model: CarModel, readonly color: string) {
+  /** Repaintable: a car borrowed for a street race wears racing colours. */
+  color: string;
+
+  constructor(readonly model: CarModel, color: string) {
+    this.color = color;
     this.spec = CAR_SPECS[model];
     this.name = this.spec.name;
   }

@@ -6,7 +6,7 @@ import { FIST, SEATED_HEAD, animateCharacter, createCharacterRig, poseDriving, t
 import { stepCar } from "./driving";
 import { EffectsSystem, type SkidEnd } from "./effects";
 import { HAZE } from "./environment";
-import { PIER, SPAWN, blockNear, districtAt, isPark, streetAt, WORLD_BOUNDS, isFirmAt, isRoadAt, SHOP, VENUES, shopAt, venueLocal, type VenueId } from "./layout";
+import { PIER, SPAWN, blockNear, districtAt, isPark, streetAt, WORLD_BOUNDS, isFirmAt, isRoadAt, SHOP, VENUES, shopAt, venueLocal, type VenueId, type RoadPath } from "./layout";
 import { dishGeometry, dishMaterial, sliceGeometry } from "./dishes";
 import { EATERIES, ENERGY_MAX, ENERGY_PACE, FED_MAX, MEAL, RECOVER, type Dish, type DishId } from "./food";
 import { setMapFootprints } from "./mapcanvas";
@@ -17,6 +17,7 @@ import { findRoute, type RouteResult } from "./routing";
 import { CombatSfx } from "./sfx";
 import { WATER_Y, clamp, groundY, pierSurfaceY, terrainGradient, terrainHeight } from "./terrain";
 import { TrafficSystem, dampAngle, type RoadHazard, type TrafficCar } from "./traffic";
+import { RACES, type RaceDef } from "./races";
 import { BLINK_DUTY, BLINK_HZ, CAR_SPECS, Fleet, TYRE, Vehicle, driverSeat, driverShirt, randomCar } from "./vehicles";
 import { COMBO, SLOTS, WEAPONS, falloffAt, type GunId, type WeaponDef, type WeaponId, AID_PRICE, ARMOUR_PRICE, ARMOUR_SOAK, GUNS, START_CASH } from "./weapons";
 import { buildWorld, type WorldBuild } from "./world";
@@ -125,6 +126,8 @@ export interface Telemetry {
   feed: FeedItem[];
   waypoint: { x: number; z: number; distance: number; label: string } | null;
   arrivedAt: number;
+  /** Street race on offer or in progress: `live` once the flag drops, `pos` 0 while only on offer. */
+  race: { name: string; purse: number; pos: number; total: number; pct: number; live: boolean } | null;
 }
 
 export interface MapSnapshot {
@@ -409,6 +412,22 @@ export class OpenWorldGame {
   private pursueGrace = 0;
   private pursueSpawnT = 0;
   private nearestPursuer = Infinity;
+  /** Street racing: the next race on the board, the one in progress, and the bookkeeping. */
+  private raceIdx = 0;
+  private raceOfferT = 0;
+  private raceSayT = -99;
+  private race: {
+    def: RaceDef;
+    rivals: TrafficCar[];
+    goT: number;
+    playerIdx: number;
+    playerS: number;
+    awayT: number;
+    wreckT: number;
+    shownT: number;
+    rivalDoneT: number;
+    playerDoneT: number;
+  } | null = null;
   private sirenOsc: OscillatorNode | null = null;
   private sirenGain: GainNode | null = null;
   private readonly driven: DriveState = { type: "sedan", maxSpeed: 36, speed: 0, pedal: 0, reverse: false, squeal: 0, spin: false, firm: true, alive: true };
@@ -1052,6 +1071,154 @@ export class OpenWorldGame {
     this.cash += amount;
     this.say(`${why} · +$${amount}`);
     this.sfx.pickup();
+  }
+
+  /** Line a street race up: rivals are recruited from traffic and put behind the start line. */
+  private startRace(def: RaceDef): void {
+    this.endRace();
+    const pc = this.car;
+    if (!pc) return;
+    const rivals: TrafficCar[] = [];
+    for (let i = 0; i < def.rivals; i++) {
+      const car = this.traffic.spawnRacer(def.startX, def.startZ, pc.x, pc.z);
+      if (car) rivals.push(car);
+    }
+    if (!rivals.length) {
+      this.say("No rivals to race. Try the next one along.");
+      this.raceOfferT = 25;
+      return;
+    }
+    const slots = [-2.0, -0.4, -3.8, -1.2];
+    rivals.forEach((car, i) => {
+      this.traffic.placeOnPath(car, def.path, -3 - Math.floor(i / 2) * 6, slots[i % slots.length]);
+      car.racerTop = 0;
+    });
+    // Where the player stands on the course, for progress tracking. The tail of a
+    // looped course is the same place as its head, so it is left out of the search.
+    let idx = 1, bd = Infinity;
+    const pts = def.path.pts;
+    for (let i = 1; i < pts.length - 6; i++) {
+      const d = (pts[i].x - pc.x) ** 2 + (pts[i].z - pc.z) ** 2;
+      if (d < bd) { bd = d; idx = i; }
+    }
+    this.race = {
+      def, rivals, goT: this.time + 3.2, playerIdx: idx, playerS: pts[idx].s,
+      awayT: 0, wreckT: 0, shownT: -1, rivalDoneT: 0, playerDoneT: 0,
+    };
+    this.say(`${def.name} · $${def.purse} to the winner`);
+  }
+
+  /** Stand a race down: every rival goes back to being an ordinary driver. */
+  private endRace(): void {
+    if (!this.race) return;
+    for (const r of this.race.rivals) this.traffic.endRacer(r);
+    this.race = null;
+  }
+
+  /** Close a race out and move the board on to the next one. */
+  private finishRace(won: boolean): void {
+    this.endRace();
+    this.raceIdx++;
+    this.raceOfferT = won ? 30 : 15;
+  }
+
+  /** Player progress along a course, searched in a window so a looped course never jumps a lap. */
+  private raceProgressS(path: RoadPath, idx: number, x: number, z: number): { idx: number; s: number } {
+    const pts = path.pts;
+    let best = idx, bd = Infinity;
+    for (let i = Math.max(1, idx - 8); i <= Math.min(pts.length - 1, idx + 70); i++) {
+      const pt = pts[i], d = (pt.x - x) ** 2 + (pt.z - z) ** 2;
+      if (d < bd) { bd = d; best = i; }
+    }
+    const a = pts[best - 1], b = pts[best];
+    const dx = b.x - a.x, dz = b.z - a.z;
+    const t = clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+    return { idx: best, s: a.s + (b.s - a.s) * t };
+  }
+
+  /** What the HUD shows about the race on offer or in progress. */
+  private raceTelemetry(): { name: string; purse: number; pos: number; total: number; pct: number; live: boolean } | null {
+    const pc = this.car;
+    if (this.race) {
+      const r = this.race;
+      const pos = 1 + r.rivals.filter((c) => c.racerDone || c.racerS > r.playerS).length;
+      return { name: r.def.name, purse: r.def.purse, pos, total: r.rivals.length + 1, pct: clamp(r.playerS / r.def.path.length, 0, 1), live: this.time >= r.goT };
+    }
+    if (pc && !this.down && this.raceOfferT <= 0) {
+      const def = RACES[this.raceIdx % RACES.length];
+      if (Math.hypot(pc.x - def.startX, pc.z - def.startZ) < 130) {
+        return { name: def.name, purse: def.purse, pos: 0, total: def.rivals + 1, pct: 0, live: false };
+      }
+    }
+    return null;
+  }
+
+  /** Street races: stop at a start line to line up; first to the finish takes the purse. */
+  private raceDirector(dt: number): void {
+    this.raceOfferT -= dt;
+    const pc = this.car;
+    const def = RACES[this.raceIdx % RACES.length];
+    if (!this.race) {
+      if (pc && !this.down && this.raceOfferT <= 0) {
+        const dStart = Math.hypot(pc.x - def.startX, pc.z - def.startZ);
+        const sp = Math.hypot(pc.vx, pc.vz);
+        if (dStart < 26 && sp < 2.5) this.startRace(def);
+        else if (dStart < 90 && sp < 9 && this.time - this.raceSayT > 24) {
+          this.raceSayT = this.time;
+          this.say(`Street race: ${def.name} · $${def.purse} — stop at the line`);
+        }
+      }
+      return;
+    }
+    const r = this.race;
+    if (!pc) {
+      this.say("Race lost · you bailed out");
+      this.finishRace(false);
+      return;
+    }
+    // The countdown: rivals sit on the line, and driving off calls it off.
+    const left = r.goT - this.time;
+    if (left > 0) {
+      const shown = Math.ceil(left);
+      if (shown !== r.shownT) {
+        r.shownT = shown;
+        this.say(shown > 1 ? `${r.def.name} · ${shown}` : `${r.def.name} · GO!`);
+      }
+      if (Math.hypot(pc.x - r.def.startX, pc.z - r.def.startZ) > 170) {
+        this.say("Race aborted · you drove off");
+        this.finishRace(false);
+      }
+      return;
+    }
+    // The rivals' pace is banded to yours, so the race is always winnable and losable.
+    for (const c of r.rivals) {
+      const gap = r.playerS - c.racerS;
+      c.racerTop = c.racerDone ? 0 : clamp(r.def.rivalSpeed + gap * 0.035, r.def.rivalSpeed - 4, r.def.rivalSpeed + 5);
+    }
+    const pr = this.raceProgressS(r.def.path, r.playerIdx, pc.x, pc.z);
+    r.playerIdx = pr.idx;
+    r.playerS = pr.s;
+    if (!r.playerDoneT && pr.s >= r.def.path.length - 6) r.playerDoneT = this.time;
+    if (!r.rivalDoneT && r.rivals.some((c) => c.racerDone)) r.rivalDoneT = this.time;
+    const at = r.def.path.at(clamp(pr.s, 0, r.def.path.length));
+    r.awayT = Math.hypot(pc.x - at.x, pc.z - at.z) > 60 ? r.awayT + dt : 0;
+    r.wreckT = pc.health <= 0 ? r.wreckT + dt : 0;
+    if (r.playerDoneT && (!r.rivalDoneT || r.playerDoneT <= r.rivalDoneT)) {
+      this.earn(r.def.purse, `${r.def.name} won`);
+      this.finishRace(true);
+    } else if (r.rivalDoneT && (r.playerDoneT || this.time > r.rivalDoneT + 8)) {
+      this.say(`${r.def.name} lost · beaten to the line`);
+      this.finishRace(false);
+    } else if (r.awayT > 6) {
+      this.say("Race lost · you left the course");
+      this.finishRace(false);
+    } else if (r.wreckT > 6) {
+      this.say("Race lost · your car is wrecked");
+      this.finishRace(false);
+    } else if (this.time - r.goT > 420) {
+      this.say(`${r.def.name} called off`);
+      this.finishRace(false);
+    }
   }
 
   setWaypoint(x: number, z: number): void {
@@ -1841,6 +2008,7 @@ export class OpenWorldGame {
         this.sirenGain.gain.setTargetAtTime(on ? Math.max(0, 1 - this.nearestPursuer / 240) * 0.045 : 0, tt, 0.25);
       }
     }
+    this.raceDirector(dt);
     this.traffic.update(dt, { x, z }, this.hazards);
     // Cruisers strobe their indicators at the city while the own-mesh lamps flash red and blue up close.
     {
@@ -2033,6 +2201,8 @@ export class OpenWorldGame {
     this.heat = 0;
     this.wanted = 0;
     this.crimeAge = 99;
+    this.endRace();
+    this.raceOfferT = 20;
     this.healthFlash = this.flinch = this.bloom = 0;
     this.reloadT = 0;
     this.wounds.length = 0;
@@ -2900,6 +3070,7 @@ export class OpenWorldGame {
       feed: this.feed.filter((f) => now - f.at < 4200),
       waypoint: this.waypoint ? { ...this.waypoint, distance: this.route ? this.route.length : 0, label: this.locationAt(this.waypoint.x, this.waypoint.z) } : null,
       arrivedAt: this.arrivedAt,
+      race: this.raceTelemetry(),
     };
   }
 

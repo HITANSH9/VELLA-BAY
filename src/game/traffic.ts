@@ -115,6 +115,9 @@ interface TurnCurve {
   speedCap: number;
 }
 
+/** Loud paint for the cars that race the player. */
+const RACER_PAINTS = ["#c22e3e", "#2456c8", "#e08a1e", "#1e9e5a", "#7a3ec9", "#d6336c"];
+
 export class TrafficCar {
   vehicle: Vehicle;
   edge: TrafficEdge;
@@ -148,6 +151,21 @@ export class TrafficCar {
   huntT = 0;
   /** Seconds queued behind somebody, when a pursuer starts looking for a way past. */
   pullT = 0;
+  /** Street-race mode: running a course instead of the graph. */
+  racer = false;
+  racerPath: RoadPath | null = null;
+  racerS = 0;
+  racerDone = false;
+  /** Top speed the race director allows this car, m/s. */
+  racerTop = 30;
+  /** Sideways offset from the course centre line (right positive), its target, and its grid slot. */
+  racerLat = 0;
+  racerLatTo = 0;
+  racerSlot = 0;
+  /** Seconds held up while racing, when the way past opens up a little. */
+  racerStuckT = 0;
+  /** Latched once held too long: creep past instead of losing the race to a jam. */
+  racerCreep = false;
   /** The roof lightbar's two lenses, flashed alternately while hunting. */
   barMats: [THREE.MeshBasicMaterial, THREE.MeshBasicMaterial] | null = null;
   /** Seconds before they notice the light has gone green. NaN until they have stopped at a red one. */
@@ -512,7 +530,7 @@ export class TrafficSystem {
     for (const c of this.cars) {
       const d = far(c.vehicle);
       if (d < 250) close++;
-      else if (d > best && c.state === "edge" && !c.reserved && !c.pursuer && unseen(c.vehicle.x, c.vehicle.z, d)) { best = d; pick = c; }
+      else if (d > best && c.state === "edge" && !c.reserved && !c.pursuer && !c.racer && unseen(c.vehicle.x, c.vehicle.z, d)) { best = d; pick = c; }
     }
     if (!pick || close >= 44) return;
     for (let k = 0; k < 12; k++) {
@@ -585,6 +603,101 @@ export class TrafficSystem {
     return this.detach(car);
   }
 
+  /**
+   * A traffic car standing by to race: repainted loud, graph duties released.
+   * The caller puts it on the course with `placeOnPath`. Stays out of sight of
+   * the player until then, so nobody watches a car change colour.
+   */
+  spawnRacer(x: number, z: number, awayX: number, awayZ: number): TrafficCar | null {
+    let best: TrafficCar | null = null, bd = Infinity;
+    for (const c of this.cars) {
+      if (c.pursuer || c.racer || c.block || c.state !== "edge" || c.vehicle.wrecked) continue;
+      if (Math.hypot(c.vehicle.x - awayX, c.vehicle.z - awayZ) < 90) continue;
+      const d = Math.hypot(c.vehicle.x - x, c.vehicle.z - z);
+      if (d < bd) { bd = d; best = c; }
+    }
+    if (!best) return null;
+    this.releaseReservation(best);
+    best.turn = null;
+    best.plannedNext = null;
+    best.state = "edge";
+    best.doze = Number.NaN;
+    best.off = 0;
+    best.offTo = 0;
+    const paint = RACER_PAINTS[(Math.random() * RACER_PAINTS.length) | 0];
+    best.vehicle.color = paint;
+    if (best.vehicle.own) (best.vehicle.own.body.material as THREE.MeshStandardMaterial).color.set(paint);
+    return best;
+  }
+
+  /** Put a car on a race course at `s` metres and `lat` metres right of the centre line, at a standstill. */
+  placeOnPath(car: TrafficCar, path: RoadPath, s: number, lat: number): void {
+    car.racer = true;
+    car.racerPath = path;
+    car.racerS = s;
+    car.racerDone = false;
+    car.racerLat = lat;
+    car.racerLatTo = lat;
+    car.racerSlot = lat;
+    car.speed = 0;
+    car.idle = 0;
+    car.racerStuckT = 0;
+    car.racerCreep = false;
+    const at = path.at(Math.min(path.length, s)); // negative s extrapolates behind the line
+    const v = car.vehicle;
+    v.x = at.x - at.dz * lat;
+    v.z = at.z + at.dx * lat;
+    v.y = at.y;
+    v.yaw = Math.atan2(at.dx, at.dz);
+    car.yaw = v.yaw;
+    v.pitch = 0;
+    v.roll = 0;
+    v.speed = 0;
+    v.signal = 0;
+    v.braking = true;
+    this.syncEdge(car);
+  }
+
+  /** Hand a racing car back to ordinary traffic duty. */
+  endRacer(car: TrafficCar): void {
+    car.racer = false;
+    car.racerPath = null;
+    car.racerDone = false;
+    car.racerS = 0;
+    car.racerLat = 0;
+    car.racerLatTo = 0;
+    car.racerSlot = 0;
+    car.racerStuckT = 0;
+    car.racerCreep = false;
+    car.off = 0;
+    car.offTo = 0;
+    car.doze = Number.NaN;
+    car.halted = false;
+    car.state = "edge";
+    car.turn = null;
+    car.plannedNext = null;
+    this.releaseReservation(car);
+    car.speed = Math.max(car.speed, 4);
+    this.syncEdge(car);
+  }
+
+  /** Keep a racing car's graph position honest, so ordinary drivers see it coming. */
+  private syncEdge(car: TrafficCar): void {
+    const v = car.vehicle;
+    let best: TrafficEdge | null = null, bd = Infinity, bs = 0;
+    for (const e of this.edges) {
+      const dx = e.x1 - e.x0, dz = e.z1 - e.z0, l2 = dx * dx + dz * dz || 1;
+      const t = clamp(((v.x - e.x0) * dx + (v.z - e.z0) * dz) / l2, 0, 1);
+      const px = e.x0 + dx * t - v.x, pz = e.z0 + dz * t - v.z;
+      const d2 = px * px + pz * pz;
+      if (d2 < bd) { bd = d2; best = e; bs = e.sMin + t * (e.sMax - e.sMin); }
+    }
+    if (best) {
+      car.edge = best;
+      car.s = bs;
+    }
+  }
+
   /** Remove a car from simulation control but keep its visual group alive. */
   detach(car: TrafficCar): Vehicle {
     this.releaseReservation(car);
@@ -644,7 +757,8 @@ export class TrafficSystem {
       const was = car.speed;
       car.block = null;
       const near = hazards.filter((h) => Math.abs(h.x - car.vehicle.x) < 38 && Math.abs(h.z - car.vehicle.z) < 38);
-      if (car.state === "edge") this.updateOnEdge(car, dt, near);
+      if (car.racer) this.updateRacer(car, dt, near);
+      else if (car.state === "edge") this.updateOnEdge(car, dt, near);
       else this.updateTurn(car, dt, near);
       const v = car.vehicle;
       v.pitch = v.roll = v.y = 0;
@@ -655,7 +769,7 @@ export class TrafficSystem {
       if (Math.abs(v.x - avoid.x) < 150 && Math.abs(v.z - avoid.z) < 150) this.grumble(car, was, dt);
     }
     // A knot of cars that cannot untangle itself is cleared once the player is well away from it.
-    const jam = this.cars.find((c) => c.idle > 45 && Math.hypot(c.vehicle.x - avoid.x, c.vehicle.z - avoid.z) > 150);
+    const jam = this.cars.find((c) => !c.racer && c.idle > 45 && Math.hypot(c.vehicle.x - avoid.x, c.vehicle.z - avoid.z) > 150);
     if (jam) this.fleet.remove(this.detach(jam));
   }
 
@@ -966,6 +1080,93 @@ export class TrafficSystem {
     const rate = Math.sign(d) * Math.min(slope, Math.abs(d) * 0.9 + 0.04);
     car.off += clamp(rate * car.speed * dt, -Math.abs(d), Math.abs(d));
     return car.speed > 0.05 ? Math.atan(rate) : 0;
+  }
+
+  /** A car racing a course: flat out, corners braked for, traffic driven around. */
+  private updateRacer(car: TrafficCar, dt: number, hazards: readonly RoadHazard[]): void {
+    const path = car.racerPath;
+    if (!path) { car.racer = false; return; }
+    const v = car.vehicle;
+    if (car.racerS >= path.length) car.racerDone = true;
+    const done = car.racerDone;
+    let target = v.wrecked || v.health <= 0 || done ? 0 : car.racerTop;
+
+    // Brake for the bend ahead: compare the road now with where it points a moment on.
+    if (!done) {
+      const here = path.at(Math.max(0, car.racerS));
+      const soon = path.at(Math.min(path.length, car.racerS + 12 + car.speed * 0.85));
+      const bend = Math.acos(clamp(here.dx * soon.dx + here.dz * soon.dz, -1, 1));
+      if (bend > 0.12) target = Math.min(target, Math.max(11, 33 - bend * 26));
+    }
+
+    // Whatever is ahead in the world — cars, people, the player — is treated the same way.
+    const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
+    const rx = -fz, rz = fx;
+    const hlC = v.spec.length / 2, hwC = v.spec.width / 2;
+    const reach = 15 + car.speed * 0.7;
+    const blocks: Array<{ g: number; rel: number; eW: number }> = [];
+    const sight = (ox: number, oz: number, halfL: number, halfW: number, oyaw: number): void => {
+      const dx = ox - v.x, dz = oz - v.z;
+      const fwd = dx * fx + dz * fz, rel = dx * rx + dz * rz;
+      const cy = Math.abs(Math.cos(oyaw - v.yaw)), sy = Math.abs(Math.sin(oyaw - v.yaw));
+      const eL = halfL * cy + halfW * sy, eW = halfL * sy + halfW * cy;
+      if (fwd < -eL - 2 || fwd > reach + eL || Math.abs(rel) > hwC + eW + 0.3) return;
+      blocks.push({ g: fwd - eL - hlC, rel, eW });
+    };
+    for (const o of this.cars) {
+      if (o !== car) sight(o.vehicle.x, o.vehicle.z, o.vehicle.spec.length / 2, o.vehicle.spec.width / 2, o.vehicle.yaw);
+    }
+    for (const h of hazards) {
+      if (h.hl !== undefined && h.hw !== undefined) sight(h.x, h.z, h.hl, h.hw, h.yaw ?? v.yaw);
+      else sight(h.x, h.z, h.radius, h.radius, v.yaw);
+    }
+    blocks.sort((a, b) => a.g - b.g);
+
+    let steerLat: number | null = null;
+    if (blocks.length) {
+      const b = blocks[0];
+      if (b.g < 16) target = Math.min(target, b.g > 1.2 ? Math.sqrt(2 * 5 * Math.max(0, b.g - 1.2)) : 0);
+      // Steer round the nearest thing actually in the way, keeping to the road.
+      if (b.g < 18 && Math.abs(b.rel) < hwC + b.eW + 0.4) {
+        const maxLat = car.racerStuckT > 2.5 || car.racerCreep ? 6.6 : 5.2;
+        const need = hwC + b.eW + 0.9;
+        const opts = [b.rel - need, b.rel + need]
+          .map((rel) => car.racerLat + rel)
+          .filter((lat) => Math.abs(lat) <= maxLat && blocks.every((o) => o === b || Math.abs(lat - (car.racerLat + o.rel)) > hwC + o.eW + 0.25))
+          .sort((a, c) => Math.abs(a - car.racerSlot) - Math.abs(c - car.racerSlot));
+        if (opts.length) steerLat = opts[0];
+      }
+    }
+
+    // Sidle back to the slot when the road ahead is clear.
+    car.racerLatTo = clamp(steerLat ?? car.racerSlot, -5.4, 5.4);
+    const dLat = car.racerLatTo - car.racerLat;
+    const latRate = clamp(dLat * 2.2, -3.4, 3.4) * clamp(car.speed / 5, 0, 1);
+    car.racerLat = clamp(car.racerLat + clamp(latRate * dt, -Math.abs(dLat), Math.abs(dLat)), -5.4, 5.4);
+
+    // Held up too long behind something that will not move: creep past it instead
+    // of losing the race to it. Latched, so creeping does not reset its own timer.
+    if (!car.racerCreep) car.racerStuckT = !done && car.racerTop > 0 && car.speed < 0.6 && target < 0.6 ? car.racerStuckT + dt : 0;
+    if (car.racerStuckT > 4) car.racerCreep = true;
+    if (car.racerCreep && (done || car.speed > 6)) { car.racerCreep = false; car.racerStuckT = 0; }
+    if (car.racerCreep && !v.wrecked && v.health > 0) target = Math.max(target, 3.5);
+
+    car.slowing = target < car.speed - 0.5 || (target === 0 && car.speed > 0.4);
+    car.speed += clamp(target - car.speed, -9.5 * dt, 5.5 * dt);
+    if (car.speed < 0.02) car.speed = 0;
+    car.racerS += car.speed * dt;
+    if (car.racerS >= path.length) { car.racerS = path.length; car.racerDone = true; }
+
+    const at = path.at(clamp(car.racerS, 0, path.length));
+    const before = v.yaw;
+    car.yaw = dampAngle(car.yaw, Math.atan2(at.dx, at.dz), 7, dt);
+    v.x = at.x - at.dz * car.racerLat;
+    v.z = at.z + at.dx * car.racerLat;
+    v.yaw = car.yaw;
+    v.speed = car.speed;
+    const bendR = car.speed > 0.5 ? Math.atan2(Math.sin(v.yaw - before), Math.cos(v.yaw - before)) / (car.speed * dt) : 0;
+    v.steerAngle += (clamp(Math.atan(v.spec.wheelBase * bendR), -0.55, 0.55) - v.steerAngle) * Math.min(1, 7 * dt);
+    this.syncEdge(car);
   }
 
   private updateOnEdge(
