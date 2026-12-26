@@ -200,6 +200,7 @@ const LOOK_KEY = "vela-look";
 const SETTINGS = "vela-quality";
 const SAVE_KEY = "vela-bay-save-v1";
 const RACE_BEST_KEY = "vela-bay-race-best-v1";
+const GHOST_KEY = "vela-bay-ghosts-v1";
 
 /** What survives between visits: the money, the armour, the guns and their ammunition. */
 interface SaveData {
@@ -458,7 +459,12 @@ export class OpenWorldGame {
     shownT: number;
     rivalDoneT: number;
     playerDoneT: number;
+    /** The run being recorded (for the ghost), sampled every tenth of a second. */
+    record: Array<[number, number, number, number]>;
+    recT: number;
   } | null = null;
+  /** The translucent replay of the best run, while a race is on. */
+  private raceGhost: { vehicle: Vehicle; samples: Array<[number, number, number, number]>; i: number } | null = null;
   private sirenOsc: OscillatorNode | null = null;
   private sirenGain: GainNode | null = null;
   private readonly driven: DriveState = { type: "sedan", maxSpeed: 36, speed: 0, pedal: 0, reverse: false, squeal: 0, spin: false, firm: true, alive: true };
@@ -1137,7 +1143,9 @@ export class OpenWorldGame {
     this.race = {
       def, rivals, goT: this.time + 3.0, playerIdx: idx, playerS: pts[idx].s,
       awayT: 0, wreckT: 0, shownT: -1, rivalDoneT: 0, playerDoneT: 0,
+      record: [], recT: 0,
     };
+    this.spawnGhost(def, pc);
     this.say(`${def.name} · $${def.purse} to the winner`);
   }
 
@@ -1178,8 +1186,56 @@ export class OpenWorldGame {
     this.sfx.pickup();
   }
 
+  /** Bring out the ghost of the best run so far, waiting under the road until the flag drops. */
+  private spawnGhost(def: RaceDef, pc: Vehicle): void {
+    let samples: Array<[number, number, number, number]> | null = null;
+    try {
+      const raw = localStorage.getItem(GHOST_KEY);
+      if (raw) {
+        const d = JSON.parse(raw) as Record<string, { samples?: unknown }>;
+        const g = d[def.id];
+        if (g && Array.isArray(g.samples) && g.samples.length > 2) samples = g.samples as Array<[number, number, number, number]>;
+      }
+    } catch {
+      /* no ghost recorded yet */
+    }
+    if (!samples) return;
+    const v = new Vehicle(pc.model, "#a8c4e8");
+    v.place(samples[0][1], samples[0][2], samples[0][3], -60);
+    this.fleet.add(v);
+    this.fleet.personalise(v);
+    if (v.own) {
+      const paint = v.own.body.material as THREE.MeshStandardMaterial;
+      paint.transparent = true;
+      paint.opacity = 0.35;
+      paint.depthWrite = false;
+      paint.needsUpdate = true;
+      v.own.group.traverse((o) => {
+        if (o instanceof THREE.Mesh) o.castShadow = false;
+      });
+    }
+    this.raceGhost = { vehicle: v, samples, i: 0 };
+  }
+
+  /** Keep the recording of a best run, to race against next time. */
+  private saveGhost(def: RaceDef, samples: Array<[number, number, number, number]>): void {
+    try {
+      let all: Record<string, unknown> = {};
+      const raw = localStorage.getItem(GHOST_KEY);
+      if (raw) all = JSON.parse(raw) as Record<string, unknown>;
+      all[def.id] = { samples };
+      localStorage.setItem(GHOST_KEY, JSON.stringify(all));
+    } catch {
+      /* storage full or blocked: the best time still counts */
+    }
+  }
+
   /** Stand a race down: every rival goes back to being an ordinary driver. */
   private endRace(): void {
+    if (this.raceGhost) {
+      this.fleet.remove(this.raceGhost.vehicle);
+      this.raceGhost = null;
+    }
     if (!this.race) return;
     for (const r of this.race.rivals) this.traffic.endRacer(r);
     this.race = null;
@@ -1281,6 +1337,28 @@ export class OpenWorldGame {
       this.say(`${r.def.name} · GO!`);
       this.tone([784], 0.4, 0.09);
     }
+    // Record the run as it happens, and run the ghost of the best one alongside.
+    r.recT -= dt;
+    if (r.recT <= 0) {
+      r.recT = 0.1;
+      const el = this.time - r.goT;
+      r.record.push([Math.round(el * 100) / 100, Math.round(pc.x * 100) / 100, Math.round(pc.z * 100) / 100, Math.round(pc.yaw * 1000) / 1000]);
+    }
+    if (this.raceGhost) {
+      const gh = this.raceGhost, sm = gh.samples, el = this.time - r.goT;
+      while (gh.i < sm.length - 2 && sm[gh.i + 1][0] < el) gh.i++;
+      const a = sm[gh.i], b = sm[Math.min(gh.i + 1, sm.length - 1)];
+      const span = Math.max(1e-4, b[0] - a[0]);
+      const u = Math.min(1, Math.max(0, (el - a[0]) / span));
+      const gv = gh.vehicle;
+      gv.x = a[1] + (b[1] - a[1]) * u;
+      gv.z = a[2] + (b[2] - a[2]) * u;
+      gv.y = groundY(gv.x, gv.z);
+      let dy = b[3] - a[3];
+      while (dy > Math.PI) dy -= 2 * Math.PI;
+      while (dy < -Math.PI) dy += 2 * Math.PI;
+      gv.yaw = a[3] + dy * u;
+    }
     // The rivals' pace is banded to yours, so the race is always winnable and losable.
     for (const c of r.rivals) {
       const gap = r.playerS - c.racerS;
@@ -1301,6 +1379,7 @@ export class OpenWorldGame {
       if (isBest) {
         this.raceBest[r.def.id] = t;
         this.saveRaceBest();
+        this.saveGhost(r.def, r.record);
       }
       this.earn(r.def.purse, `${r.def.name} won in ${this.raceTimeText(t)}${isBest ? " · new best!" : ""}`);
       this.finishRace(true);
