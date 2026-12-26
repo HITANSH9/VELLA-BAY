@@ -166,8 +166,8 @@ export default function Hud({ game, telemetry: t, isTouch, onOpenMenu, onOpenMap
         {t.job && (
           <div className="hud-text mt-1 text-[13px] font-semibold tabular-nums text-emerald-300/90" aria-label="Courier job">
             {t.job.offer
-              ? `Courier job · $${t.job.pay} · ${Math.round(t.job.distM)} m${isTouch ? "" : " · press J"}`
-              : `Courier job · $${t.job.pay} · ${Math.round(t.job.distM)} m · ${Math.ceil(t.job.leftS)}s`}
+              ? `Courier job · $${t.job.pay} · ${Math.round(t.job.distM)} m${isTouch ? "" : " · press J"}${t.job.mult > 1 ? ` · streak ×${t.job.mult.toFixed(1)}` : ""}`
+              : `Courier job · $${t.job.pay} · ${Math.round(t.job.distM)} m · ${Math.ceil(t.job.leftS)}s${t.job.mult > 1 ? ` · streak ×${t.job.mult.toFixed(1)}` : ""}`}
           </div>
         )}
         {t.wanted > 0 && !t.down && (

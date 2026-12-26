@@ -130,7 +130,7 @@ export interface Telemetry {
   /** Street race on offer or in progress: `live` once the flag drops, `pos` 0 while only on offer. */
   race: { name: string; purse: number; pos: number; total: number; pct: number; live: boolean; best: number | null } | null;
   /** Courier work on offer or in progress: `offer` while only pitched, `leftS` the seconds to the deadline. */
-  job: { pay: number; distM: number; leftS: number; offer: boolean } | null;
+  job: { pay: number; distM: number; leftS: number; offer: boolean; mult: number } | null;
 }
 
 export interface MapSnapshot {
@@ -453,6 +453,7 @@ export class OpenWorldGame {
   private jobOfferT = 0;
   private jobActive: { x: number; z: number; pay: number; deadline: number } | null = null;
   private jobRollT = 6;
+  private jobStreak = 0;
   private raceOfferT = 0;
   private raceSayT = -99;
   private raceLineCache: { def: RaceDef; pts: Array<[number, number]> } | null = null;
@@ -3317,7 +3318,7 @@ export class OpenWorldGame {
       if (d > 380 && d < 1050) pick = { x: n.x, z: n.z, d };
     }
     if (!pick) return;
-    const pay = Math.max(180, Math.round((140 + pick.d * 0.42) / 5) * 5);
+    const pay = Math.max(180, Math.round(((140 + pick.d * 0.42) * this.jobMult()) / 5) * 5);
     this.jobOffer = { ...pick, pay };
     this.jobOfferT = 75;
     this.say(`Courier job · $${pay} · ${Math.round(pick.d)} m — press J`);
@@ -3330,6 +3331,7 @@ export class OpenWorldGame {
       const dest = this.jobActive;
       this.jobActive = null;
       if (this.waypoint && Math.hypot(this.waypoint.x - dest.x, this.waypoint.z - dest.z) < 25) this.clearWaypoint();
+      this.jobStreak = 0;
       this.say("Courier job dropped");
       this.jobRollT = 20;
       return;
@@ -3348,26 +3350,34 @@ export class OpenWorldGame {
     if (!j || !this.waypoint) return;
     if (Math.hypot(this.waypoint.x - j.x, this.waypoint.z - j.z) > 25) return;
     this.jobActive = null;
+    const mult = this.jobMult();
+    this.jobStreak++;
     const bonus = Math.round(Math.min(160, Math.max(0, j.deadline - this.time) * 1.2));
-    this.earn(j.pay + bonus, bonus > 25 ? `Courier job done +$${bonus} early bonus` : "Courier job done");
+    this.earn(j.pay + bonus, `Courier job done${bonus > 25 ? ` +$${bonus} early bonus` : ""}${mult > 1 ? ` · streak ×${mult.toFixed(1)}` : ""}`);
     this.jobRollT = 14;
   }
 
   private failJob(why: string): void {
     const j = this.jobActive;
     this.jobActive = null;
+    this.jobStreak = 0;
     if (j && this.waypoint && Math.hypot(this.waypoint.x - j.x, this.waypoint.z - j.z) < 25) this.clearWaypoint();
     this.say(why);
     this.jobRollT = 16;
   }
 
-  private jobTelemetry(): { pay: number; distM: number; leftS: number; offer: boolean } | null {
+  /** Consecutive deliveries banked without a miss: each one pays a little more than the last. */
+  private jobMult(): number {
+    return Math.min(2.2, 1 + 0.15 * this.jobStreak);
+  }
+
+  private jobTelemetry(): { pay: number; distM: number; leftS: number; offer: boolean; mult: number } | null {
     if (this.jobActive) {
       const j = this.jobActive;
       const x = this.car ? this.car.x : this.pos.x, z = this.car ? this.car.z : this.pos.z;
-      return { pay: j.pay, distM: Math.hypot(j.x - x, j.z - z), leftS: Math.max(0, j.deadline - this.time), offer: false };
+      return { pay: j.pay, distM: Math.hypot(j.x - x, j.z - z), leftS: Math.max(0, j.deadline - this.time), offer: false, mult: this.jobMult() };
     }
-    if (this.jobOffer && this.car) return { pay: this.jobOffer.pay, distM: this.jobOffer.d, leftS: this.jobOfferT, offer: true };
+    if (this.jobOffer && this.car) return { pay: this.jobOffer.pay, distM: this.jobOffer.d, leftS: this.jobOfferT, offer: true, mult: this.jobMult() };
     return null;
   }
 
