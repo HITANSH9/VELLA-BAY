@@ -115,6 +115,10 @@ export default function Minimap({ game }: { game: OpenWorldGame }) {
         const [x, y] = hold(...to(s.raceStart[0], s.raceStart[1]));
         drawPin(g, x, Math.max(y, size * 0.1), size * 0.035, now / 1000);
       }
+      for (const [rx, rz] of s.raceStarts ?? []) {
+        const [x, y] = hold(...to(rx, rz));
+        drawPin(g, x, Math.max(y, size * 0.1), size * 0.02, now / 1000);
+      }
       if (s.waypoint) {
         const [x, y] = hold(...to(s.waypoint.x, s.waypoint.z));
         // The pin stands above its point, so keep its head on the dial.

@@ -152,6 +152,8 @@ export interface MapSnapshot {
   photo: boolean;
   /** Start line of the race on offer, within reach; null while a race runs. */
   raceStart: [number, number] | null;
+  /** Every race's start line, for pins on the map. */
+  raceStarts: Array<[number, number]>;
   /** Rivals still on the course, for red dots. */
   raceRivals: Array<[number, number]>;
   /** The law: foot cops and hunting cruisers, for blue dots. */
@@ -1572,6 +1574,7 @@ export class OpenWorldGame {
       this.traffic.detach(t);
       const c = Math.cos(v.yaw), s = Math.sin(v.yaw);
       this.npcs.eject(v.x + c * 1.9, v.z - s * 1.9, c, -s, undefined, driverShirt(v));
+      this.commitCrime(14);
     } else this.parked.splice(this.parked.indexOf(v), 1);
     v.role = "player";
     v.transient = false;
@@ -3535,6 +3538,7 @@ export class OpenWorldGame {
       raceLine: this.raceLinePts(),
       photo: this.photo,
       raceStart: this.raceStartOf(v ? v.x : this.pos.x, v ? v.z : this.pos.z),
+      raceStarts: RACES.map((d) => [d.startX, d.startZ] as [number, number]),
       raceRivals: this.race ? this.race.rivals.filter((r) => !r.racerDone).map((r) => [r.vehicle.x, r.vehicle.z] as [number, number]) : [],
       police: [
         ...this.npcs.agents.filter((a) => a.cop && a.hp > 0).map((a) => [a.x, a.z] as [number, number]),
