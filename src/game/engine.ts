@@ -388,6 +388,9 @@ export class OpenWorldGame {
   private hurtAt = -1e9;
   private down = false;
   private downT = 0;
+  /** Seconds cornered-and-stopped under the law's nose; fine owed when the police put you down. */
+  private bustT = 0;
+  private downFine = 0;
   private wanted = 0;
   private heat = 0;
   private crimeAge = 99;
@@ -2080,6 +2083,23 @@ export class OpenWorldGame {
         this.sirenGain.gain.setTargetAtTime(on ? Math.max(0, 1 - this.nearestPursuer / 240) * 0.045 : 0, tt, 0.25);
       }
     }
+    // Cornered and stopped with the law on top of you: that is a bust, not a chase.
+    {
+      let trapped = false;
+      if (this.wanted >= 1 && !this.down) {
+        if (this.car) trapped = Math.hypot(this.car.vx, this.car.vz) < 1.2 && this.nearestPursuer < 8;
+        else {
+          let nd = Infinity;
+          for (const a of this.npcs.agents) if (a.cop && a.hp > 0) nd = Math.min(nd, Math.hypot(a.x - x, a.z - z));
+          trapped = Math.hypot(this.walkX, this.walkZ) < 1.2 && nd < 4.5;
+        }
+      }
+      this.bustT = trapped ? this.bustT + dt : Math.max(0, this.bustT - dt * 2);
+      if (this.bustT > 2.5) {
+        this.bustT = 0;
+        this.goDown("police");
+      }
+    }
     this.raceDirector(dt);
     this.sprayUpdate(dt);
     this.traffic.update(dt, { x, z }, this.hazards);
@@ -2247,6 +2267,8 @@ export class OpenWorldGame {
   private goDown(by: DownBy): void {
     this.down = true;
     this.downBy = by;
+    this.downFine = by === "police" ? Math.min(this.cash, 100 + 75 * this.wanted) : 0;
+    this.bustT = 0;
     this.downT = 3.4;
     this.release();
     this.swing = null;
@@ -2276,6 +2298,12 @@ export class OpenWorldGame {
     this.crimeAge = 99;
     this.endRace();
     this.raceOfferT = 20;
+    this.bustT = 0;
+    if (this.downFine > 0) {
+      this.cash -= this.downFine;
+      this.say(`Fine paid · -$${this.downFine}`);
+      this.downFine = 0;
+    }
     this.healthFlash = this.flinch = this.bloom = 0;
     this.reloadT = 0;
     this.wounds.length = 0;

@@ -304,7 +304,7 @@ export default function Hud({ game, telemetry: t, isTouch, onOpenMenu, onOpenMap
         <div className="absolute inset-0 z-30 flex flex-col items-center justify-center bg-[#1d0503]/75 px-6 text-center">
           <div className="font-display text-[56px] uppercase leading-none sm:text-[92px]">You went down</div>
           <p className="mt-4 max-w-md text-[16px] font-semibold leading-relaxed text-cream/85">
-            {{ police: "Vela PD got you.", fight: "You lost the fight.", blast: "You were caught in the blast." }[t.downBy]} You wake up on Ocean Avenue with everything you had on you.
+            {{ police: "Vela PD got you, fine and all.", fight: "You lost the fight.", blast: "You were caught in the blast." }[t.downBy]} You wake up on Ocean Avenue.
           </p>
         </div>
       )}
