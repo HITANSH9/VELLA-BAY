@@ -11,6 +11,7 @@ import { buildPavements, buildStreets, buildTerrain } from "./ground";
 import { BLOCKS, BOARDWALK, CANAL, HIGHWAY, HIGHWAY_EXITS, KERB, LAKE, OUTER, PARK_PATHS, PIER, SEGMENTS, SIDEWALK, SPAWN, TOWN, blockNear, canalCut, inCanal, isRoadAt, kerbAt, HELIPADS, shopAt, type Block } from "./layout";
 import type { InstancePool, PoolItem } from "./pools";
 import { PropField, buildProps } from "./props";
+import { buildRaceMarks } from "./races";
 import { advanceSignals } from "./signals";
 import { coastX, mulberry32, terrainHeight, padY } from "./terrain";
 import { buildArtLibrary, makeSignMaterial, poolTime, signGlow, SIGN_GLOW_DAY, type SignOptions } from "./textures";
@@ -66,6 +67,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
   group.add(buildTerrain(art.terrain, low));
   buildStreets(geo);
   buildPavements(geo);
+  group.add(buildRaceMarks());
 
   const letters = (text: string, x: number, y: number, z: number, w: number, h: number, rot: number, o: SignOptions = {}): void => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), makeSignMaterial(text, { w: 1024, h: Math.round((1024 * h) / w), ...o }));

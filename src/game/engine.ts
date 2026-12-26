@@ -1109,7 +1109,7 @@ export class OpenWorldGame {
       if (d < bd) { bd = d; idx = i; }
     }
     this.race = {
-      def, rivals, goT: this.time + 3.2, playerIdx: idx, playerS: pts[idx].s,
+      def, rivals, goT: this.time + 3.0, playerIdx: idx, playerS: pts[idx].s,
       awayT: 0, wreckT: 0, shownT: -1, rivalDoneT: 0, playerDoneT: 0,
     };
     this.say(`${def.name} · $${def.purse} to the winner`);
@@ -1204,13 +1204,19 @@ export class OpenWorldGame {
       const shown = Math.ceil(left);
       if (shown !== r.shownT) {
         r.shownT = shown;
-        this.say(shown > 1 ? `${r.def.name} · ${shown}` : `${r.def.name} · GO!`);
+        this.say(`${r.def.name} · ${shown}`);
+        this.tone([shown === 1 ? 587 : 392], 0.12, 0.07);
       }
       if (Math.hypot(pc.x - r.def.startX, pc.z - r.def.startZ) > 170) {
         this.say("Race aborted · you drove off");
         this.finishRace(false);
       }
       return;
+    }
+    if (r.shownT !== 0) {
+      r.shownT = 0;
+      this.say(`${r.def.name} · GO!`);
+      this.tone([784], 0.4, 0.09);
     }
     // The rivals' pace is banded to yours, so the race is always winnable and losable.
     for (const c of r.rivals) {

@@ -1,4 +1,6 @@
+import * as THREE from "three";
 import { HIGHWAY, RoadPath, XS, ZS } from "./layout";
+import { groundY } from "./terrain";
 
 /**
  * Street races. Each is a course along the city's own streets (or round the
@@ -34,3 +36,38 @@ export const RACES: RaceDef[] = [
   race("canal", "Canal Circuit", 1300, 3, 30, lap(4, 2, 8, 6)),
   race("coast", "Coast Loop", 3000, 3, 31, HIGHWAY),
 ];
+
+/** Checkered strips painted across the road at every race's start line (and the highway finish). */
+export function buildRaceMarks(): THREE.Group {
+  const g = new THREE.Group();
+  g.name = "race-marks";
+  const cv = document.createElement("canvas");
+  cv.width = 256;
+  cv.height = 48;
+  const ctx = cv.getContext("2d");
+  if (!ctx) return g;
+  const sq = 16;
+  for (let y = 0; y < cv.height / sq; y++) {
+    for (let x = 0; x < cv.width / sq; x++) {
+      ctx.fillStyle = (x + y) % 2 ? "#14161a" : "#e8e6df";
+      ctx.fillRect(x * sq, y * sq, sq, sq);
+    }
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: 0, polygonOffset: true, polygonOffsetFactor: -2 });
+  const geo = new THREE.PlaneGeometry(13, 2.4);
+  geo.rotateX(-Math.PI / 2);
+  const mark = (path: RoadPath, s: number): void => {
+    const at = path.at(s);
+    const m = new THREE.Mesh(geo, mat);
+    m.position.set(at.x, groundY(at.x, at.z) + 0.04, at.z);
+    m.rotation.y = Math.atan2(at.dz, at.dx);
+    m.receiveShadow = true;
+    g.add(m);
+  };
+  for (const def of RACES) mark(def.path, 0);
+  mark(HIGHWAY, HIGHWAY.length);
+  return g;
+}
