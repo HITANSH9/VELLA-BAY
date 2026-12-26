@@ -116,6 +116,7 @@ export default function Hud({ game, telemetry: t, isTouch, onOpenMenu, onOpenMap
             <Prompt k="WASD">Move</Prompt>
             <Prompt k="Mouse">Look</Prompt>
             <Prompt k="Wheel">Zoom</Prompt>
+            <Prompt k="[ ]">Lens</Prompt>
             <Prompt k="Space">Save shot</Prompt>
           </>
         )}

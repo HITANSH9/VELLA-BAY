@@ -62,6 +62,7 @@ const KEYS: Array<{ title: string; rows: Row[] }> = [
       ["Centre the view", "V"],
       ["Zoom", "Z", "X"],
       ["Photo mode", "P"],
+      ["Photo lens", "[", "]"],
       ["Map", "M"],
     ],
   },

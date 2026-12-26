@@ -50,7 +50,7 @@ no server needed.
 | Space | Jump (on foot) / handbrake (driving) |
 | C (hold) | Look back |
 | X / Z | Zoom the camera out / in |
-| P | Photo mode: freezes time, WASD moves the camera, mouse looks, wheel zooms, Space saves a PNG |
+| P | Photo mode: freezes time, WASD moves the camera, mouse looks, wheel zooms, [ ] widens/narrows the lens, Space saves a PNG |
 | V | Recentre the view |
 | G or H | Horn (driving) / greet (on foot) |
 | T (Shift+T) | Pass an hour (six hours) |

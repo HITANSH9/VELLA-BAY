@@ -679,7 +679,7 @@ export class OpenWorldGame {
       if (!e.repeat) this.openWheel();
       return;
     }
-    if (!/^(Key[WASDEGHFCVZXRQLTP]|Digit[1-4]|Comma|Period|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space)$/.test(e.code)) return;
+    if (!/^(Key[WASDEGHFCVZXRQLTP]|Digit[1-4]|Comma|Period|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space|Bracket(Left|Right))$/.test(e.code)) return;
     e.preventDefault();
     this.wakeAudio();
     if (e.code === "KeyV") return void (e.repeat || this.recenterView());
@@ -688,6 +688,11 @@ export class OpenWorldGame {
     if (e.code === "KeyL") return void (e.repeat || this.lights());
     if (e.code === "KeyT") return void (e.repeat || this.world.env.skip(e.shiftKey ? 6 : 1));
     if (e.code === "KeyP") return void (e.repeat || this.togglePhoto());
+    if (this.photo && e.code === "Space") return void (e.repeat || (this.wantShot = true));
+    if (this.photo) {
+      if (/^(Key[WASD]|Shift(Left|Right)|Bracket(Left|Right))$/.test(e.code)) this.keys.add(e.code);
+      return;
+    }
     // At the wheel Q and R are the indicators, either side of the horn; on foot they are the weapons.
     if (this.car && (e.code === "KeyQ" || e.code === "KeyR")) return void (e.repeat || this.indicate(e.code === "KeyQ" ? -1 : 1));
     if (e.code === "KeyR") return void (e.repeat || this.triggerReload());
@@ -703,7 +708,6 @@ export class OpenWorldGame {
       if (slot >= 0 && slot < SLOTS.length) this.selectWeapon(SLOTS[slot]);
       return;
     }
-    if (this.photo && e.code === "Space") return void (e.repeat || (this.wantShot = true));
     if (e.code === "Space" && !this.car) return void (e.repeat || (this.jump = true));
     this.keys.add(e.code);
   };
@@ -3182,6 +3186,7 @@ export class OpenWorldGame {
   private phAz = 0;
   private phPol = 1.1;
   private phDist = 8;
+  private phFov = 55;
 
   private togglePhoto(): void {
     if (this.phase !== "playing" || this.down || this.wheel.open) return;
@@ -3191,6 +3196,7 @@ export class OpenWorldGame {
       this.phAz = this.cam.azNow;
       this.phPol = this.cam.polNow;
       this.phDist = Math.max(this.cam.distNow, 3);
+      this.phFov = this.camera.fov;
       this.wakeAudio();
     }
   }
@@ -3210,7 +3216,11 @@ export class OpenWorldGame {
       this.phTarget.z = clamp(this.phTarget.z + this.focus.z * f * sp + r.z * s * sp, -640, 640);
     }
     this.phTarget.y = groundY(this.phTarget.x, this.phTarget.z) + Math.max(1.2, this.phDist * 0.22);
+    const fovAdj = (this.keys.has("BracketLeft") ? 1 : 0) - (this.keys.has("BracketRight") ? 1 : 0);
+    if (fovAdj !== 0) this.phFov = clamp(this.phFov + fovAdj * 40 * dt, 24, 95);
     this.cam.setView(this.phAz, this.phPol, this.phDist, this.phTarget);
+    this.camera.fov = this.phFov;
+    this.camera.updateProjectionMatrix();
   }
 
   private saveShot(): void {

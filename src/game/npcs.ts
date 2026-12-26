@@ -294,7 +294,7 @@ const MAX = 128;
 const SMOKERS: ReadonlySet<Role> = new Set(["stroller", "commuter", "chatter", "bench"]);
 const NEAR_TARGET = 88;
 /** Master switch. Off: crimes are never reported, so there are no stars and no officers. */
-export const POLICE: boolean = false;
+export const POLICE: boolean = true;
 /** A dive for safety: leap, roll, back on their feet. Seconds at which each part ends. */
 const DIVE = { leap: 0.34, roll: 0.86, up: 1.2 };
 /** Officers on the scene, and how many of them shoot at once, per wanted star. */

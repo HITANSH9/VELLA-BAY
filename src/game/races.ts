@@ -35,6 +35,7 @@ export const RACES: RaceDef[] = [
   race("downtown", "Downtown Dash", 750, 2, 29, lap(3, 1, 5, 5)),
   race("canal", "Canal Circuit", 1300, 3, 30, lap(4, 2, 8, 6)),
   race("coast", "Coast Loop", 3000, 3, 31, HIGHWAY),
+  race("southside", "Southside Circuit", 1800, 3, 30, lap(0, 6, 3, 8)),
 ];
 
 /** Checkered strips painted across the road at every race's start line (and the highway finish). */
