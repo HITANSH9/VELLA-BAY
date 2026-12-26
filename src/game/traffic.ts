@@ -2,6 +2,7 @@ import { HIGHWAY, HIGHWAY_EXITS, HIGHWAY_LANE, JUNCTIONS, MEDIAN, SEGMENTS, SKYL
 import { clamp, mulberry32 } from "./terrain";
 import type { RouteEdge, RouteNode } from "./routing";
 import { lightFor, type Axis } from "./signals";
+import * as THREE from "three";
 import { Vehicle, randomCar, type CarType, type Fleet } from "./vehicles";
 
 /**
@@ -139,6 +140,16 @@ export class TrafficCar {
   think = Math.random() * 0.4;
   /** Seconds without moving, whatever the reason. */
   idle = 0;
+  /** A police car working the wanted level, not a commuter. */
+  pursuer = false;
+  /** Seconds since this pursuer was wrecked, for the tow-away. */
+  wreckT = 0;
+  /** Seconds spent still far from the chase: something has gone wrong. */
+  huntT = 0;
+  /** Seconds queued behind somebody, when a pursuer starts looking for a way past. */
+  pullT = 0;
+  /** The roof lightbar's two lenses, flashed alternately while hunting. */
+  barMats: [THREE.MeshBasicMaterial, THREE.MeshBasicMaterial] | null = null;
   /** Seconds before they notice the light has gone green. NaN until they have stopped at a red one. */
   doze = Number.NaN;
   /** Has come to a halt at the stop sign on this road. */
@@ -294,11 +305,17 @@ const size = (c: TrafficCar): { hl: number; hw: number } => ({ hl: c.vehicle.spe
 /** Distance between two cars' centres at which their bumpers touch. */
 const halves = (a: TrafficCar, b: TrafficCar): number => (a.vehicle.spec.length + b.vehicle.spec.length) / 2;
 
+const PURSUIT_BAR_GEO = new THREE.BoxGeometry(0.62, 0.16, 0.3);
+
 export class TrafficSystem {
   readonly nodes: TrafficNode[];
   readonly edges: TrafficEdge[];
   readonly roads: Network["roads"];
   readonly cars: TrafficCar[] = [];
+  /** Where the chase leads (the player's car), set by the game each frame. */
+  pursuePoint: { x: number; z: number } | null = null;
+  /** How fast pursuers mean to go, m/s, set by the game each frame. */
+  pursueSpeed = 0;
   private rng: () => number;
   private readonly fleet: Fleet;
   private targetCount = 62;
@@ -344,6 +361,15 @@ export class TrafficSystem {
     const node = this.nodes[edge.b];
     let options = node.edges.filter((id) => id !== edge.rev);
     if (options.length === 0) options = [edge.rev];
+    if (requester?.pursuer && this.pursuePoint) {
+      let best: TrafficEdge | null = null, bd = Infinity;
+      for (const id of options) {
+        const n = this.nodes[this.edges[id].b];
+        const d = (n.x - this.pursuePoint.x) ** 2 + (n.z - this.pursuePoint.z) ** 2;
+        if (d < bd) { bd = d; best = this.edges[id]; }
+      }
+      if (best) return best;
+    }
     if (requireClear && requester) {
       options = options.filter((id) => !this.isMouthBlocked(this.edges[id], requester));
       if (options.length === 0) return null;
@@ -486,7 +512,7 @@ export class TrafficSystem {
     for (const c of this.cars) {
       const d = far(c.vehicle);
       if (d < 250) close++;
-      else if (d > best && c.state === "edge" && !c.reserved && unseen(c.vehicle.x, c.vehicle.z, d)) { best = d; pick = c; }
+      else if (d > best && c.state === "edge" && !c.reserved && !c.pursuer && unseen(c.vehicle.x, c.vehicle.z, d)) { best = d; pick = c; }
     }
     if (!pick || close >= 44) return;
     for (let k = 0; k < 12; k++) {
@@ -498,6 +524,65 @@ export class TrafficSystem {
       this.fleet.remove(this.detach(pick));
       return;
     }
+  }
+
+  /**
+   * A police Crown Vic put on the road nearest a point, already rolling and
+   * already looking for the chase. Returns null when the lane is busy there;
+   * the game asks again a moment later.
+   */
+  spawnPursuer(x: number, z: number): TrafficCar | null {
+    let bestEdge: TrafficEdge | null = null, bestS = 0, bd = Infinity;
+    for (const e of this.edges) {
+      if (e.sMax - e.sMin < 16) continue;
+      const dx = e.x1 - e.x0, dz = e.z1 - e.z0, l2 = dx * dx + dz * dz || 1;
+      const t = Math.min(1, Math.max(0, ((x - e.x0) * dx + (z - e.z0) * dz) / l2));
+      const px = e.x0 + dx * t, pz = e.z0 + dz * t;
+      const d2 = (px - x) ** 2 + (pz - z) ** 2;
+      if (d2 < bd) { bd = d2; bestEdge = e; bestS = e.sMin + t * (e.sMax - e.sMin); }
+    }
+    if (!bestEdge) return null;
+    // Never spawn at the very end of the road: a car there can neither stop
+    // short of the junction nor roll into the turn that follows it.
+    bestS = Math.min(bestEdge.sMax - 8, Math.max(bestEdge.sMin + 6, bestS));
+    if (!this.laneGapFree(bestEdge, bestS, 14)) return null;
+    const mid = along(bestEdge, bestS);
+    const px = mid.x - mid.dz * bestEdge.lane, pz = mid.z + mid.dx * bestEdge.lane;
+    if (this.watched?.(px, pz)) return null;
+    const vehicle = new Vehicle("crownvic", "#e9e6df");
+    const car = new TrafficCar(vehicle, bestEdge, bestS, 2.2);
+    car.pursuer = true;
+    // A roof lightbar: two lenses that strobe red and blue while hunting.
+    const red = new THREE.MeshBasicMaterial({ toneMapped: false });
+    const blue = new THREE.MeshBasicMaterial({ toneMapped: false });
+    red.color.setRGB(0.35, 0.05, 0.04);
+    blue.color.setRGB(0.04, 0.06, 0.35);
+    car.barMats = [red, blue];
+    const bar = new THREE.Group();
+    const mkLens = (x: number, m: THREE.MeshBasicMaterial): THREE.Mesh => {
+      const mesh = new THREE.Mesh(PURSUIT_BAR_GEO, m);
+      mesh.position.set(x, vehicle.spec.height + 0.09, 0.1);
+      return mesh;
+    };
+    bar.add(mkLens(-0.34, red), mkLens(0.34, blue));
+    vehicle.heads = true;
+    car.speed = 13;
+    vehicle.speed = 13;
+    this.fleet.add(vehicle);
+    this.fleet.personalise(vehicle);
+    if (vehicle.own) vehicle.own.group.add(bar);
+    this.cars.push(car);
+    return car;
+  }
+
+  /** Tow a pursuer away: out of the simulation, lightbar materials disposed. */
+  retirePursuer(car: TrafficCar): Vehicle {
+    if (car.barMats) {
+      car.barMats[0].dispose();
+      car.barMats[1].dispose();
+      car.barMats = null;
+    }
+    return this.detach(car);
   }
 
   /** Remove a car from simulation control but keep its visual group alive. */
@@ -526,7 +611,7 @@ export class TrafficSystem {
   /** Green light, and nobody inside whose path we would cut across. */
   private mayEnter(car: TrafficCar, node: TrafficNode, next: TrafficEdge, toLine: number): boolean {
     const e = car.edge, axis = axisOf(e);
-    if (node.ix >= 0) {
+    if (node.ix >= 0 && !car.pursuer) {
       const light = lightFor(node.ix, node.iz, axis);
       if (light === "red" || (light === "amber" && toLine > car.speed * 0.8 + 1)) return false;
     }
@@ -603,6 +688,7 @@ export class TrafficSystem {
 
   /** Is the light at the end of this road against them? */
   private held(car: TrafficCar): boolean {
+    if (car.pursuer) return false; // cruisers on a hunt do not wait for lights
     const e = car.edge, n = this.nodes[e.b];
     return car.state === "edge" && n.ix >= 0 && lightFor(n.ix, n.iz, axisOf(e)) !== "green";
   }
@@ -709,6 +795,7 @@ export class TrafficSystem {
 
   /** Speed that respects whatever is ahead; also decides when to stop waiting and go round it. */
   private obstacles(car: TrafficCar, dt: number, hazards: readonly RoadHazard[], lead: number): number {
+    if (car.pursuer && hazards.some((h) => h.player)) hazards = hazards.filter((h) => !h.player);
     if (!hazards.length && car.off === 0 && car.offTo === 0) {
       car.stuck = Math.max(0, car.stuck - dt * 2);
       return Infinity;
@@ -944,6 +1031,10 @@ export class TrafficSystem {
     }
 
     let target = e.speed * car.desiredFactor;
+    if (car.pursuer) {
+      const pd = this.pursuePoint ? Math.hypot(car.vehicle.x - this.pursuePoint.x, car.vehicle.z - this.pursuePoint.z) : 0;
+      target = car.vehicle.wrecked || car.vehicle.health <= 0 ? 0 : Math.max(this.pursueSpeed, pd > 95 ? 36 : pd > 55 ? 29 : 0);
+    }
 
     if (!car.reserved) {
       const vAllowed = Math.sqrt(2 * 6.8 * Math.max(0, distToStop - 0.15));
@@ -955,16 +1046,29 @@ export class TrafficSystem {
     if (car.reserved && car.plannedNext) {
       const dot = clamp(e.ex * car.plannedNext.dx + e.ez * car.plannedNext.dz, -1, 1);
       const angle = Math.acos(dot);
-      if (angle > 0.48 && distToNode < node.radius + 32) target = Math.min(target, 7.6);
+      if (angle > 0.48 && distToNode < node.radius + 32) target = Math.min(target, car.pursuer ? 15 : 7.6);
     }
 
     // A wreck in the junction: arrive slowly enough to deal with it.
     if (distToStop < 40 && this.littered(node)) target = Math.min(target, Math.sqrt(20 + 2 * 4 * distToStop));
 
+    // A cruiser does not sit in a queue behind the car's own roadblock: after
+    // a couple of seconds it pulls out and drives round, lights flashing.
+    if (car.pursuer && gap < 4.5 && car.speed < 1 && Math.abs(car.off) < 1.2 && car.offTo === 0) {
+      car.pullT += dt;
+      if (car.pullT > 2) {
+        const side = this.oncomingClear(car, -2.1, 16) ? -2.1 : this.oncomingClear(car, 2.1, 16) ? 2.1 : 0;
+        if (side) {
+          car.offTo = side;
+          car.pullT = 0;
+        }
+      }
+    } else car.pullT = 0;
+
     if (gap < 60) {
       const vAllowed = Math.sqrt(2 * 4.4 * Math.max(0, gap - 2));
       target = Math.min(target, vAllowed);
-      if (gap < 2.1) target = 0;
+      if (gap < 2.1 && (!car.pursuer || (car.offTo === 0 && Math.abs(car.off) < 1.2))) target = 0;
     }
 
     // Someone coming the other way is driving round an obstacle on our side: let them finish.
@@ -982,7 +1086,7 @@ export class TrafficSystem {
     target = Math.min(target, this.obstacles(car, dt, hazards, gap));
 
     car.slowing = target < car.speed - 0.5 || (car.speed < 0.3 && target < 0.3);
-    car.speed += clamp(target - car.speed, -9 * dt, 3.4 * dt);
+    car.speed += clamp(target - car.speed, car.pursuer ? -10 * dt : -9 * dt, (car.pursuer ? 6.2 : 3.4) * dt);
     if (car.speed < 0.02) car.speed = 0;
 
     const maxS = e.sMax;

@@ -405,6 +405,12 @@ export class OpenWorldGame {
   private signalTurned = false;
   /** Headlights already put themselves on for this night. */
   private nightLit = false;
+  /** Police pursuit bookkeeping: grace after the chase ends, spawn pacing, nearest cruiser. */
+  private pursueGrace = 0;
+  private pursueSpawnT = 0;
+  private nearestPursuer = Infinity;
+  private sirenOsc: OscillatorNode | null = null;
+  private sirenGain: GainNode | null = null;
   private readonly driven: DriveState = { type: "sedan", maxSpeed: 36, speed: 0, pedal: 0, reverse: false, squeal: 0, spin: false, firm: true, alive: true };
 
   constructor(private readonly container: HTMLElement) {
@@ -1100,6 +1106,15 @@ export class OpenWorldGame {
       rainSrc.connect(hp).connect(lp).connect(rg).connect(ctx.destination);
       rainSrc.start();
       this.rainGain = rg;
+      // The two-tone wail, kept at nothing until a cruiser is actually near.
+      const siren = ctx.createOscillator(), sg = ctx.createGain();
+      siren.type = "triangle";
+      siren.frequency.value = 800;
+      sg.gain.value = 0;
+      siren.connect(sg).connect(ctx.destination);
+      siren.start();
+      this.sirenOsc = siren;
+      this.sirenGain = sg;
     } catch {
       this.audio = null;
     }
@@ -1771,7 +1786,7 @@ export class OpenWorldGame {
     // After dark every driver in the city puts their lights on.
     const darkNow = this.world.env.dark;
     const nightHeads = darkNow > 0.45;
-    for (const t of this.traffic.cars) t.vehicle.heads = nightHeads || t.vehicle.shirt % 9 < 2;
+    for (const t of this.traffic.cars) t.vehicle.heads = nightHeads || t.pursuer || t.vehicle.shirt % 9 < 2;
     if (this.car && !this.down) {
       if (darkNow > 0.55 && !this.nightLit) {
         this.nightLit = true;
@@ -1782,7 +1797,56 @@ export class OpenWorldGame {
       const target = this.paused || this.phase !== "playing" ? 0 : this.world.env.wet * (this.car ? 0.05 : 0.13);
       this.rainGain.gain.setTargetAtTime(target, this.audio.currentTime, 0.4);
     }
+    // The pursuit: wanted and driving means cruisers join the hunt behind you,
+    // faster the further away they are, and leave when the heat does.
+    {
+      const pc = this.car;
+      const wantP = this.wanted >= 1 && pc && !this.down ? Math.min(4, 1 + Math.ceil(this.wanted / 2)) : 0;
+      let pCount = 0;
+      this.nearestPursuer = Infinity;
+      for (const t of this.traffic.cars) {
+        if (!t.pursuer) continue;
+        pCount++;
+        const dd = Math.hypot(t.vehicle.x - (pc ? pc.x : this.pos.x), t.vehicle.z - (pc ? pc.z : this.pos.z));
+        if (dd < this.nearestPursuer) this.nearestPursuer = dd;
+        if (t.vehicle.wrecked || t.vehicle.health <= 0) {
+          t.wreckT += dt;
+          if (t.wreckT > 9) this.fleet.remove(this.traffic.retirePursuer(t));
+        } else if (pc && t.idle > 16 && dd > 75) {
+          this.fleet.remove(this.traffic.retirePursuer(t));
+        }
+        t.huntT = dd > 110 ? t.huntT + dt : 0;
+        if (t.huntT > 20) this.fleet.remove(this.traffic.retirePursuer(t));
+      }
+      this.traffic.pursuePoint = pc ? { x: pc.x, z: pc.z } : null;
+      const pSpeedNow = pc ? Math.hypot(pc.vx, pc.vz) : 0;
+      this.traffic.pursueSpeed = wantP ? Math.min(37, Math.max(11, pSpeedNow + (this.nearestPursuer > 55 ? 7 : 2.5))) : 0;
+      this.pursueGrace = wantP ? 6 : Math.max(0, this.pursueGrace - dt);
+      this.pursueSpawnT -= dt;
+      if (wantP && pc && pCount < wantP && this.pursueSpawnT <= 0) {
+        this.pursueSpawnT = 1.2;
+        const hx = Math.sin(pc.yaw), hz = Math.cos(pc.yaw);
+        const side = (pCount % 2 === 0 ? 1 : -1) * 14;
+        const back = 115 - pCount * 20;
+        const spawned = this.traffic.spawnPursuer(pc.x - hx * back + hz * side, pc.z - hz * back - hx * side);
+        if (spawned) this.fleet.personalise(spawned.vehicle);
+      }
+      if (!wantP && this.pursueGrace <= 0) {
+        for (const t of [...this.traffic.cars]) if (t.pursuer) this.fleet.remove(this.traffic.retirePursuer(t));
+      }
+      if (this.sirenGain && this.sirenOsc && this.audio) {
+        const on = !this.paused && this.phase === "playing" && this.nearestPursuer < 240;
+        const tt = this.audio.currentTime;
+        this.sirenOsc.frequency.setTargetAtTime(Math.floor(this.time * 1.6) % 2 === 0 ? 730 : 990, tt, 0.07);
+        this.sirenGain.gain.setTargetAtTime(on ? Math.max(0, 1 - this.nearestPursuer / 240) * 0.045 : 0, tt, 0.25);
+      }
+    }
     this.traffic.update(dt, { x, z }, this.hazards);
+    // Cruisers strobe their indicators at the city while the own-mesh lamps flash red and blue up close.
+    {
+      const side = Math.floor(this.time * 2.2) % 2 === 0 ? -1 : 1;
+      for (const t of this.traffic.cars) if (t.pursuer && !t.vehicle.wrecked) t.vehicle.signal = side as -1 | 1;
+    }
     for (const h of this.traffic.honks) {
       if (h.style === "skid") {
         this.carsound.skid(h.x, h.z, this.ear);
@@ -2685,6 +2749,20 @@ export class OpenWorldGame {
     if (!this.renderer.shadowMap.autoUpdate) this.renderer.shadowMap.needsUpdate = this.odd = !this.odd;
     const cam = this.camera;
     this.fleet.sync(cam);
+    {
+      const ph = Math.floor(this.time * 2.2) % 2 === 0;
+      for (const t of this.traffic.cars) {
+        if (!t.pursuer || t.vehicle.wrecked) continue;
+        if (t.barMats) {
+          t.barMats[0].color.setRGB(ph ? 4.2 : 0.16, 0.1, 0.08);
+          t.barMats[1].color.setRGB(0.08, 0.12, ph ? 0.16 : 4.0);
+        }
+        const o = t.vehicle.own;
+        if (!o) continue;
+        o.turn[0].color.setRGB(ph ? 3.4 : 0.15, 0.12, 0.1);
+        o.turn[1].color.setRGB(0.1, 0.14, ph ? 0.15 : 3.2);
+      }
+    }
     this.npcs.draw(cam, this.time);
     this.post.render(this.time);
   }
