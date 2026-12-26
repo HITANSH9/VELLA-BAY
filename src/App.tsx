@@ -16,6 +16,7 @@ type Phase = "intro" | "starting" | "playing";
 const INITIAL_TELEMETRY: Telemetry = {
   mode: "foot",
   speedMph: 0,
+  photo: false,
   vehicleName: null,
   vehiclePrice: null,
   location: "Vesper Beach",

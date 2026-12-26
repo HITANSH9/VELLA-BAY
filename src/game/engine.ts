@@ -65,6 +65,7 @@ function clockOf(hours: number): string {
 export interface Telemetry {
   mode: GameMode;
   speedMph: number;
+  photo: boolean;
   vehicleName: string | null;
   /** What the car is worth in dollars: the dearer it is, the rarer it is in the city. */
   vehiclePrice: number | null;
@@ -146,6 +147,7 @@ export interface MapSnapshot {
   people: Array<[number, number]>;
   /** Street-race course being run, as [x, z] points; null when no race is live. */
   raceLine: Array<[number, number]> | null;
+  photo: boolean;
   /** Start line of the race on offer, within reach; null while a race runs. */
   raceStart: [number, number] | null;
   /** Rivals still on the course, for red dots. */
@@ -677,7 +679,7 @@ export class OpenWorldGame {
       if (!e.repeat) this.openWheel();
       return;
     }
-    if (!/^(Key[WASDEGHFCVZXRQLT]|Digit[1-4]|Comma|Period|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space)$/.test(e.code)) return;
+    if (!/^(Key[WASDEGHFCVZXRQLTP]|Digit[1-4]|Comma|Period|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space)$/.test(e.code)) return;
     e.preventDefault();
     this.wakeAudio();
     if (e.code === "KeyV") return void (e.repeat || this.recenterView());
@@ -685,6 +687,7 @@ export class OpenWorldGame {
     if (e.code === "KeyG" || e.code === "KeyH") return void (e.repeat || (this.car ? this.setHorn(true) : this.triggerGreet()));
     if (e.code === "KeyL") return void (e.repeat || this.lights());
     if (e.code === "KeyT") return void (e.repeat || this.world.env.skip(e.shiftKey ? 6 : 1));
+    if (e.code === "KeyP") return void (e.repeat || this.togglePhoto());
     // At the wheel Q and R are the indicators, either side of the horn; on foot they are the weapons.
     if (this.car && (e.code === "KeyQ" || e.code === "KeyR")) return void (e.repeat || this.indicate(e.code === "KeyQ" ? -1 : 1));
     if (e.code === "KeyR") return void (e.repeat || this.triggerReload());
@@ -700,6 +703,7 @@ export class OpenWorldGame {
       if (slot >= 0 && slot < SLOTS.length) this.selectWeapon(SLOTS[slot]);
       return;
     }
+    if (this.photo && e.code === "Space") return void (e.repeat || (this.wantShot = true));
     if (e.code === "Space" && !this.car) return void (e.repeat || (this.jump = true));
     this.keys.add(e.code);
   };
@@ -3170,6 +3174,55 @@ export class OpenWorldGame {
   }
 
   /** Drive the orbit from keys (Q/R, Z/X, C) and hand the subject to the rig. */
+  /* ================= photo mode ================= */
+
+  private photo = false;
+  private wantShot = false;
+  private readonly phTarget = new THREE.Vector3();
+  private phAz = 0;
+  private phPol = 1.1;
+  private phDist = 8;
+
+  private togglePhoto(): void {
+    if (this.phase !== "playing" || this.down || this.wheel.open) return;
+    this.photo = !this.photo;
+    if (this.photo) {
+      this.phTarget.copy(this.target);
+      this.phAz = this.cam.azNow;
+      this.phPol = this.cam.polNow;
+      this.phDist = Math.max(this.cam.distNow, 3);
+      this.wakeAudio();
+    }
+  }
+
+  private photoFrame(dt: number): void {
+    this.phAz = this.cam.azNow;
+    this.phPol = clamp(this.cam.polNow, 0.15, 1.52);
+    this.phDist = this.cam.distNow;
+    const run = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+    const sp = this.phDist * 0.9 * (run ? 3 : 1) * dt;
+    if (sp > 0) {
+      this.camera.getWorldDirection(this.focus).setY(0).normalize();
+      const r = this.cam.right;
+      const f = (this.keys.has("KeyW") ? 1 : 0) - (this.keys.has("KeyS") ? 1 : 0);
+      const s = (this.keys.has("KeyD") ? 1 : 0) - (this.keys.has("KeyA") ? 1 : 0);
+      this.phTarget.x = clamp(this.phTarget.x + this.focus.x * f * sp + r.x * s * sp, -640, 640);
+      this.phTarget.z = clamp(this.phTarget.z + this.focus.z * f * sp + r.z * s * sp, -640, 640);
+    }
+    this.phTarget.y = groundY(this.phTarget.x, this.phTarget.z) + Math.max(1.2, this.phDist * 0.22);
+    this.cam.setView(this.phAz, this.phPol, this.phDist, this.phTarget);
+  }
+
+  private saveShot(): void {
+    try {
+      const a = document.createElement("a");
+      a.href = this.renderer.domElement.toDataURL("image/png");
+      a.download = `vela-bay-${Date.now()}.png`;
+      a.click();
+      this.say("Shot saved");
+    } catch { /* screenshots are best-effort */ }
+  }
+
   private updateCamera(raw: number): void {
     const v = this.car;
     this.aim(this.target);
@@ -3226,7 +3279,8 @@ export class OpenWorldGame {
     this.hitStop = Math.max(0, this.hitStop - real);
     if (this.phase === "playing" && this.paused) return;
     this.cam.setEnabled(this.phase === "playing" && !this.paused);
-    this.time += dt;
+    const pdt = this.photo && this.phase === "playing" ? 0 : dt;
+    this.time += pdt;
     this.shake *= Math.exp(-5 * dt);
 
     if (this.phase !== "playing") {
@@ -3266,7 +3320,7 @@ export class OpenWorldGame {
 
     this.watchFrameRate(real);
     // Slow machines still simulate in real time, in short slices.
-    for (let left = Math.min(raw, 0.25); left > 1e-4; left -= 0.05) {
+    for (let left = Math.min(this.photo ? 0 : raw, 0.25); left > 1e-4; left -= 0.05) {
       const h = Math.min(left, 0.05);
       if (!this.down) {
         if (this.car) this.roll(h);
@@ -3278,17 +3332,22 @@ export class OpenWorldGame {
     if (!this.car) this.findCar();
     this.findCounter();
     if (this.down || this.car) this.closeWheel(false);
-    this.combat(Math.min(raw, 0.25));
-    this.burn(dt);
-    this.effects.update(dt);
-    this.navigate(dt);
-    this.updateCamera(real);
-    this.streetSound(Math.min(raw, 0.25));
-    this.poseHero(dt);
+    this.combat(this.photo ? 0 : Math.min(raw, 0.25));
+    this.burn(pdt);
+    this.effects.update(pdt);
+    this.navigate(pdt);
+    if (this.photo) this.photoFrame(Math.min(raw, 0.05));
+    else this.updateCamera(real);
+    this.streetSound(this.photo ? 0 : Math.min(raw, 0.25));
+    this.poseHero(pdt);
     // Centre shadows a little ahead of the view.
     this.camera.getWorldDirection(this.focus).setY(0).normalize().multiplyScalar(38).add(this.target).setY(0);
-    this.world.update(this.time, dt, this.camera, this.focus, false);
+    this.world.update(this.time, pdt, this.camera, this.focus, false);
     this.present();
+    if (this.wantShot) {
+      this.wantShot = false;
+      this.saveShot();
+    }
   };
 
   /* ================================================================ */
@@ -3301,6 +3360,7 @@ export class OpenWorldGame {
     return {
       mode: this.mode,
       speedMph: Math.round((v ? Math.hypot(v.vx, v.vz) : Math.hypot(this.walkX, this.walkZ)) * 2.237),
+      photo: this.photo,
       headlights: !!v?.heads,
       clock: clockOf(this.world.env.hours),
       wet: this.world.env.wet,
@@ -3364,6 +3424,7 @@ export class OpenWorldGame {
       parked: this.parked.map((p) => [p.x, p.z]),
       people: this.npcs.agents.filter((a) => a.hp > 0).map((a) => [a.x, a.z]),
       raceLine: this.raceLinePts(),
+      photo: this.photo,
       raceStart: this.raceStartOf(v ? v.x : this.pos.x, v ? v.z : this.pos.z),
       raceRivals: this.race ? this.race.rivals.filter((r) => !r.racerDone).map((r) => [r.vehicle.x, r.vehicle.z] as [number, number]) : [],
       police: [

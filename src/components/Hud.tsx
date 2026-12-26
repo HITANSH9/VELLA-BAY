@@ -106,6 +106,23 @@ export default function Hud({ game, telemetry: t, isTouch, onOpenMenu, onOpenMap
   const weak = !t.down && t.playerHp < 35;
   const lowMag = t.armed && t.mag <= Math.ceil(WEAPONS[t.weapon].mag * 0.25);
   const message = t.burning ? `Your car is on fire. ${isTouch ? "Tap Get out" : "Press E"}!` : t.notice ?? (arrived ? "You have arrived" : null);
+  if (t.photo) return (
+    <section aria-label="Photo mode" className="animate-hud-in pointer-events-none absolute inset-0 z-20 select-none font-body text-cream">
+      <div className="plate absolute left-4 top-4 flex items-center gap-2.5 rounded-lg px-3 py-2 text-[14px] font-semibold">
+        <span className="tracking-widest text-gold">PHOTO MODE</span>
+        {!isTouch && (
+          <>
+            <Prompt k="P">Exit</Prompt>
+            <Prompt k="WASD">Move</Prompt>
+            <Prompt k="Mouse">Look</Prompt>
+            <Prompt k="Wheel">Zoom</Prompt>
+            <Prompt k="Space">Save shot</Prompt>
+          </>
+        )}
+        {isTouch && <span className="text-cream/80">Drag to look around</span>}
+      </div>
+    </section>
+  );
 
   return (
     <section aria-label="In-game display" className="animate-hud-in pointer-events-none absolute inset-0 z-20 select-none font-body text-cream">

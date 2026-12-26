@@ -263,6 +263,11 @@ export class CameraRig {
     return p.length < 2 ? 0 : Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y);
   }
 
+  /** Current orbit angles/distance, for photo mode to sync with look and wheel. */
+  get azNow(): number { return this.az; }
+  get polNow(): number { return this.pol; }
+  get distNow(): number { return this.dist; }
+
   /** Direction of the reticle's side axis, for anything thrown out of the gun. */
   get right(): { x: number; z: number } {
     return { x: Math.cos(this.az), z: -Math.sin(this.az) };
