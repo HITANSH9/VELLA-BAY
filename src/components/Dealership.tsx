@@ -63,6 +63,11 @@ export default function Dealership({ game, onClose }: { game: OpenWorldGame; onC
     setInfo(game.dealerInfo());
   };
 
+  const sell = (): void => {
+    setReceipt({ ...game.sellCar(), at: Date.now() });
+    setInfo(game.dealerInfo());
+  };
+
   return (
     <div role="dialog" aria-modal="true" aria-label={`${dealer?.name ?? "Sol Motors"}, ${dealer?.area ?? ""}`} className="absolute inset-0 z-40 flex flex-col overflow-y-auto bg-[#0d0c0a]/94 text-cream backdrop-blur-sm">
       <header className="flex items-center justify-between gap-4 px-5 pb-3 pt-4 sm:px-9 sm:pt-7">
@@ -165,6 +170,16 @@ export default function Dealership({ game, onClose }: { game: OpenWorldGame; onC
               <span>{isMine ? "Buy a fresh one" : "Buy it"}</span>
               <span className="shrink-0 tabular-nums">{poor ? `${money(cost - info.cash)} short` : money(cost)}</span>
             </button>
+            {mine && (
+              <button
+                type="button"
+                onClick={sell}
+                className="flex min-h-12 w-full shrink-0 items-center justify-between gap-3 rounded-xl border border-cream/20 bg-cream/5 px-4 py-2.5 text-left text-[13px] font-bold text-cream transition-colors duration-150 hover:bg-cream/12 focus-visible:outline focus-visible:outline-2 focus-visible:outline-gold"
+              >
+                <span>Sell your {CAR_SPECS[mine.model].name}</span>
+                <span className="shrink-0 tabular-nums text-[#9be08f]">+{money(trade)}</span>
+              </button>
+            )}
             <p className="text-[12px] font-semibold text-cream/55">It will be parked out front when you leave. The floor models are not for driving away.</p>
           </div>
         </div>

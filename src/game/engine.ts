@@ -1174,6 +1174,21 @@ export class OpenWorldGame {
     return { ok: true, text: trade > 0 ? `Traded in · $${trade} back` : "Paid in full" };
   }
 
+  /** Sell the car you own outright, at the same half-price the trade-in offers. */
+  sellCar(): { ok: boolean; text: string } {
+    if (!this.myCar || this.car === this.myCar) return { ok: false, text: "You have no car to sell" };
+    const car = this.myCar;
+    const trade = Math.round(car.spec.price * 0.5);
+    const i = this.parked.indexOf(car);
+    if (i >= 0) this.parked.splice(i, 1);
+    this.fleet.remove(car);
+    this.myCar = null;
+    this.cash += trade;
+    this.saveProgress();
+    this.say(`${car.spec.name} sold · +$${trade}`);
+    return { ok: true, text: `Sold for $${trade}` };
+  }
+
   /** A standalone car for the showroom stand, with its own geometry the stand may throw away. */
   carPreview(model: CarModel, color: string): THREE.Group {
     const v = new Vehicle(model, color);
