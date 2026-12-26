@@ -55,6 +55,19 @@ export default function Minimap({ game }: { game: OpenWorldGame }) {
       g.drawImage(getMapFor(k), -MAP_EXTENT - s.x, -MAP_EXTENT - s.z, MAP_EXTENT * 2, MAP_EXTENT * 2);
       g.restore();
       if (s.route) drawRoute(g, s.route, to, size * 0.034);
+      // The street-race course, amber against the waypoint's violet.
+      if (s.raceLine) {
+        g.save();
+        g.lineCap = g.lineJoin = "round";
+        for (const [col, w] of [["rgba(40,14,2,0.9)", 1.75], ["#ffb02e", 1.15]] as const) {
+          g.beginPath();
+          s.raceLine.forEach(([x, z], i) => (i ? g.lineTo(...to(x, z)) : g.moveTo(...to(x, z))));
+          g.strokeStyle = col;
+          g.lineWidth = size * 0.034 * w;
+          g.stroke();
+        }
+        g.restore();
+      }
       const dots = (list: Array<[number, number]>, col: string, r: number): void => {
         g.fillStyle = col;
         for (const [x, z] of list) {
@@ -69,6 +82,7 @@ export default function Minimap({ game }: { game: OpenWorldGame }) {
       dots(s.people, "#5fd6c4", 0.0095);
       dots(s.traffic, "#101617", 0.0205);
       dots(s.traffic, "#ff7d4d", 0.0145);
+      dots(s.raceRivals, "#ff4455", 0.023);
       for (const p of Object.values(HELIPADS)) {
         const [a, b] = to(p.x, p.z);
         if (shown(a, b, size * 0.04)) drawPad(g, a, b, size * 0.036);
@@ -94,6 +108,10 @@ export default function Minimap({ game }: { game: OpenWorldGame }) {
           if (off) pinned.push([x, y]);
           (kind === "guns" ? drawPistol : drawMeal)(g, x, y, r, off ? 0.8 : 1);
         });
+      }
+      if (s.raceStart) {
+        const [x, y] = hold(...to(s.raceStart[0], s.raceStart[1]));
+        drawPin(g, x, Math.max(y, size * 0.1), size * 0.035, now / 1000);
       }
       if (s.waypoint) {
         const [x, y] = hold(...to(s.waypoint.x, s.waypoint.z));

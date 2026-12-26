@@ -144,6 +144,12 @@ export interface MapSnapshot {
   traffic: Array<[number, number]>;
   parked: Array<[number, number]>;
   people: Array<[number, number]>;
+  /** Street-race course being run, as [x, z] points; null when no race is live. */
+  raceLine: Array<[number, number]> | null;
+  /** Start line of the race on offer, within reach; null while a race runs. */
+  raceStart: [number, number] | null;
+  /** Rivals still on the course, for red dots. */
+  raceRivals: Array<[number, number]>;
 }
 
 export interface ShopView {
@@ -416,6 +422,7 @@ export class OpenWorldGame {
   private raceIdx = 0;
   private raceOfferT = 0;
   private raceSayT = -99;
+  private raceLineCache: { def: RaceDef; pts: Array<[number, number]> } | null = null;
   private race: {
     def: RaceDef;
     rivals: TrafficCar[];
@@ -1120,6 +1127,21 @@ export class OpenWorldGame {
     this.endRace();
     this.raceIdx++;
     this.raceOfferT = won ? 30 : 15;
+  }
+
+  /** The live course as minimap points, rebuilt only when the race changes. */
+  private raceLinePts(): Array<[number, number]> | null {
+    const r = this.race;
+    if (!r) return null;
+    if (!this.raceLineCache || this.raceLineCache.def !== r.def) {
+      const pts: Array<[number, number]> = [];
+      const list = r.def.path.pts;
+      for (let i = 0; i < list.length; i += 3) pts.push([list[i].x, list[i].z]);
+      const last = list[list.length - 1];
+      pts.push([last.x, last.z]);
+      this.raceLineCache = { def: r.def, pts };
+    }
+    return this.raceLineCache.pts;
   }
 
   /** Player progress along a course, searched in a window so a looped course never jumps a lap. */
@@ -3089,7 +3111,17 @@ export class OpenWorldGame {
       traffic: this.traffic.cars.map((t) => [t.vehicle.x, t.vehicle.z]),
       parked: this.parked.map((p) => [p.x, p.z]),
       people: this.npcs.agents.filter((a) => a.hp > 0).map((a) => [a.x, a.z]),
+      raceLine: this.raceLinePts(),
+      raceStart: this.raceStartOf(v ? v.x : this.pos.x, v ? v.z : this.pos.z),
+      raceRivals: this.race ? this.race.rivals.filter((r) => !r.racerDone).map((r) => [r.vehicle.x, r.vehicle.z] as [number, number]) : [],
     };
+  }
+
+  /** Start line of the next race on the board, while it is within pin range and none is running. */
+  private raceStartOf(px: number, pz: number): [number, number] | null {
+    if (this.race || this.raceOfferT > 0) return null;
+    const def = RACES[this.raceIdx % RACES.length];
+    return Math.hypot(def.startX - px, def.startZ - pz) < 700 ? [def.startX, def.startZ] : null;
   }
 
   locationAt(x: number, z: number): string {
