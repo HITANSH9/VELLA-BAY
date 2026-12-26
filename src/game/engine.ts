@@ -1292,16 +1292,19 @@ export class OpenWorldGame {
       return;
     }
     this.cash -= 200;
+    const wasHurt = pc.health < 99 || pc.wrecked;
     const paints = ["#7a1f1f", "#1f3a7a", "#1f6b3a", "#c9c9c9", "#22242a", "#b8860b", "#5a2d82", "#0f766e"];
     let paint = paints[(Math.random() * paints.length) | 0];
     if (paint === pc.color) paint = paints[(paints.indexOf(paint) + 3) % paints.length];
     pc.color = paint;
-    if (pc.own) (pc.own.body.material as THREE.MeshStandardMaterial).color.set(paint);
+    this.fleet.repair(pc);
+    pc.health = 100;
+    pc.burning = 0;
     const hadHeat = this.wanted > 0;
     this.wanted = 0;
     this.heat = 0;
     this.crimeAge = 99;
-    this.say(hadHeat ? "Resprayed · $200 · the heat is off" : `Resprayed · $200`);
+    this.say(hadHeat && wasHurt ? "Resprayed · $200 · heat off, good as new" : hadHeat ? "Resprayed · $200 · the heat is off" : wasHurt ? "Resprayed · $200 · good as new" : "Resprayed · $200");
     this.sfx.pickup();
   }
 

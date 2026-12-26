@@ -397,6 +397,11 @@ export class Vehicle {
     this.pitch = this.roll = this.vx = this.vz = this.speed = this.yawRate = this.steerAngle = this.steerInput = 0;
   }
 
+  /** Panel work done: forget the dents (the fleet swaps the bent panels back). */
+  restore(): void {
+    this.crushed = null;
+  }
+
   /**
    * Crumple the bodywork around a local point (x left, y up, z forward).
    * `dx, dz` point into the car.
@@ -773,6 +778,27 @@ export class Fleet {
     if (cabin) cabin.material = this.soot;
     glass.material = this.soot;
     // Fitted interiors are shared between cars, so they keep their own material.
+  }
+
+  /** Panel work and a wash: bent panels swapped back, soot off, ready to shine again. */
+  repair(v: Vehicle): void {
+    if (!v.own) return;
+    v.wrecked = false;
+    v.restore();
+    const body = v.own.body;
+    if (body.geometry !== this.geos[v.model].body[0]) {
+      body.geometry.dispose();
+      body.geometry = this.geos[v.model].body[0];
+    }
+    const paint = body.material as THREE.MeshStandardMaterial;
+    paint.color.set(v.color);
+    paint.roughness = 0.42;
+    paint.metalness = 0.4;
+    if (paint instanceof THREE.MeshPhysicalMaterial) paint.clearcoat = 1;
+    const [, detail, glass, , head] = v.own.group.children as THREE.Mesh[];
+    detail.material = this.detailMat;
+    glass.material = this.dark.has(v.model) && v.role !== "player" ? this.glassMat : this.clearMat;
+    head.material = v.own.head;
   }
 
   /** A lit lamp itself, facing out of the nose (`face` 1) or the tail (−1) of the car. */
