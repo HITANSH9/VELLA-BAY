@@ -150,6 +150,10 @@ export interface MapSnapshot {
   raceStart: [number, number] | null;
   /** Rivals still on the course, for red dots. */
   raceRivals: Array<[number, number]>;
+  /** The law: foot cops and hunting cruisers, for blue dots. */
+  police: Array<[number, number]>;
+  /** Pay'n spray booths, for amber dots. */
+  spray: Array<[number, number]>;
 }
 
 export interface ShopView {
@@ -423,6 +427,9 @@ export class OpenWorldGame {
   private raceOfferT = 0;
   private raceSayT = -99;
   private raceLineCache: { def: RaceDef; pts: Array<[number, number]> } | null = null;
+  /** Pay'n spray: seconds held still inside a booth, and whether the car is in one. */
+  private sprayT = 0;
+  private sprayIn = false;
   private race: {
     def: RaceDef;
     rivals: TrafficCar[];
@@ -1113,6 +1120,43 @@ export class OpenWorldGame {
       awayT: 0, wreckT: 0, shownT: -1, rivalDoneT: 0, playerDoneT: 0,
     };
     this.say(`${def.name} · $${def.purse} to the winner`);
+  }
+
+  /** Pay'n spray: hold still in a booth for a moment and the car comes out repainted, heat gone. */
+  private sprayUpdate(dt: number): void {
+    const pc = this.car;
+    let inside = false;
+    if (pc && !this.down) {
+      for (const b of this.world.sprayBooths) {
+        const dx = pc.x - b.x, dz = pc.z - b.z;
+        const along = dx * Math.sin(b.yaw) + dz * Math.cos(b.yaw);
+        const side = -dx * Math.cos(b.yaw) + dz * Math.sin(b.yaw);
+        if (Math.abs(along) < 3.4 && Math.abs(side) < 2.0) { inside = true; break; }
+      }
+    }
+    if (inside && !this.sprayIn && pc) this.say("Spray booth · $200 · hold still");
+    this.sprayIn = inside;
+    if (!inside || !pc) { this.sprayT = 0; return; }
+    const still = Math.hypot(pc.vx, pc.vz) < 1.2;
+    this.sprayT = still ? this.sprayT + dt : Math.max(0, this.sprayT - dt * 2);
+    if (this.sprayT < 1.6) return;
+    this.sprayT = -30; // once per visit: drive out and back in for another
+    if (this.cash < 200) {
+      this.say("Respray is $200 · not enough cash");
+      return;
+    }
+    this.cash -= 200;
+    const paints = ["#7a1f1f", "#1f3a7a", "#1f6b3a", "#c9c9c9", "#22242a", "#b8860b", "#5a2d82", "#0f766e"];
+    let paint = paints[(Math.random() * paints.length) | 0];
+    if (paint === pc.color) paint = paints[(paints.indexOf(paint) + 3) % paints.length];
+    pc.color = paint;
+    if (pc.own) (pc.own.body.material as THREE.MeshStandardMaterial).color.set(paint);
+    const hadHeat = this.wanted > 0;
+    this.wanted = 0;
+    this.heat = 0;
+    this.crimeAge = 99;
+    this.say(hadHeat ? "Resprayed · $200 · the heat is off" : `Resprayed · $200`);
+    this.sfx.pickup();
   }
 
   /** Stand a race down: every rival goes back to being an ordinary driver. */
@@ -2037,6 +2081,7 @@ export class OpenWorldGame {
       }
     }
     this.raceDirector(dt);
+    this.sprayUpdate(dt);
     this.traffic.update(dt, { x, z }, this.hazards);
     // Cruisers strobe their indicators at the city while the own-mesh lamps flash red and blue up close.
     {
@@ -3120,6 +3165,11 @@ export class OpenWorldGame {
       raceLine: this.raceLinePts(),
       raceStart: this.raceStartOf(v ? v.x : this.pos.x, v ? v.z : this.pos.z),
       raceRivals: this.race ? this.race.rivals.filter((r) => !r.racerDone).map((r) => [r.vehicle.x, r.vehicle.z] as [number, number]) : [],
+      police: [
+        ...this.npcs.agents.filter((a) => a.cop && a.hp > 0).map((a) => [a.x, a.z] as [number, number]),
+        ...this.traffic.cars.filter((t) => t.pursuer).map((t) => [t.vehicle.x, t.vehicle.z] as [number, number]),
+      ],
+      spray: this.world.sprayBooths.map((b) => [b.x, b.z] as [number, number]),
     };
   }
 

@@ -13,7 +13,7 @@ import type { InstancePool, PoolItem } from "./pools";
 import { PropField, buildProps } from "./props";
 import { buildRaceMarks } from "./races";
 import { advanceSignals } from "./signals";
-import { coastX, mulberry32, terrainHeight, padY } from "./terrain";
+import { coastX, groundY, mulberry32, terrainHeight, padY } from "./terrain";
 import { buildArtLibrary, makeSignMaterial, poolTime, signGlow, SIGN_GLOW_DAY, type SignOptions } from "./textures";
 import { buildVegetation } from "./vegetation";
 
@@ -37,6 +37,8 @@ export interface WorldBuild {
   grid: ColliderGrid;
   props: PropField;
   parkingSpots: ParkingSpot[];
+  /** Pay'n spray booths: sit inside one a moment and the car comes out resprayed, heat gone. */
+  sprayBooths: Array<{ x: number; z: number; yaw: number }>;
   benches: BenchSpot[];
   towels: TowelSpot[];
   update(time: number, dt: number, camera: THREE.PerspectiveCamera, focus: THREE.Vector3, wide: boolean): void;
@@ -612,6 +614,43 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
   const attractions = buildAttractions(group, art, (r, top) => city.solid(r, top));
   const pools: InstancePool[] = [...street.pools, ...greenery.pools];
 
+  // Pay'n spray booths: a canopy over two out-of-the-way parking spots, taken out of the parked-car pool.
+  const sprayBooths: Array<{ x: number; z: number; yaw: number }> = [];
+  {
+    const farFrom = (x: number, z: number) => (a: ParkingSpot, b: ParkingSpot): number =>
+      Math.hypot(b.x - x, b.z - z) - Math.hypot(a.x - x, a.z - z);
+    const first = [...spots].sort(farFrom(SPAWN.x, SPAWN.z))[0];
+    const second = [...spots].sort(farFrom(first.x, first.z))[0];
+    for (const spot of [first, second]) {
+      const i = spots.indexOf(spot);
+      if (i >= 0) spots.splice(i, 1);
+      sprayBooths.push({ x: spot.x, z: spot.z, yaw: spot.yaw });
+      const gy = groundY(spot.x, spot.z);
+      const booth = new THREE.Group();
+      booth.position.set(spot.x, gy, spot.z);
+      booth.rotation.y = spot.yaw;
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.06, 7.4), new THREE.MeshStandardMaterial({ color: 0x3a3f44, roughness: 0.9 }));
+      pad.position.y = 0.03;
+      pad.receiveShadow = true;
+      booth.add(pad);
+      const postMat = new THREE.MeshStandardMaterial({ color: 0x8f1f2f, roughness: 0.55, metalness: 0.35 });
+      const postGeo = new THREE.BoxGeometry(0.28, 3.4, 0.28);
+      for (const [px, pz] of [[-2.2, -3.4], [2.2, -3.4], [-2.2, 3.4], [2.2, 3.4]] as const) {
+        const post = new THREE.Mesh(postGeo, postMat);
+        post.position.set(px, 1.7, pz);
+        post.castShadow = true;
+        booth.add(post);
+      }
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.22, 8.4), new THREE.MeshStandardMaterial({ color: 0xb02334, roughness: 0.5 }));
+      roof.position.y = 3.5;
+      roof.castShadow = true;
+      booth.add(roof);
+      group.add(booth);
+      const fx = Math.sin(spot.yaw), fz = Math.cos(spot.yaw);
+      letters("SPRAY · $200", spot.x + fx * 4.3, gy + 3.05, spot.z + fz * 4.3, 4.6, 0.9, spot.yaw + Math.PI);
+    }
+  }
+
   // Cars may not use the pier; people can.
   const grid = new ColliderGrid(city.colliders);
   for (let i = spots.length - 1; i > 0; i--) {
@@ -625,6 +664,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
     grid,
     props: field,
     parkingSpots: spots,
+    sprayBooths,
     benches: street.benches,
     towels,
     update(time, dt, camera, focus, wide) {

@@ -83,6 +83,8 @@ export default function Minimap({ game }: { game: OpenWorldGame }) {
       dots(s.traffic, "#101617", 0.0205);
       dots(s.traffic, "#ff7d4d", 0.0145);
       dots(s.raceRivals, "#ff4455", 0.023);
+      dots(s.spray, "#ffb02e", 0.02);
+      dots(s.police, "#3f8cff", 0.021);
       for (const p of Object.values(HELIPADS)) {
         const [a, b] = to(p.x, p.z);
         if (shown(a, b, size * 0.04)) drawPad(g, a, b, size * 0.036);
