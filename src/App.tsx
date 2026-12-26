@@ -28,6 +28,7 @@ const INITIAL_TELEMETRY: Telemetry = {
   vehicleHealth: null,
   wheels: 0,
   headlights: false,
+    clock: "16:42",
   indicator: 0,
   indicatorLit: false,
   brakeLights: false,

@@ -157,6 +157,20 @@ const STEEL = rgb("#4b5457");
 const DARK = rgb("#202629");
 const LENS: RGB = [2.6, 2.35, 1.8];
 
+/** Soft round falloff, white-hot in the middle: the pool a lamp throws on the road. */
+const glowTex = (): THREE.Texture => {
+  const n = 64, data = new Uint8Array(n * n * 4);
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const d = Math.hypot(x - 31.5, y - 31.5) / 31.5;
+    const a = Math.max(0, 1 - d);
+    const i = (y * n + x) * 4;
+    data[i] = 255; data[i + 1] = 214; data[i + 2] = 150; data[i + 3] = Math.round(a * a * 255);
+  }
+  const t = new THREE.DataTexture(data, n, n);
+  t.needsUpdate = true;
+  return t;
+};
+
 const lampGeo = (): THREE.BufferGeometry => shape((g) => {
   g.cyl(0, 0, 0, 0.2, 0.17, 0.55, 8, DARK);
   g.cyl(0, 0.55, 0, 0.1, 0.065, 7, 8, STEEL);
@@ -345,6 +359,8 @@ export interface StreetSet {
   trees: Array<{ x: number; z: number }>;
   benches: Array<{ x: number; y: number; z: number; yaw: number }>;
   update(dt: number, x: number, z: number): void;
+  /** Lamp lenses and their pools on the tarmac, 0 by day, 1 in the small hours. */
+  setDark(d: number): void;
 }
 
 export interface PropInput {
@@ -448,7 +464,21 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
     pools.push(p);
     return p;
   };
-  pool("lamps", lampGeo(), metal, lamps, 380, 0.14, true, false, 7.5);
+  const lampLens = new THREE.MeshBasicMaterial({ toneMapped: false });
+  lampLens.color.setRGB(0.045, 0.055, 0.065);
+  const lampPool = new THREE.MeshBasicMaterial({
+    map: glowTex(), transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false,
+    color: new THREE.Color(1, 0.72, 0.42),
+  });
+  const lensGeo = new THREE.BoxGeometry(0.26, 0.07, 0.64);
+  lensGeo.translate(0, 7.46, 2.35);
+  const poolGeo = new THREE.CircleGeometry(4.4, 24).rotateX(-Math.PI / 2);
+  poolGeo.translate(0, 0.08, 2.35);
+  pool("lamps", lampGeo(), metal, lamps, 380, 0.14, true, false, 7.5, [
+    { geo: lensGeo, mat: lampLens, cast: false },
+    { geo: poolGeo, mat: lampPool, cast: false },
+  ]);
   pool("signals", signalGeo(), metal, signals, 330, 0.16, true, false, 5.9, [signs.hanger(signals.length)]);
   for (const s of signs.sets) pool(s.name, s.parts[0].geo, s.parts[0].mat, s.items, s.radius, s.hit, true, false, s.tall, s.parts.slice(1));
   pool("hydrants", hydrantGeo(), trim, hydrants, 130, 0.2);
@@ -477,5 +507,12 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
       seats.push({ x: b.x + o * c + 0.06 * s, y: b.y, z: b.z - o * s + 0.06 * c, yaw: b.rot });
     }
   }
-  return { pools, trees, benches: seats, update: (dt, x, z) => lights.update(dt, x, z, field.moving) };
+  return {
+    pools, trees, benches: seats,
+    update: (dt, x, z) => lights.update(dt, x, z, field.moving),
+    setDark: (d: number): void => {
+      lampLens.color.setRGB(0.045 + 2.5 * d, 0.055 + 1.55 * d, 0.065 + 0.75 * d);
+      lampPool.opacity = 0.27 * d;
+    },
+  };
 }

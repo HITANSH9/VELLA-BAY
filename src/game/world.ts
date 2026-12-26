@@ -5,7 +5,7 @@ import { buildEateries } from "./eatery";
 import { buildAttractions } from "./attractions";
 import { Builder, rectAt, type Rect } from "./buildings";
 import { ColliderGrid } from "./collision";
-import { buildEnvironment } from "./environment";
+import { buildEnvironment, type Environment } from "./environment";
 import { ChunkedGeo, WHITE, rgb, type RGB } from "./geo";
 import { buildPavements, buildStreets, buildTerrain } from "./ground";
 import { BLOCKS, BOARDWALK, CANAL, HIGHWAY, HIGHWAY_EXITS, KERB, LAKE, OUTER, PARK_PATHS, PIER, SEGMENTS, SIDEWALK, SPAWN, TOWN, blockNear, canalCut, inCanal, isRoadAt, kerbAt, HELIPADS, shopAt, type Block } from "./layout";
@@ -13,7 +13,7 @@ import type { InstancePool, PoolItem } from "./pools";
 import { PropField, buildProps } from "./props";
 import { advanceSignals } from "./signals";
 import { coastX, mulberry32, terrainHeight, padY } from "./terrain";
-import { buildArtLibrary, makeSignMaterial, poolTime, type SignOptions } from "./textures";
+import { buildArtLibrary, makeSignMaterial, poolTime, signGlow, SIGN_GLOW_DAY, type SignOptions } from "./textures";
 import { buildVegetation } from "./vegetation";
 
 export interface ParkingSpot {
@@ -32,6 +32,7 @@ export type TowelSpot = BenchSpot;
 
 export interface WorldBuild {
   group: THREE.Group;
+  env: Environment;
   grid: ColliderGrid;
   props: PropField;
   parkingSpots: ParkingSpot[];
@@ -612,6 +613,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
 
   return {
     group,
+    env,
     grid,
     props: field,
     parkingSpots: spots,
@@ -620,6 +622,12 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
     update(time, dt, camera, focus, wide) {
       advanceSignals(dt);
       env.update(time, camera, focus, wide);
+      // Nightfall: lamps wake, windows light, signs come up.
+      const dk = env.dark;
+      street.setDark(dk);
+      const boost = 1 + 2.6 * dk;
+      for (const m of art.lit) m.emissiveIntensity = boost;
+      for (const m of signGlow) m.emissiveIntensity = SIGN_GLOW_DAY * (1 + 4.5 * dk);
       attractions.update(time, dt);
       greenery.update(time);
       field.update(dt);

@@ -15,34 +15,49 @@ const NOISE = /* glsl */ `
 
 /** Clear-sky colour, shared by the dome and the water's reflections. */
 const SKY = /* glsl */ `
+  uniform vec3 uTint, uHorWarm;
   vec3 skyBase(vec3 d, vec3 sun, vec3 haze) {
     float h = max(d.y, 0.0), sd = max(dot(d, sun), 0.0);
     float toward = pow(max(dot(normalize(d.xz + 1e-5), normalize(sun.xz)), 0.0), 2.0);
-    vec3 hor = mix(haze * 1.02, vec3(1.0, 0.83, 0.62), toward * 0.55);
+    vec3 hor = mix(haze * 1.02, uHorWarm, toward * 0.55);
     vec3 c = mix(vec3(0.34, 0.56, 0.84), vec3(0.075, 0.21, 0.52), smoothstep(0.06, 0.8, h));
     c = mix(hor, c, smoothstep(-0.02, 0.3, h));
     c += vec3(1.0, 0.8, 0.55) * (pow(sd, 6.0) * 0.14 + pow(sd, 48.0) * 0.32);
-    return c;
+    return c * uTint;
   }
 `;
 
 const skyFrag = /* glsl */ `
-  uniform float uTime, uDisc, uSat; uniform vec3 uSun, uHaze; uniform sampler2D uSky; varying vec3 vDir;
+  uniform float uTime, uDisc, uSat, uDay; uniform vec3 uSun, uHaze, uCloudTint, uDiscCol; uniform sampler2D uSky; varying vec3 vDir;
   ${SKY}
+  float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
   void main() {
     vec3 d = normalize(vDir);
     float sd = max(dot(d, uSun), 0.0);
     vec3 c = skyBase(d, uSun, uHaze);
-    c += vec3(1.0, 0.94, 0.82) * uDisc * smoothstep(0.99935, 0.9998, sd);
+    c += uDiscCol * uDisc * smoothstep(0.99982, 0.99993, sd);
     // Photographed sky: real clouds, warmed towards the horizon so it meets the haze.
     vec2 at = vec2(fract(atan(d.x, d.z) / 6.2831853 + uTime * 0.00006), clamp(1.0 - asin(clamp(d.y, 0.0, 1.0)) / 1.5707963, 0.002, 0.998));
     vec3 p = textureLod(uSky, at, 0.0).rgb;
-    p = p * p * 1.8 * 1.5;
+    p = p * p * 1.8 * 1.3;
     float pl = dot(p, vec3(0.2126, 0.7152, 0.0722));
     p = max(mix(vec3(pl), p, 1.5), 0.0);
+    p *= uCloudTint;
     float glare = smoothstep(0.9, 1.0, sd);
-    c = mix(c, p / (1.0 + max(max(p.r, max(p.g, p.b)) - 0.55, 0.0) * 1.05), smoothstep(0.0, 0.12, d.y) * (1.0 - glare * 0.35));
+    // The photographer's own horizon (distant hills in the plate) must not
+    // outshine the real one after dark, so the plate fades out at night.
+    c = mix(c, p / (1.0 + max(max(p.r, max(p.g, p.b)) - 0.55, 0.0) * 1.05), smoothstep(0.0, 0.12, d.y) * (1.0 - glare * 0.35) * mix(0.12, 1.0, uDay));
     c = mix(uHaze, c, smoothstep(-0.05, 0.03, d.y));
+    // Stars, once the sun is down.
+    if (uDay < 0.98 && d.y > 0.0) {
+      vec2 suv = vec2(atan(d.x, d.z) * 140.0, asin(clamp(d.y, -1.0, 1.0)) * 140.0);
+      vec2 id = floor(suv), f = fract(suv) - 0.5;
+      float hs = h21(id);
+      vec2 off = (vec2(h21(id + 7.31), h21(id + 3.97)) - 0.5) * 0.6;
+      float star = smoothstep(0.22, 0.0, length(f - off)) * step(0.985, hs);
+      float samt = clamp((0.25 - uDay) / 0.25, 0.0, 1.0);
+      c += vec3(0.72, 0.8, 1.0) * star * samt * samt * smoothstep(0.02, 0.3, d.y) * 1.4;
+    }
     c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.03, 1.0, 0.95), c, uSat);
     gl_FragColor = vec4(c, 1.0);
     #include <tonemapping_fragment>
@@ -66,7 +81,7 @@ const seaVert = /* glsl */ `
 `;
 
 const seaFrag = /* glsl */ `
-  uniform float uTime, uFog; uniform vec3 uSun, uHaze; varying vec3 vW;
+  uniform float uTime, uFog, uGlitter; uniform vec3 uSun, uHaze, uDiscCol; varying vec3 vW;
   ${NOISE} ${SKY}
   void main() {
     vec3 V = cameraPosition - vW; float dist = length(V); V /= dist;
@@ -93,8 +108,9 @@ const seaFrag = /* glsl */ `
     vec3 sky = skyBase(normalize(R), uSun, uHaze);
     sky = mix(sky, mix(vec3(0.13, 0.15, 0.13), sky * 0.55, smoothstep(0.18, 0.5, R.y + (N.x + N.z) * 0.5)), canal);
     body = mix(body, vec3(0.028, 0.075, 0.07), canal);
+    body *= uTint;
     vec3 c = mix(body, sky, fr);
-    c += vec3(1.0, 0.86, 0.62) * pow(max(dot(R, uSun), 0.0), 420.0) * 9.0 * (1.0 - canal * 0.8);
+    c += uDiscCol * pow(max(dot(R, uSun), 0.0), 420.0) * 9.0 * uGlitter * (1.0 - canal * 0.8);
     // Surf: two soft sets of breakers rolling towards the sand.
     float n = fbm(vW.xz * vec2(0.22, 0.12) + uTime * 0.05);
     float roll = fract(d * 0.045 + uTime * 0.045 + n * 0.35);
@@ -102,7 +118,7 @@ const seaFrag = /* glsl */ `
     foam += smoothstep(5.0 + n * 4.0, 0.0, d + sin(uTime * 0.7 + vW.z * 0.05) * 1.6) * 0.8 * smoothstep(0.3, 0.55, n);
     // The canal runs inland of the waterline: still, darker water without surf.
     foam *= smoothstep(-20.0, -8.0, d);
-    c = mix(c, vec3(0.92, 0.95, 0.94), clamp(foam, 0.0, 0.9));
+    c = mix(c, vec3(0.92, 0.95, 0.94) * uTint, clamp(foam, 0.0, 0.9));
     c = mix(c, uHaze, 1.0 - exp(-pow(dist * uFog, 2.0)));
     gl_FragColor = vec4(c, 1.0);
     #include <tonemapping_fragment>
@@ -112,6 +128,12 @@ const seaFrag = /* glsl */ `
 
 export interface Environment {
   update(time: number, camera: THREE.PerspectiveCamera, focus: THREE.Vector3, wide: boolean): void;
+  /** 0 at noon, 1 in the small hours: how much of the night is on. */
+  readonly dark: number;
+  /** World-clock hours, 0..24. */
+  readonly hours: number;
+  /** Jump the clock forwards (for the impatient, and for testing). */
+  skip(h: number): void;
 }
 
 /** Sky, sea, sunlight and the reflection map every glossy surface uses. */
@@ -130,6 +152,12 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
     uSky: { value: clouds },
     uDisc: { value: 14 },
     uSat: { value: 1 },
+    uDay: { value: 1 },
+    uTint: { value: new THREE.Color(1, 1, 1) },
+    uCloudTint: { value: new THREE.Color(1, 1, 1) },
+    uGlitter: { value: 1 },
+    uHorWarm: { value: new THREE.Color(1.0, 0.83, 0.62) },
+    uDiscCol: { value: new THREE.Color(1.0, 0.94, 0.82) },
     uFog: { value: scene.fog instanceof THREE.FogExp2 ? scene.fog.density : 0.0006 },
   });
   const skyMat = new THREE.ShaderMaterial({ vertexShader: skyVert, fragmentShader: skyFrag, uniforms: uniforms(), defines, side: THREE.BackSide, depthWrite: false, depthTest: false });
@@ -173,7 +201,9 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   }
 
   /* ---------------- lights ---------------- */
-  scene.add(new THREE.HemisphereLight(0xd3dce6, 0xa08c70, 0.32));
+  const hemi = new THREE.HemisphereLight(0xd3dce6, 0xa08c70, 0.32);
+  scene.add(hemi);
+  const fog = scene.fog instanceof THREE.FogExp2 ? scene.fog : null;
   const sun = new THREE.DirectionalLight(0xffdfb4, 4);
   sun.castShadow = true;
   const res = low ? 1024 : 4096, reach = low ? 70 : 96;
@@ -183,8 +213,11 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   sun.shadow.radius = 2.4;
   scene.add(sun, sun.target);
 
-  const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), SUN_DIR).normalize();
-  const upish = new THREE.Vector3().crossVectors(SUN_DIR, right);
+  const UP = new THREE.Vector3(0, 1, 0);
+  const right = new THREE.Vector3(1, 0, 0);
+  const upish = new THREE.Vector3(0, 1, 0);
+  /** Sun by day, moon by night: where the one strong light comes from. */
+  const lightDir = SUN_DIR.clone();
   let range = 0;
   const aim = (focus: THREE.Vector3, r: number): void => {
     if (r !== range) {
@@ -197,15 +230,90 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
       c.updateProjectionMatrix();
     }
     // Snap to whole shadow texels so edges don't crawl while driving.
+    right.crossVectors(UP, lightDir);
+    if (right.lengthSq() < 1e-6) right.set(1, 0, 0); else right.normalize();
+    upish.crossVectors(lightDir, right);
     const t = (2 * r) / res;
     const a = Math.round(focus.dot(right) / t) * t, b = Math.round(focus.dot(upish) / t) * t;
-    sun.target.position.copy(right).multiplyScalar(a).addScaledVector(upish, b).addScaledVector(SUN_DIR, focus.dot(SUN_DIR));
-    sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 480);
+    sun.target.position.copy(right).multiplyScalar(a).addScaledVector(upish, b).addScaledVector(lightDir, focus.dot(lightDir));
+    sun.position.copy(sun.target.position).addScaledVector(lightDir, 480);
     sun.target.updateMatrixWorld();
   };
 
+  /* ---------------- day and night ----------------
+     One full turn of the clock takes sixteen real minutes. The sun climbs
+     in the east, crosses the south at noon and sets over the bay in the
+     west; after dark the same light becomes the moon, high in the
+     north-east, and the fog, sky, sea and reflections all follow. */
+  const MOON_DIR = new THREE.Vector3(0.766, 0.62, -0.643).normalize();
+  const sunDir = SUN_DIR.clone();
+  const C = (h: string): THREE.Color => new THREE.Color(h);
+  const fogDay = C("#cfd6d8"), fogNight = C("#101927"), fogSet = C("#df9c63");
+  const sunDay = C("#ffdfb4"), sunSet = C("#ff8a3d"), moonCol = C("#8fa8d8");
+  const hemiDayS = C("#d3dce6"), hemiNightS = C("#2a3955"), hemiDayG = C("#a08c70"), hemiNightG = C("#161310");
+  const tintDay = new THREE.Color(1, 1, 1), tintNight = new THREE.Color(0.11, 0.15, 0.27), tintSet = new THREE.Color(1.08, 0.8, 0.62);
+  const cloudNight = new THREE.Color(0.045, 0.055, 0.09), cloudSet = new THREE.Color(1.18, 0.54, 0.28);
+  const horDay = new THREE.Color(1.0, 0.83, 0.62), horNight = new THREE.Color(0.16, 0.2, 0.3), horSet = new THREE.Color(1.3, 0.48, 0.2);
+  const discDay = new THREE.Color(1.0, 0.94, 0.82), discNight = new THREE.Color(0.5, 0.62, 0.9), discSet = new THREE.Color(1.3, 0.38, 0.12);
+  const tmp = new THREE.Color(), tmp2 = new THREE.Color();
+  const sm = (a: number, b: number, x: number): number => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  let hours = 16.7, lastT = -1, darkNow = 0;
+
   return {
+    get dark() { return darkNow; },
+    get hours() { return hours; },
+    skip(h: number) {
+      hours = (hours + h) % 24;
+      if (hours < 0) hours += 24;
+    },
     update(time, camera, focus, wide) {
+      const dt = lastT < 0 ? 0 : Math.min(Math.max(time - lastT, 0), 0.1);
+      lastT = time;
+      hours = (hours + (dt * 24) / 960) % 24;
+      const f = (hours - 6) / 13.4;
+      const el = Math.sin(Math.PI * f) * 58;
+      const elr = (el * Math.PI) / 180, az = ((100 - 200 * f) * Math.PI) / 180;
+      sunDir.set(Math.sin(az) * Math.cos(elr), Math.sin(elr), Math.cos(az) * Math.cos(elr));
+      const day = sm(-2, 16, el);
+      // The sky itself follows a slower curve than the lights do: at dawn and
+      // dusk the ground can be lit while the dome is still deep blue.
+      const skyDay = sm(-2, 26, el);
+      const warm = Math.pow(Math.min(1, Math.max(0, 1 - Math.abs(el - 2) / 11)), 1.4);
+      const moonAmt = sm(-1, -6, el);
+      darkNow = 1 - day;
+      lightDir.lerpVectors(sunDir, MOON_DIR, moonAmt).normalize();
+      if (fog) {
+        fog.color.copy(fogNight).lerp(fogDay, day).lerp(fogSet, warm * 0.5);
+        fog.density = 0.00062 + 0.00055 * darkNow;
+      }
+      const sunI = 4 * Math.min(1, Math.max(0, Math.sin(elr) * 1.55));
+      sun.color.copy(sunDay).lerp(sunSet, warm).lerp(moonCol, moonAmt);
+      sun.intensity = Math.max(sunI, moonAmt * 0.42);
+      hemi.color.copy(hemiNightS).lerp(hemiDayS, day);
+      hemi.groundColor.copy(hemiNightG).lerp(hemiDayG, day);
+      hemi.intensity = 0.13 + 0.19 * day;
+      scene.environmentIntensity = 0.14 + 0.56 * day;
+      tmp.copy(tintNight).lerp(tintDay, skyDay).lerp(tintSet, warm * 0.45);
+      tmp2.copy(cloudNight).lerp(tintDay, skyDay).lerp(cloudSet, warm * 0.85);
+      for (const m of [skyMat, seaMat]) {
+        m.uniforms.uSun.value.lerpVectors(sunDir, MOON_DIR, moonAmt).normalize();
+        if (fog) m.uniforms.uHaze.value.copy(fog.color);
+        m.uniforms.uTint.value.copy(tmp);
+      }
+      skyMat.uniforms.uDay.value = skyDay;
+      skyMat.uniforms.uCloudTint.value.copy(tmp2);
+      skyMat.uniforms.uDisc.value = 2.2 + 11.8 * skyDay + 3 * warm;
+      tmp.copy(horNight).lerp(horDay, skyDay).lerp(horSet, warm * 0.8);
+      skyMat.uniforms.uHorWarm.value.copy(tmp);
+      seaMat.uniforms.uHorWarm.value.copy(tmp);
+      tmp.copy(discNight).lerp(discDay, sm(-2, 10, el)).lerp(discSet, warm * 0.85).lerp(discNight, moonAmt);
+      skyMat.uniforms.uDiscCol.value.copy(tmp);
+      seaMat.uniforms.uDiscCol.value.copy(tmp);
+      seaMat.uniforms.uGlitter.value = 0.3 + 0.7 * day;
+      if (fog) seaMat.uniforms.uFog.value = fog.density;
       sky.position.copy(camera.position);
       skyMat.uniforms.uTime.value = time;
       seaMat.uniforms.uTime.value = time;

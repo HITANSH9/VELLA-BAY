@@ -1078,6 +1078,8 @@ function poolMaterial(): THREE.MeshStandardMaterial {
 export interface ArtLibrary {
   /** Materials for the static city mesh, keyed by the names used in ChunkedGeo. */
   city: Record<string, THREE.MeshStandardMaterial>;
+  /** Facade materials with lit windows painted in: brighter after dark. */
+  lit: THREE.MeshStandardMaterial[];
   terrain: THREE.MeshStandardMaterial;
   pool: THREE.MeshStandardMaterial;
   bark: THREE.MeshStandardMaterial;
@@ -1097,9 +1099,10 @@ export function buildArtLibrary(renderer: THREE.WebGLRenderer, low: boolean): Ar
     t.anisotropy = aniso;
     return t;
   };
+  const lit: THREE.MeshStandardMaterial[] = [];
   const pbr = (s: Sheet, bump: number, extra: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial => {
     const orm = tex(s.m, false);
-    return new THREE.MeshStandardMaterial({
+    const m = new THREE.MeshStandardMaterial({
       map: tex(s.a, true),
       roughnessMap: orm,
       metalnessMap: orm,
@@ -1110,6 +1113,8 @@ export function buildArtLibrary(renderer: THREE.WebGLRenderer, low: boolean): Ar
       ...(s.e ? { emissiveMap: tex(s.e, true), emissive: new THREE.Color(0xffffff), emissiveIntensity: 1 } : {}),
       ...extra,
     });
+    if (s.e) lit.push(m);
+    return m;
   };
   const r = (n: number): Rng => mulberry32(n);
   const plain = new Sheet(1024, 1024, fine);
@@ -1150,6 +1155,7 @@ export function buildArtLibrary(renderer: THREE.WebGLRenderer, low: boolean): Ar
   };
   return {
     city,
+    lit,
     terrain: countryMaterial(aniso),
     pool: poolMaterial(),
     bark: pbr(paintBark(q), 2.4),
@@ -1176,6 +1182,12 @@ export interface SignOptions {
 }
 
 /** One-off painted sign used by landmarks (pier, hillside letters, hotels). */
+/** Every painted sign, so the whole city of them can glow harder after dark. */
+export const signGlow: THREE.MeshStandardMaterial[] = [];
+
+/** The glow a sign keeps in daylight; night multiplies it. */
+export const SIGN_GLOW_DAY = 0.16;
+
 export function makeSignMaterial(text: string, o: SignOptions = {}): THREE.MeshStandardMaterial {
   const W = o.w ?? 1024, H = o.h ?? 256;
   const g = ctx2d(W, H);
@@ -1201,7 +1213,7 @@ export function makeSignMaterial(text: string, o: SignOptions = {}): THREE.MeshS
   const map = new THREE.CanvasTexture(g.canvas);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 8;
-  return new THREE.MeshStandardMaterial({
+  const m = new THREE.MeshStandardMaterial({
     map,
     transparent: o.transparent ?? false,
     alphaTest: o.transparent ? 0.15 : 0,
@@ -1209,6 +1221,8 @@ export function makeSignMaterial(text: string, o: SignOptions = {}): THREE.MeshS
     roughness: 0.6,
     emissive: new THREE.Color(0xffffff),
     emissiveMap: map,
-    emissiveIntensity: 0.16,
+    emissiveIntensity: SIGN_GLOW_DAY,
   });
+  signGlow.push(m);
+  return m;
 }

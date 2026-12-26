@@ -54,6 +54,13 @@ export interface CombatView {
   hurt: Array<{ angle: number; life: number }>;
 }
 
+/** HH:MM from world-clock hours. */
+function clockOf(hours: number): string {
+  const hh = Math.floor(hours) % 24;
+  const mm = Math.floor((hours - Math.floor(hours)) * 60);
+  return `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+}
+
 export interface Telemetry {
   mode: GameMode;
   speedMph: number;
@@ -72,6 +79,8 @@ export interface Telemetry {
   wheels: number;
   /** Headlights and tail lamps are on. */
   headlights: boolean;
+  /** World clock, HH:MM. */
+  clock: string;
   /** Which indicator is going: −1 left, 0 neither, 1 right. */
   indicator: -1 | 0 | 1;
   /** True in the lit half of the flash, so the dashboard tell-tale blinks with the lamp. */
@@ -391,6 +400,8 @@ export class OpenWorldGame {
   private readonly passing: Passing[] = [];
   /** The wheel has been turned since the signal went on, so it may cancel itself. */
   private signalTurned = false;
+  /** Headlights already put themselves on for this night. */
+  private nightLit = false;
   private readonly driven: DriveState = { type: "sedan", maxSpeed: 36, speed: 0, pedal: 0, reverse: false, squeal: 0, spin: false, firm: true, alive: true };
 
   constructor(private readonly container: HTMLElement) {
@@ -599,13 +610,14 @@ export class OpenWorldGame {
       if (!e.repeat) this.openWheel();
       return;
     }
-    if (!/^(Key[WASDEGHFCVZXRQL]|Digit[1-4]|Comma|Period|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space)$/.test(e.code)) return;
+    if (!/^(Key[WASDEGHFCVZXRQLT]|Digit[1-4]|Comma|Period|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space)$/.test(e.code)) return;
     e.preventDefault();
     this.wakeAudio();
     if (e.code === "KeyV") return void (e.repeat || this.recenterView());
     if (e.code === "KeyE") return void (e.repeat || this.triggerInteract());
     if (e.code === "KeyG" || e.code === "KeyH") return void (e.repeat || (this.car ? this.setHorn(true) : this.triggerGreet()));
     if (e.code === "KeyL") return void (e.repeat || this.lights());
+    if (e.code === "KeyT") return void (e.repeat || this.world.env.skip(e.shiftKey ? 6 : 1));
     // At the wheel Q and R are the indicators, either side of the horn; on foot they are the weapons.
     if (this.car && (e.code === "KeyQ" || e.code === "KeyR")) return void (e.repeat || this.indicate(e.code === "KeyQ" ? -1 : 1));
     if (e.code === "KeyR") return void (e.repeat || this.triggerReload());
@@ -1741,6 +1753,16 @@ export class OpenWorldGame {
     const box = (q: Vehicle, driven: boolean): void => void this.hazards.push({ x: q.x, z: q.z, radius: 0, hl: q.spec.length / 2, hw: q.spec.width / 2, yaw: q.yaw, speed: Math.hypot(q.vx, q.vz), driven, player: driven });
     for (const p of this.parked) if (isRoadAt(p.x, p.z)) box(p, false);
     if (v) box(v, true);
+    // After dark every driver in the city puts their lights on.
+    const darkNow = this.world.env.dark;
+    const nightHeads = darkNow > 0.45;
+    for (const t of this.traffic.cars) t.vehicle.heads = nightHeads || t.vehicle.shirt % 9 < 2;
+    if (this.car && !this.down) {
+      if (darkNow > 0.55 && !this.nightLit) {
+        this.nightLit = true;
+        if (!this.car.heads) this.lights();
+      } else if (darkNow < 0.3) this.nightLit = false;
+    }
     this.traffic.update(dt, { x, z }, this.hazards);
     for (const h of this.traffic.honks) {
       if (h.style === "skid") {
@@ -2739,6 +2761,7 @@ export class OpenWorldGame {
       mode: this.mode,
       speedMph: Math.round((v ? Math.hypot(v.vx, v.vz) : Math.hypot(this.walkX, this.walkZ)) * 2.237),
       headlights: !!v?.heads,
+      clock: clockOf(this.world.env.hours),
       indicator: v ? v.signal : 0,
       indicatorLit: !!v && v.signal !== 0 && (((now / 1000) * BLINK_HZ + v.signalT) % 1) < BLINK_DUTY,
       brakeLights: !!v?.braking,
