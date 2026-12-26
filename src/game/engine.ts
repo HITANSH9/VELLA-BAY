@@ -1639,7 +1639,7 @@ export class OpenWorldGame {
     let slide = 0, screech = false, drift = false, before = v.speed;
     for (let k = 0; k < n; k++) {
       const [gx, gz] = isRoadAt(v.x, v.z) ? [0, 0] : terrainGradient(v.x, v.z, 1.6);
-      const r = stepCar(v, input, isFirmAt(v.x, v.z), -8.4 * (gx * Math.sin(v.yaw) + gz * Math.cos(v.yaw)), h);
+      const r = stepCar(v, input, isFirmAt(v.x, v.z), -8.4 * (gx * Math.sin(v.yaw) + gz * Math.cos(v.yaw)), h, this.world.env.wet);
       slide = Math.max(slide, Math.abs(r.slip));
       screech ||= r.screech;
       drift ||= r.drifting;

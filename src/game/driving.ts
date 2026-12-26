@@ -37,7 +37,9 @@ export function steeringLock(v: Vehicle, speed: number, firm: boolean): number {
   return Math.min(v.spec.steer, Math.atan((v.spec.wheelBase * g) / Math.max(1, speed * speed)));
 }
 
-export function stepCar(v: Vehicle, input: DriveInput, firm: boolean, slopeAccel: number, dt: number): DriveReport {
+export function stepCar(v: Vehicle, input: DriveInput, firm: boolean, slopeAccel: number, dt: number, wet = 0): DriveReport {
+  // Rain: less of everything the tyres are asked for — drive, brake and hold the line.
+  const engK = 1 - 0.12 * wet, brakeK = 1 - 0.35 * wet, gripK = 1 - 0.45 * wet;
   const s = Math.sin(v.yaw), c = Math.cos(v.yaw), L = v.spec.wheelBase, rear = L * 0.5;
   let vf = v.vx * s + v.vz * c; // forward
   let vl = v.vx * c - v.vz * s; // towards the car's left
@@ -59,21 +61,21 @@ export function stepCar(v: Vehicle, input: DriveInput, firm: boolean, slopeAccel
   let acc = slopeAccel;
   v.braking = false;
   if (t > 0.04 && vf < -0.4) {
-    acc += v.spec.brake * t;
+    acc += v.spec.brake * brakeK * t;
     v.braking = true;
   } else if (t > 0.04) {
-    acc += engine * v.spec.accel * t * Math.max(0, 1 - Math.pow(Math.max(0, vf) / top, 1.6));
+    acc += engine * engK * v.spec.accel * t * Math.max(0, 1 - Math.pow(Math.max(0, vf) / top, 1.6));
   } else if (t < -0.04 && vf > 0.4) {
-    acc += v.spec.brake * t;
+    acc += v.spec.brake * brakeK * t;
     v.braking = true;
   } else if (t < -0.04) {
-    acc += engine * v.spec.accel * 0.6 * t * Math.max(0, 1 - av / (firm ? 9 : 6));
+    acc += engine * engK * v.spec.accel * 0.6 * t * Math.max(0, 1 - av / (firm ? 9 : 6));
   } else {
     acc -= Math.sign(vf) * Math.min(av / dt, 1.7 + av * 0.055);
   }
   acc -= Math.sign(vf) * (0.0016 * vf * vf + (firm ? 0 : 1.2 + av * 0.09));
   if (hand) {
-    acc -= Math.sign(vf) * Math.min(av / dt, v.spec.brake * 0.4);
+    acc -= Math.sign(vf) * Math.min(av / dt, v.spec.brake * 0.4 * brakeK);
     v.braking = true;
   }
   const before = vf;
@@ -93,7 +95,7 @@ export function stepCar(v: Vehicle, input: DriveInput, firm: boolean, slopeAccel
 
   /* ---- sideways grip ---- */
   const hold = hand && av > 4 ? (firm ? 5 : 3.6) : sliding ? (firm ? (t > 0.3 ? 11 : 14) : 6.5) : firm ? 24 : 12;
-  const force = clamp(vf * v.yawRate - slip * (hand ? 0.9 : 9), -hold, hold);
+  const force = clamp(vf * v.yawRate - slip * (hand ? 0.9 : 9), -hold * gripK, hold * gripK);
   vl += force * dt;
   vf -= Math.sign(vf) * Math.min(Math.abs(vf), Math.abs(slip) * (hand ? 0.25 : 0.5) * dt);
   if (av < 0.6 && Math.abs(t) < 0.04) vl *= Math.exp(-10 * dt);
