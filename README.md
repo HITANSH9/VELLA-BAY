@@ -1,7 +1,10 @@
 # Vela Bay
 
-A small open-world night city in the browser: walk around, take any car you
-like, and see where it goes. Built with Vite, TypeScript, React and three.js.
+A small open-world city in the browser, lived through a full day-night
+cycle: rain fronts roll in off the bay, street races run at marked start
+lines, and the wanted level brings cruisers after you — shake the heat at a
+SPRAY booth. Walk around, take any car you like, and see where it goes.
+Built with Vite, TypeScript, React and three.js.
 
 ## Running it
 
@@ -35,15 +38,27 @@ no server needed.
 
 | Key | What |
 | --- | --- |
-| WASD | Walk / drive |
+| WASD / arrows | Walk / drive |
 | Mouse | Look around |
-| E | Get in / out of a car |
-| Hold Alt | Choose a weapon |
+| E | Get in / out of a car, or use what is in front of you |
+| F (hold) | Fire / punch |
+| Right mouse (hold) | Aim / block |
+| R | Reload (on foot) |
+| Hold Alt, or 1–4, Q | Weapon wheel / pick a weapon / last weapon |
+| L | Headlights |
+| Q / R | Indicators, left / right (while driving) |
+| Space | Jump (on foot) / handbrake (driving) |
+| C (hold) | Look back |
+| X / Z | Zoom the camera out / in |
+| V | Recentre the view |
+| G or H | Horn (driving) / greet (on foot) |
+| T (Shift+T) | Pass an hour (six hours) |
 | M | Map |
-| P | Pause and controls |
+| P / Esc | Pause and controls |
 
-While driving: **F** toggles headlights, **Q/E** (or the arrow keys) work
-the indicators, and braking lights the brake lamps.
+Braking lights the brake lamps; the steering wheel turns the signal off
+again, like a real car. Full day-night and weather run on their own — Hold
+**T** is just there for impatient people.
 
 ## Layout
 
