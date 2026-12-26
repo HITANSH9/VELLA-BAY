@@ -3316,7 +3316,7 @@ export class OpenWorldGame {
     this.sfx.pickup();
   }
 
-  private toggleJob(): void {
+  toggleJob(): void {
     if (this.phase !== "playing" || this.down || this.photo) return;
     if (this.jobActive) {
       const dest = this.jobActive;
@@ -3400,7 +3400,7 @@ export class OpenWorldGame {
   private phDist = 8;
   private phFov = 55;
 
-  private togglePhoto(): void {
+  togglePhoto(): void {
     if (this.phase !== "playing" || this.down || this.wheel.open) return;
     this.photo = !this.photo;
     if (this.photo) {
@@ -3417,13 +3417,13 @@ export class OpenWorldGame {
     this.phAz = this.cam.azNow;
     this.phPol = clamp(this.cam.polNow, 0.15, 1.52);
     this.phDist = this.cam.distNow;
-    const run = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight");
+    const run = this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.touchRun;
     const sp = this.phDist * 0.9 * (run ? 3 : 1) * dt;
     if (sp > 0) {
       this.camera.getWorldDirection(this.focus).setY(0).normalize();
       const r = this.cam.right;
-      const f = (this.keys.has("KeyW") ? 1 : 0) - (this.keys.has("KeyS") ? 1 : 0);
-      const s = (this.keys.has("KeyD") ? 1 : 0) - (this.keys.has("KeyA") ? 1 : 0);
+      const f = (this.keys.has("KeyW") ? 1 : 0) - (this.keys.has("KeyS") ? 1 : 0) + this.stick.y;
+      const s = (this.keys.has("KeyD") ? 1 : 0) - (this.keys.has("KeyA") ? 1 : 0) + this.stick.x;
       this.phTarget.x = clamp(this.phTarget.x + this.focus.x * f * sp + r.x * s * sp, -640, 640);
       this.phTarget.z = clamp(this.phTarget.z + this.focus.z * f * sp + r.z * s * sp, -640, 640);
     }

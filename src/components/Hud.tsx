@@ -120,7 +120,7 @@ export default function Hud({ game, telemetry: t, isTouch, onOpenMenu, onOpenMap
             <Prompt k="Space">Save shot</Prompt>
           </>
         )}
-        {isTouch && <span className="text-cream/80">Drag to look around</span>}
+        {isTouch && <span className="text-cream/80">Drag to look · stick to move</span>}
       </div>
     </section>
   );

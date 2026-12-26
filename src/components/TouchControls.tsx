@@ -219,10 +219,18 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
       {/* ---------- actions: what is at hand on top, the thumb buttons below ---------- */}
       <div className="flex min-w-0 flex-col items-end gap-3">
         <div className="flex flex-col items-end gap-2 landscape:flex-row landscape:items-center">
-          {!inCar && !telemetry.down && telemetry.npcPrompt && <Pill label="Talk" onTap={() => game.triggerGreet()} />}
-          {!telemetry.down && (inCar || telemetry.prompt) && <Pill main label={inCar ? "Get out" : telemetry.prompt ?? ""} onTap={() => game.triggerInteract()} />}
+          {telemetry.photo ? (
+            <Pill main label="Exit photo" onTap={() => game.togglePhoto()} />
+          ) : (
+            <>
+              {!telemetry.down && <Pill label="Photo" onTap={() => game.togglePhoto()} />}
+              {!inCar && !telemetry.down && telemetry.npcPrompt && <Pill label="Talk" onTap={() => game.triggerGreet()} />}
+              {!telemetry.down && telemetry.job && <Pill label={telemetry.job.offer ? `Job · $${telemetry.job.pay}` : "Drop job"} onTap={() => game.toggleJob()} />}
+              {!telemetry.down && (inCar || telemetry.prompt) && <Pill main label={inCar ? "Get out" : telemetry.prompt ?? ""} onTap={() => game.triggerInteract()} />}
+            </>
+          )}
         </div>
-        {inCar ? (
+        {telemetry.photo ? null : inCar ? (
           <div className="flex items-end gap-3">
             <HoldButton label="Horn" hint="Honk the horn" onHold={(held) => game.setHorn(held)} />
             <HoldButton big label="Brake" hint="Hold for the handbrake" onHold={(held) => game.setTouchBrake(held)} />
