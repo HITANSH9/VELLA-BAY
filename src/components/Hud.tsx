@@ -163,6 +163,13 @@ export default function Hud({ game, telemetry: t, isTouch, onOpenMenu, onOpenMap
               : `${t.race.name} · $${t.race.purse} · stop at the line${t.race.best ? ` · best ${raceTime(t.race.best)}` : ""}`}
           </div>
         )}
+        {t.job && (
+          <div className="hud-text mt-1 text-[13px] font-semibold tabular-nums text-emerald-300/90" aria-label="Courier job">
+            {t.job.offer
+              ? `Courier job · $${t.job.pay} · ${Math.round(t.job.distM)} m${isTouch ? "" : " · press J"}`
+              : `Courier job · $${t.job.pay} · ${Math.round(t.job.distM)} m · ${Math.ceil(t.job.leftS)}s`}
+          </div>
+        )}
         {t.wanted > 0 && !t.down && (
           <div className="mt-2 flex" role="status" aria-label={`Wanted level ${t.wanted} of 5`}>
             {[1, 2, 3, 4, 5].map((n) => (

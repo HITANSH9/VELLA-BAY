@@ -50,6 +50,7 @@ no server needed.
 | Space | Jump (on foot) / handbrake (driving) |
 | C (hold) | Look back |
 | X / Z | Zoom the camera out / in |
+| J | Take or drop a courier job (deliver to the beacon before the clock runs out) |
 | P | Photo mode: freezes time, WASD moves the camera, mouse looks, wheel zooms, [ ] widens/narrows the lens, Space saves a PNG |
 | V | Recentre the view |
 | G or H | Horn (driving) / greet (on foot) |

@@ -129,6 +129,8 @@ export interface Telemetry {
   arrivedAt: number;
   /** Street race on offer or in progress: `live` once the flag drops, `pos` 0 while only on offer. */
   race: { name: string; purse: number; pos: number; total: number; pct: number; live: boolean; best: number | null } | null;
+  /** Courier work on offer or in progress: `offer` while only pitched, `leftS` the seconds to the deadline. */
+  job: { pay: number; distM: number; leftS: number; offer: boolean } | null;
 }
 
 export interface MapSnapshot {
@@ -440,6 +442,11 @@ export class OpenWorldGame {
   private nearestPursuer = Infinity;
   /** Street racing: the next race on the board, the one in progress, and the bookkeeping. */
   private raceIdx = 0;
+  /** Courier jobs: a pitched offer, the delivery in progress, and the next roll. */
+  private jobOffer: { x: number; z: number; pay: number; d: number } | null = null;
+  private jobOfferT = 0;
+  private jobActive: { x: number; z: number; pay: number; deadline: number } | null = null;
+  private jobRollT = 6;
   private raceOfferT = 0;
   private raceSayT = -99;
   private raceLineCache: { def: RaceDef; pts: Array<[number, number]> } | null = null;
@@ -679,7 +686,7 @@ export class OpenWorldGame {
       if (!e.repeat) this.openWheel();
       return;
     }
-    if (!/^(Key[WASDEGHFCVZXRQLTP]|Digit[1-4]|Comma|Period|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space|Bracket(Left|Right))$/.test(e.code)) return;
+    if (!/^(Key[WASDEGHFCVZXRQLTPJ]|Digit[1-4]|Comma|Period|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space|Bracket(Left|Right))$/.test(e.code)) return;
     e.preventDefault();
     this.wakeAudio();
     if (e.code === "KeyV") return void (e.repeat || this.recenterView());
@@ -695,6 +702,7 @@ export class OpenWorldGame {
     }
     // At the wheel Q and R are the indicators, either side of the horn; on foot they are the weapons.
     if (this.car && (e.code === "KeyQ" || e.code === "KeyR")) return void (e.repeat || this.indicate(e.code === "KeyQ" ? -1 : 1));
+    if (e.code === "KeyJ") return void (e.repeat || this.toggleJob());
     if (e.code === "KeyR") return void (e.repeat || this.triggerReload());
     if (e.code === "KeyF") {
       this.keyFire = true;
@@ -2283,6 +2291,7 @@ export class OpenWorldGame {
     }
     this.raceDirector(dt);
     this.sprayUpdate(dt);
+    this.jobDirector(dt);
     this.traffic.update(dt, { x, z }, this.hazards);
     // Cruisers strobe their indicators at the city while the own-mesh lamps flash red and blue up close.
     {
@@ -3152,12 +3161,101 @@ export class OpenWorldGame {
     this.route = findRoute(this.traffic.roads.nodes, this.traffic.roads.edges, x, z, this.waypoint.x, this.waypoint.z);
   }
 
+  /* ================= courier jobs ================= */
+
+  private jobDirector(dt: number): void {
+    if (this.jobActive) {
+      if (this.time > this.jobActive.deadline) this.failJob("Courier job lost · too slow");
+      else if (this.car && this.car.health <= 0) this.failJob("Courier job lost · car wrecked");
+      return;
+    }
+    if (this.jobOffer) {
+      this.jobOfferT -= dt;
+      if (this.jobOfferT <= 0) {
+        this.jobOffer = null;
+        this.jobRollT = 20;
+      }
+      return;
+    }
+    if (!this.car || this.down || this.race || this.phase !== "playing") return;
+    this.jobRollT -= dt;
+    if (this.jobRollT > 0) return;
+    this.jobRollT = 18 + Math.random() * 14;
+    this.makeJobOffer();
+  }
+
+  private makeJobOffer(): void {
+    const pc = this.car;
+    if (!pc) return;
+    const nodes = this.traffic.roads.nodes;
+    let pick: { x: number; z: number; d: number } | null = null;
+    for (let k = 0; k < 60 && !pick; k++) {
+      const n = nodes[(Math.random() * nodes.length) | 0];
+      const d = Math.hypot(n.x - pc.x, n.z - pc.z);
+      if (d > 380 && d < 1050) pick = { x: n.x, z: n.z, d };
+    }
+    if (!pick) return;
+    const pay = Math.max(180, Math.round((140 + pick.d * 0.42) / 5) * 5);
+    this.jobOffer = { ...pick, pay };
+    this.jobOfferT = 75;
+    this.say(`Courier job · $${pay} · ${Math.round(pick.d)} m — press J`);
+    this.sfx.pickup();
+  }
+
+  private toggleJob(): void {
+    if (this.phase !== "playing" || this.down || this.photo) return;
+    if (this.jobActive) {
+      const dest = this.jobActive;
+      this.jobActive = null;
+      if (this.waypoint && Math.hypot(this.waypoint.x - dest.x, this.waypoint.z - dest.z) < 25) this.clearWaypoint();
+      this.say("Courier job dropped");
+      this.jobRollT = 20;
+      return;
+    }
+    if (this.jobOffer && this.car) {
+      const o = this.jobOffer;
+      this.jobOffer = null;
+      this.jobActive = { x: o.x, z: o.z, pay: o.pay, deadline: this.time + (o.d * 1.45) / 11 + 40 };
+      this.setWaypoint(o.x, o.z);
+      this.say(`Courier job · $${o.pay} · ${Math.round(o.d)} m — go`);
+    }
+  }
+
+  private jobArrived(): void {
+    const j = this.jobActive;
+    if (!j || !this.waypoint) return;
+    if (Math.hypot(this.waypoint.x - j.x, this.waypoint.z - j.z) > 25) return;
+    this.jobActive = null;
+    const bonus = Math.round(Math.min(160, Math.max(0, j.deadline - this.time) * 1.2));
+    this.earn(j.pay + bonus, bonus > 25 ? `Courier job done +$${bonus} early bonus` : "Courier job done");
+    this.jobRollT = 14;
+  }
+
+  private failJob(why: string): void {
+    const j = this.jobActive;
+    this.jobActive = null;
+    if (j && this.waypoint && Math.hypot(this.waypoint.x - j.x, this.waypoint.z - j.z) < 25) this.clearWaypoint();
+    this.say(why);
+    this.jobRollT = 16;
+  }
+
+  private jobTelemetry(): { pay: number; distM: number; leftS: number; offer: boolean } | null {
+    if (this.jobActive) {
+      const j = this.jobActive;
+      const x = this.car ? this.car.x : this.pos.x, z = this.car ? this.car.z : this.pos.z;
+      return { pay: j.pay, distM: Math.hypot(j.x - x, j.z - z), leftS: Math.max(0, j.deadline - this.time), offer: false };
+    }
+    if (this.jobOffer && this.car) return { pay: this.jobOffer.pay, distM: this.jobOffer.d, leftS: this.jobOfferT, offer: true };
+    return null;
+  }
+
   private navigate(dt: number): void {
     if (!this.waypoint) return;
     const x = this.car ? this.car.x : this.pos.x, z = this.car ? this.car.z : this.pos.z;
     if (Math.hypot(x - this.waypoint.x, z - this.waypoint.z) < 13) {
       this.arrivedAt = performance.now();
       this.tone([523, 659, 784], 0.5, 0.05);
+      this.jobArrived();
       return this.clearWaypoint();
     }
     if ((this.routeAge -= dt) <= 0) {
@@ -3415,6 +3513,7 @@ export class OpenWorldGame {
       waypoint: this.waypoint ? { ...this.waypoint, distance: this.route ? this.route.length : 0, label: this.locationAt(this.waypoint.x, this.waypoint.z) } : null,
       arrivedAt: this.arrivedAt,
       race: this.raceTelemetry(),
+      job: this.jobTelemetry(),
     };
   }
 
