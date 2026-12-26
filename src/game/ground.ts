@@ -326,8 +326,18 @@ export function buildPavements(geo: ChunkedGeo): void {
   }
   // Under the promenade and Ocean Drive the water runs on; its sides keep going across the sand.
   quay(BEACH_X, CANAL.z0, BEACH_X, CANAL.z1, "w");
-  for (const [z, o] of [[CANAL.z0, -0.6], [CANAL.z1, 0.6]]) for (let k = 0; k < 4; k++) {
-    const len = (BEACH_X - CANAL.x0 - 30) / 4, x = BEACH_X - (k + 0.5) * len;
-    geo.at("plain", x, z).box(x, bed, z + o, len, -bed + 0.7, 1.2, stone, { uv: 12.8 });
+  // The harbour arms step down as they run out to sea and finish in wider
+  // pier heads with beacon posts, instead of stopping mid-bay at full height.
+  for (const [z, o] of [[CANAL.z0, -0.6], [CANAL.z1, 0.6]]) {
+    const len = (BEACH_X - CANAL.x0 - 30) / 4;
+    for (let k = 0; k < 4; k++) {
+      const x = BEACH_X - (k + 0.5) * len;
+      const top = 0.7 - k * 0.4;
+      geo.at("plain", x, z).box(x, bed, z + o, len + 0.05, top - bed, k === 3 ? 2.8 : 3.6, stone, { uv: 12.8 });
+    }
+    const hx = BEACH_X - 4 * len + 1.7;
+    geo.at("plain", hx, z).box(hx, bed, z + o, 3.6, 0.3 - bed, 5.4, stone, { uv: 12.8 });
+    geo.at("plain", hx, z).box(hx, 0.3, z + o, 0.45, 1.6, 0.45, stone, { uv: 12.8 });
+    geo.at("plain", hx, z).box(hx, 1.9, z + o, 0.7, 0.18, 0.7, stone, { uv: 12.8 });
   }
 }
