@@ -359,8 +359,8 @@ export interface StreetSet {
   trees: Array<{ x: number; z: number }>;
   benches: Array<{ x: number; y: number; z: number; yaw: number }>;
   update(dt: number, x: number, z: number): void;
-  /** Lamp lenses and their pools on the tarmac, 0 by day, 1 in the small hours. */
-  setDark(d: number): void;
+  /** Lamp lenses and their pools on the tarmac: nightfall (d) and rain (wet). */
+  setDark(d: number, wet?: number): void;
 }
 
 export interface PropInput {
@@ -510,9 +510,9 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
   return {
     pools, trees, benches: seats,
     update: (dt, x, z) => lights.update(dt, x, z, field.moving),
-    setDark: (d: number): void => {
-      lampLens.color.setRGB(0.045 + 2.5 * d, 0.055 + 1.55 * d, 0.065 + 0.75 * d);
-      lampPool.opacity = 0.27 * d;
+    setDark: (d: number, wet = 0): void => {
+      lampLens.color.setRGB(0.045 + 2.5 * d + 0.55 * wet, 0.055 + 1.55 * d + 0.34 * wet, 0.065 + 0.75 * d + 0.16 * wet);
+      lampPool.opacity = Math.min(0.5, 0.27 * d + 0.16 * wet);
     },
   };
 }

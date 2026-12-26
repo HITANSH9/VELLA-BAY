@@ -81,6 +81,8 @@ export interface Telemetry {
   headlights: boolean;
   /** World clock, HH:MM. */
   clock: string;
+  /** How wet it is out, 0..1. */
+  wet: number;
   /** Which indicator is going: −1 left, 0 neither, 1 right. */
   indicator: -1 | 0 | 1;
   /** True in the lit half of the flash, so the dashboard tell-tale blinks with the lamp. */
@@ -395,6 +397,7 @@ export class OpenWorldGame {
   /* sound */
   private audio: AudioContext | null = null;
   private noise: AudioBuffer | null = null;
+  private rainGain: GainNode | null = null;
   private readonly carsound = new CarSound();
   private readonly ear: Listener = { x: 0, z: 0, vx: 0, vz: 0, rx: 1, rz: 0 };
   private readonly passing: Passing[] = [];
@@ -1085,6 +1088,18 @@ export class OpenWorldGame {
       level.gain.value = 0.02;
       hum.connect(low).connect(level).connect(ctx.destination);
       hum.start();
+      // Rain on rooftops and tarmac: hissy noise that follows the weather.
+      const rainSrc = ctx.createBufferSource(), hp = ctx.createBiquadFilter(), lp = ctx.createBiquadFilter(), rg = ctx.createGain();
+      rainSrc.buffer = buf;
+      rainSrc.loop = true;
+      hp.type = "highpass";
+      hp.frequency.value = 380;
+      lp.type = "lowpass";
+      lp.frequency.value = 3800;
+      rg.gain.value = 0;
+      rainSrc.connect(hp).connect(lp).connect(rg).connect(ctx.destination);
+      rainSrc.start();
+      this.rainGain = rg;
     } catch {
       this.audio = null;
     }
@@ -1762,6 +1777,10 @@ export class OpenWorldGame {
         this.nightLit = true;
         if (!this.car.heads) this.lights();
       } else if (darkNow < 0.3) this.nightLit = false;
+    }
+    if (this.rainGain && this.audio) {
+      const target = this.paused || this.phase !== "playing" ? 0 : this.world.env.wet * (this.car ? 0.05 : 0.13);
+      this.rainGain.gain.setTargetAtTime(target, this.audio.currentTime, 0.4);
     }
     this.traffic.update(dt, { x, z }, this.hazards);
     for (const h of this.traffic.honks) {
@@ -2762,6 +2781,7 @@ export class OpenWorldGame {
       speedMph: Math.round((v ? Math.hypot(v.vx, v.vz) : Math.hypot(this.walkX, this.walkZ)) * 2.237),
       headlights: !!v?.heads,
       clock: clockOf(this.world.env.hours),
+      wet: this.world.env.wet,
       indicator: v ? v.signal : 0,
       indicatorLit: !!v && v.signal !== 0 && (((now / 1000) * BLINK_HZ + v.signalT) % 1) < BLINK_DUTY,
       brakeLights: !!v?.braking,

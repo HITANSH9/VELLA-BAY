@@ -28,7 +28,7 @@ const SKY = /* glsl */ `
 `;
 
 const skyFrag = /* glsl */ `
-  uniform float uTime, uDisc, uSat, uDay; uniform vec3 uSun, uHaze, uCloudTint, uDiscCol; uniform sampler2D uSky; varying vec3 vDir;
+  uniform float uTime, uDisc, uSat, uDay, uWet; uniform vec3 uSun, uHaze, uCloudTint, uDiscCol; uniform sampler2D uSky; varying vec3 vDir;
   ${SKY}
   float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
   void main() {
@@ -56,7 +56,7 @@ const skyFrag = /* glsl */ `
       vec2 off = (vec2(h21(id + 7.31), h21(id + 3.97)) - 0.5) * 0.6;
       float star = smoothstep(0.22, 0.0, length(f - off)) * step(0.985, hs);
       float samt = clamp((0.25 - uDay) / 0.25, 0.0, 1.0);
-      c += vec3(0.72, 0.8, 1.0) * star * samt * samt * smoothstep(0.02, 0.3, d.y) * 1.4;
+      c += vec3(0.72, 0.8, 1.0) * star * samt * samt * (1.0 - uWet) * smoothstep(0.02, 0.3, d.y) * 1.4;
     }
     c = mix(vec3(dot(c, vec3(0.2126, 0.7152, 0.0722))) * vec3(1.03, 1.0, 0.95), c, uSat);
     gl_FragColor = vec4(c, 1.0);
@@ -106,7 +106,7 @@ const seaFrag = /* glsl */ `
     // Between walls the water mirrors stone, trees and house fronts more than open sky.
     float canal = 1.0 - smoothstep(-60.0, -14.0, d);
     vec3 sky = skyBase(normalize(R), uSun, uHaze);
-    sky = mix(sky, mix(vec3(0.13, 0.15, 0.13), sky * 0.55, smoothstep(0.18, 0.5, R.y + (N.x + N.z) * 0.5)), canal);
+    sky = mix(sky, mix(vec3(0.13, 0.15, 0.13) * uTint, sky * 0.55, smoothstep(0.18, 0.5, R.y + (N.x + N.z) * 0.5)), canal);
     body = mix(body, vec3(0.028, 0.075, 0.07), canal);
     body *= uTint;
     vec3 c = mix(body, sky, fr);
@@ -134,6 +134,10 @@ export interface Environment {
   readonly hours: number;
   /** Jump the clock forwards (for the impatient, and for testing). */
   skip(h: number): void;
+  /** How wet it is out: 0 in sunshine, 1 in a downpour. */
+  readonly wet: number;
+  /** Bring on the weather now (testing, and future mood buttons). */
+  setWet(w: number): void;
 }
 
 /** Sky, sea, sunlight and the reflection map every glossy surface uses. */
@@ -153,6 +157,7 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
     uDisc: { value: 14 },
     uSat: { value: 1 },
     uDay: { value: 1 },
+    uWet: { value: 0 },
     uTint: { value: new THREE.Color(1, 1, 1) },
     uCloudTint: { value: new THREE.Color(1, 1, 1) },
     uGlitter: { value: 1 },
@@ -254,6 +259,8 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   const tintDay = new THREE.Color(1, 1, 1), tintNight = new THREE.Color(0.11, 0.15, 0.27), tintSet = new THREE.Color(1.08, 0.8, 0.62);
   const cloudNight = new THREE.Color(0.045, 0.055, 0.09), cloudSet = new THREE.Color(1.18, 0.54, 0.28);
   const horDay = new THREE.Color(1.0, 0.83, 0.62), horNight = new THREE.Color(0.16, 0.2, 0.3), horSet = new THREE.Color(1.3, 0.48, 0.2);
+  const wetFogDay = C("#8fa2af"), wetFogNight = C("#1c2733");
+  const WET_CLOUD = new THREE.Color(0.18, 0.21, 0.26);
   const discDay = new THREE.Color(1.0, 0.94, 0.82), discNight = new THREE.Color(0.5, 0.62, 0.9), discSet = new THREE.Color(1.3, 0.38, 0.12);
   const tmp = new THREE.Color(), tmp2 = new THREE.Color();
   const sm = (a: number, b: number, x: number): number => {
@@ -261,6 +268,27 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
     return t * t * (3 - 2 * t);
   };
   let hours = 16.7, lastT = -1, darkNow = 0;
+  // Weather fronts: every few hours the sky decides to open, or to clear.
+  let wet = 0, wetTarget = 0, wetTimer = 0.9;
+  const tmpW = new THREE.Color();
+
+  /* Rain: streaks recycled in a box that follows the camera. */
+  const DROPS = 2600, SPAN_XZ = 46, SPAN_Y = 26, FALL = 27;
+  const rainPos = new Float32Array(DROPS * 6);
+  const rainXZ = new Float32Array(DROPS * 2);
+  const rainY = new Float32Array(DROPS);
+  for (let i = 0; i < DROPS; i++) {
+    rainXZ[i * 2] = (Math.random() - 0.5) * SPAN_XZ;
+    rainXZ[i * 2 + 1] = (Math.random() - 0.5) * SPAN_XZ;
+    rainY[i] = Math.random() * SPAN_Y;
+  }
+  const rainGeo = new THREE.BufferGeometry();
+  rainGeo.setAttribute("position", new THREE.BufferAttribute(rainPos, 3));
+  const rainMat = new THREE.LineBasicMaterial({ color: 0x9fb4c8, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending });
+  const rain = new THREE.LineSegments(rainGeo, rainMat);
+  rain.frustumCulled = false;
+  rain.name = "rain";
+  scene.add(rain);
 
   return {
     get dark() { return darkNow; },
@@ -273,6 +301,14 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
       const dt = lastT < 0 ? 0 : Math.min(Math.max(time - lastT, 0), 0.1);
       lastT = time;
       hours = (hours + (dt * 24) / 960) % 24;
+      const dh = (dt * 24) / 960;
+      wetTimer -= dh;
+      if (wetTimer <= 0) {
+        const roll = Math.random();
+        wetTarget = roll < 0.52 ? 0 : roll < 0.76 ? 0.35 : 0.75 + Math.random() * 0.25;
+        wetTimer = 1.2 + Math.random() * 2.8;
+      }
+      wet += Math.min(Math.max(wetTarget - wet, -dh * 0.9), dh * 0.9);
       const f = (hours - 6) / 13.4;
       const el = Math.sin(Math.PI * f) * 58;
       const elr = (el * Math.PI) / 180, az = ((100 - 200 * f) * Math.PI) / 180;
@@ -287,37 +323,76 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
       lightDir.lerpVectors(sunDir, MOON_DIR, moonAmt).normalize();
       if (fog) {
         fog.color.copy(fogNight).lerp(fogDay, day).lerp(fogSet, warm * 0.5);
-        fog.density = 0.00062 + 0.00055 * darkNow;
+        tmpW.copy(wetFogNight).lerp(wetFogDay, day);
+        fog.color.lerp(tmpW, wet * 0.75);
+        fog.density = (0.00062 + 0.00055 * darkNow) * (1 + 1.15 * wet);
       }
       const sunI = 4 * Math.min(1, Math.max(0, Math.sin(elr) * 1.55));
       sun.color.copy(sunDay).lerp(sunSet, warm).lerp(moonCol, moonAmt);
-      sun.intensity = Math.max(sunI, moonAmt * 0.42);
+      sun.intensity = Math.max(sunI, moonAmt * 0.42) * (1 - 0.85 * wet);
       hemi.color.copy(hemiNightS).lerp(hemiDayS, day);
       hemi.groundColor.copy(hemiNightG).lerp(hemiDayG, day);
-      hemi.intensity = 0.13 + 0.19 * day;
-      scene.environmentIntensity = 0.14 + 0.56 * day;
+      hemi.intensity = 0.13 + 0.19 * day + 0.09 * wet * day;
+      scene.environmentIntensity = (0.14 + 0.56 * day) * (1 - 0.35 * wet);
       tmp.copy(tintNight).lerp(tintDay, skyDay).lerp(tintSet, warm * 0.45);
+      tmpW.copy(WET_CLOUD).multiplyScalar(0.18 + 0.82 * skyDay);
+      tmp.lerp(tmpW, wet * 0.55).multiplyScalar(1 - 0.45 * wet);
       tmp2.copy(cloudNight).lerp(tintDay, skyDay).lerp(cloudSet, warm * 0.85);
+      tmpW.copy(WET_CLOUD).multiplyScalar(0.14 + 0.86 * skyDay);
+      tmp2.lerp(tmpW, wet * 0.9);
       for (const m of [skyMat, seaMat]) {
         m.uniforms.uSun.value.lerpVectors(sunDir, MOON_DIR, moonAmt).normalize();
         if (fog) m.uniforms.uHaze.value.copy(fog.color);
         m.uniforms.uTint.value.copy(tmp);
       }
-      skyMat.uniforms.uDay.value = skyDay;
+      // Rain closes the sky over: stars out, horizon plate faded.
+      skyMat.uniforms.uDay.value = skyDay * (1 - 0.92 * wet);
+      skyMat.uniforms.uWet.value = wet;
       skyMat.uniforms.uCloudTint.value.copy(tmp2);
-      skyMat.uniforms.uDisc.value = 2.2 + 11.8 * skyDay + 3 * warm;
-      tmp.copy(horNight).lerp(horDay, skyDay).lerp(horSet, warm * 0.8);
+      skyMat.uniforms.uDisc.value = (2.2 + 11.8 * skyDay + 3 * warm) * (1 - 0.85 * wet);
+      tmp.copy(horNight).lerp(horDay, skyDay).lerp(horSet, warm * 0.8 * (1 - wet));
       skyMat.uniforms.uHorWarm.value.copy(tmp);
       seaMat.uniforms.uHorWarm.value.copy(tmp);
       tmp.copy(discNight).lerp(discDay, sm(-2, 10, el)).lerp(discSet, warm * 0.85).lerp(discNight, moonAmt);
       skyMat.uniforms.uDiscCol.value.copy(tmp);
       seaMat.uniforms.uDiscCol.value.copy(tmp);
-      seaMat.uniforms.uGlitter.value = 0.3 + 0.7 * day;
+      seaMat.uniforms.uGlitter.value = (0.3 + 0.7 * day) * (1 - 0.6 * wet);
       if (fog) seaMat.uniforms.uFog.value = fog.density;
       sky.position.copy(camera.position);
       skyMat.uniforms.uTime.value = time;
       seaMat.uniforms.uTime.value = time;
       aim(focus, wide ? 430 : reach);
+      rain.visible = wet > 0.02;
+      if (rain.visible) {
+        const rdt = Math.min(dt, 0.05);
+        rainMat.opacity = 0.17 * wet;
+        const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
+        const vx = -5.5, vz = 2.2, vy = -FALL;
+        const vl = Math.hypot(vx, vy, vz);
+        const sx = (vx / vl) * 0.7, sy = (vy / vl) * 0.7, sz = (vz / vl) * 0.7;
+        for (let i = 0; i < DROPS; i++) {
+          let x = rainXZ[i * 2] + vx * rdt, z = rainXZ[i * 2 + 1] + vz * rdt, y = rainY[i] + vy * rdt;
+          if (y < 0) {
+            y += SPAN_Y;
+            x = (Math.random() - 0.5) * SPAN_XZ;
+            z = (Math.random() - 0.5) * SPAN_XZ;
+          }
+          if (x > SPAN_XZ / 2) x -= SPAN_XZ; else if (x < -SPAN_XZ / 2) x += SPAN_XZ;
+          if (z > SPAN_XZ / 2) z -= SPAN_XZ; else if (z < -SPAN_XZ / 2) z += SPAN_XZ;
+          rainXZ[i * 2] = x; rainXZ[i * 2 + 1] = z; rainY[i] = y;
+          const wx = cx + x, wz = cz + z, wy = cy - SPAN_Y / 2 + y, o = i * 6;
+          rainPos[o] = wx; rainPos[o + 1] = wy; rainPos[o + 2] = wz;
+          // Drops right at the lens just smear across the view: hide their tails.
+          const near = x * x + z * z < 4;
+          rainPos[o + 3] = near ? wx : wx - sx; rainPos[o + 4] = near ? wy : wy - sy; rainPos[o + 5] = near ? wz : wz - sz;
+        }
+        rainGeo.attributes.position.needsUpdate = true;
+      }
+    },
+    get wet() { return wet; },
+    setWet(w: number) {
+      wet = wetTarget = Math.min(1, Math.max(0, w));
+      wetTimer = 1.5;
     },
   };
 }

@@ -48,6 +48,12 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
 
   const env = buildEnvironment(scene, renderer, low);
   const art = buildArtLibrary(renderer, low);
+  // Wet ground shines: every city surface drops its roughness as rain comes in.
+  const wetMats: Array<[THREE.MeshStandardMaterial, number]> = [];
+  for (const m of [art.terrain, ...Object.values(art.city)]) {
+    if (!wetMats.some(([q]) => q === m)) wetMats.push([m, m.roughness]);
+  }
+  let lastWet = -1;
   const rnd = mulberry32(20261);
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
   const geo = new ChunkedGeo();
@@ -624,7 +630,13 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
       env.update(time, camera, focus, wide);
       // Nightfall: lamps wake, windows light, signs come up.
       const dk = env.dark;
-      street.setDark(dk);
+      const wt = env.wet;
+      street.setDark(dk, wt);
+      if (wt !== lastWet) {
+        lastWet = wt;
+        const k = 1 - 0.45 * wt;
+        for (const [m, b] of wetMats) m.roughness = Math.max(0.1, b * k);
+      }
       const boost = 1 + 2.6 * dk;
       for (const m of art.lit) m.emissiveIntensity = boost;
       for (const m of signGlow) m.emissiveIntensity = SIGN_GLOW_DAY * (1 + 4.5 * dk);
