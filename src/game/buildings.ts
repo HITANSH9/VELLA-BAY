@@ -136,6 +136,14 @@ export class Builder {
     g.box(cx, y, r.z1 - t / 2, w, h, t, col, { uv: 12.8 });
     g.box(r.x0 + t / 2, y, cz, t, h, d - t * 2, col, { uv: 12.8 });
     g.box(r.x1 - t / 2, y, cz, t, h, d - t * 2, col, { uv: 12.8 });
+    // Trim sheet: the outward faces wear the stone cornice band (one repeat
+    // per bay), laid a shade outside the plain box so nothing z-fights.
+    const o = 0.02, y1 = y + h, uw = w / BAY, ud = (d - t * 2) / BAY;
+    const s = this.geo.at("trimSheet", cx, cz);
+    s.quad([r.x0, y, r.z1 + o], [r.x1, y, r.z1 + o], [r.x1, y1, r.z1 + o], [r.x0, y1, r.z1 + o], 0, 0, uw, 1, col);
+    s.quad([r.x1, y, r.z0 - o], [r.x0, y, r.z0 - o], [r.x0, y1, r.z0 - o], [r.x1, y1, r.z0 - o], 0, 0, uw, 1, col);
+    s.quad([r.x1 + o, y, r.z1 - t], [r.x1 + o, y, r.z0 + t], [r.x1 + o, y1, r.z0 + t], [r.x1 + o, y1, r.z1 - t], 0, 0, ud, 1, col);
+    s.quad([r.x0 - o, y, r.z0 + t], [r.x0 - o, y, r.z1 - t], [r.x0 - o, y1, r.z1 - t], [r.x0 - o, y1, r.z0 + t], 0, 0, ud, 1, col);
   }
 
   roof(r: Rect, y: number): void {

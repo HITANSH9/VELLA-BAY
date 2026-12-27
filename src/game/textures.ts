@@ -1150,6 +1150,47 @@ function cardTexture(kind: "broad" | "palm" | "pine"): THREE.CanvasTexture {
   return t;
 }
 
+/** Trim sheet: a stone cornice/parapet band (cap, block joints, dentil course)
+ *  drawn once and tiled along rooflines, so parapets gain profile detail with
+ *  no extra geometry. One texture repeat spans one 3.2 m bay. */
+function trimSheetTexture(): THREE.CanvasTexture {
+  const g = ctx2d(512, 128);
+  const grad = g.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0, "#e2dac8");
+  grad.addColorStop(0.35, "#cbc1ab");
+  grad.addColorStop(0.75, "#bfb399");
+  grad.addColorStop(1, "#a99a7e");
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 512, 128);
+  // Stone block joints (one block per 64 px, staggered rows).
+  g.fillStyle = "rgba(72,62,46,0.4)";
+  for (let x = 0; x <= 512; x += 64) g.fillRect(x, 14, 2, 114);
+  g.fillRect(0, 66, 512, 2);
+  for (let x = 32; x <= 512; x += 64) g.fillRect(x, 14, 2, 52);
+  // Dentil course: dark slots with a lit lip above.
+  for (let x = 4; x < 512; x += 16) {
+    g.fillStyle = "rgba(58,50,38,0.6)";
+    g.fillRect(x, 88, 8, 22);
+    g.fillStyle = "rgba(238,230,214,0.5)";
+    g.fillRect(x, 84, 8, 3);
+  }
+  // Weathering: cap highlight, shadow under the cap, grime at the foot.
+  g.fillStyle = "#efe8d6";
+  g.fillRect(0, 0, 512, 9);
+  g.fillStyle = "rgba(60,52,40,0.45)";
+  g.fillRect(0, 9, 512, 5);
+  const grime = g.createLinearGradient(0, 108, 0, 128);
+  grime.addColorStop(0, "rgba(52,46,36,0)");
+  grime.addColorStop(1, "rgba(52,46,36,0.4)");
+  g.fillStyle = grime;
+  g.fillRect(0, 108, 512, 20);
+  const t = new THREE.CanvasTexture(g.canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  t.wrapS = THREE.RepeatWrapping;
+  return t;
+}
+
 export interface ArtLibrary {
   /** Materials for the static city mesh, keyed by the names used in ChunkedGeo. */
   city: Record<string, THREE.MeshStandardMaterial>;
@@ -1221,6 +1262,7 @@ export function buildArtLibrary(renderer: THREE.WebGLRenderer, low: boolean): Ar
     sign: flat(signs, 0.22),
     ad: flat(ads, 0.18),
     trim: pbr(paintTrim(q, r(22)), 1.4),
+    trimSheet: new THREE.MeshStandardMaterial({ map: trimSheetTexture(), vertexColors: true, roughness: 0.85 }),
     roof: pbr(paintRoof(q, r(23)), 1.6),
     metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.46, metalness: 0.62 }),
     street: pbr(paintStreet(fine, r(24)), 1.5),
