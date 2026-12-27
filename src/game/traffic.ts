@@ -330,6 +330,28 @@ export class TrafficSystem {
   readonly edges: TrafficEdge[];
   readonly roads: Network["roads"];
   readonly cars: TrafficCar[] = [];
+  /** Retired vehicles waiting for their next spawn (object pooling). */
+  private readonly vehiclePool: Vehicle[] = [];
+
+  /** A pooled vehicle of the right model, repainted; fresh only when the pool is dry. */
+  private acquireVehicle(model: Vehicle["model"], color: string): Vehicle {
+    for (let i = this.vehiclePool.length - 1; i >= 0; i--) {
+      if (this.vehiclePool[i].model === model) {
+        const v = this.vehiclePool.splice(i, 1)[0];
+        v.color = color;
+        v.resetForPool();
+        return v;
+      }
+    }
+    return new Vehicle(model, color);
+  }
+
+  /** Retire a vehicle for good and park it in the pool for the next spawn. */
+  releaseVehicle(v: Vehicle): void {
+    this.fleet.remove(v);
+    v.resetForPool();
+    if (this.vehiclePool.length < 140 && !this.vehiclePool.includes(v)) this.vehiclePool.push(v);
+  }
   /** Where the chase leads (the player's car), set by the game each frame. */
   pursuePoint: { x: number; z: number } | null = null;
   /** How fast pursuers mean to go, m/s, set by the game each frame. */
@@ -454,7 +476,7 @@ export class TrafficSystem {
     }
 
     const { model, color } = randomCar(this.rng);
-    const vehicle = new Vehicle(model, color);
+    const vehicle = this.acquireVehicle(model, color);
     vehicle.role = "traffic";
     const car = new TrafficCar(vehicle, edge, s, 0.84 + this.rng() * 0.16);
     car.speed = Math.min(edge.speed * 0.72, 8 + this.rng() * 5);
@@ -540,7 +562,7 @@ export class TrafficSystem {
     if (!pick) return;
     // After dark the city runs a skeleton service: surplus cars quietly leave the road.
     if (this.cars.length > this.targetCount) {
-      this.fleet.remove(this.detach(pick));
+      this.releaseVehicle(this.detach(pick));
       return;
     }
     if (close >= 44) return;
@@ -550,7 +572,7 @@ export class TrafficSystem {
       // Not more than a queue's worth in one street.
       if (this.cars.filter((c) => c.edge === e).length >= 2) continue;
       if (!this.spawnOnEdge(e)) continue;
-      this.fleet.remove(this.detach(pick));
+      this.releaseVehicle(this.detach(pick));
       return;
     }
   }
@@ -578,7 +600,7 @@ export class TrafficSystem {
     const mid = along(bestEdge, bestS);
     const px = mid.x - mid.dz * bestEdge.lane, pz = mid.z + mid.dx * bestEdge.lane;
     if (this.watched?.(px, pz)) return null;
-    const vehicle = new Vehicle("crownvic", "#e9e6df");
+    const vehicle = this.acquireVehicle("crownvic", "#e9e6df");
     const car = new TrafficCar(vehicle, bestEdge, bestS, 2.2);
     car.pursuer = true;
     // A roof lightbar: two lenses that strobe red and blue while hunting.
@@ -781,7 +803,7 @@ export class TrafficSystem {
     }
     // A knot of cars that cannot untangle itself is cleared once the player is well away from it.
     const jam = this.cars.find((c) => !c.racer && c.idle > 45 && Math.hypot(c.vehicle.x - avoid.x, c.vehicle.z - avoid.z) > 150);
-    if (jam) this.fleet.remove(this.detach(jam));
+    if (jam) this.releaseVehicle(this.detach(jam));
   }
 
   /**

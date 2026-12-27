@@ -402,6 +402,23 @@ export class Vehicle {
     this.crushed = null;
   }
 
+  /** Back to the pool: panel work undone, fire out, lamps off, motion zeroed. */
+  resetForPool(): void {
+    this.restore();
+    this.health = 100;
+    this.burning = 0;
+    this.wrecked = false;
+    this.wreckAge = 0;
+    this.blamed = false;
+    this.transient = false;
+    this.heads = false;
+    this.signal = 0;
+    this.braking = false;
+    this.spin = 0;
+    this.pitch = this.roll = this.vx = this.vz = this.speed = this.yawRate = 0;
+    this.steerAngle = this.steerInput = 0;
+  }
+
   /**
    * Crumple the bodywork around a local point (x left, y up, z forward).
    * `dx, dz` point into the car.

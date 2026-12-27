@@ -2391,12 +2391,12 @@ export class OpenWorldGame {
         if (dd < this.nearestPursuer) this.nearestPursuer = dd;
         if (t.vehicle.wrecked || t.vehicle.health <= 0) {
           t.wreckT += dt;
-          if (t.wreckT > 9) this.fleet.remove(this.traffic.retirePursuer(t));
+          if (t.wreckT > 9) this.traffic.releaseVehicle(this.traffic.retirePursuer(t));
         } else if (pc && t.idle > 16 && dd > 75) {
-          this.fleet.remove(this.traffic.retirePursuer(t));
+          this.traffic.releaseVehicle(this.traffic.retirePursuer(t));
         }
         t.huntT = dd > 110 ? t.huntT + dt : 0;
-        if (t.huntT > 20) this.fleet.remove(this.traffic.retirePursuer(t));
+        if (t.huntT > 20) this.traffic.releaseVehicle(this.traffic.retirePursuer(t));
       }
       this.traffic.pursuePoint = pc ? { x: pc.x, z: pc.z } : null;
       const pSpeedNow = pc ? Math.hypot(pc.vx, pc.vz) : 0;
@@ -2412,7 +2412,7 @@ export class OpenWorldGame {
         if (spawned) this.fleet.personalise(spawned.vehicle);
       }
       if (!wantP && this.pursueGrace <= 0) {
-        for (const t of [...this.traffic.cars]) if (t.pursuer) this.fleet.remove(this.traffic.retirePursuer(t));
+        for (const t of [...this.traffic.cars]) if (t.pursuer) this.traffic.releaseVehicle(this.traffic.retirePursuer(t));
       }
       if (this.sirenGain && this.sirenOsc && this.audio) {
         const on = !this.paused && this.phase === "playing" && this.nearestPursuer < 240;
