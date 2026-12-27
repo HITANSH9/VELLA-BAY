@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { buildHelipad } from "./helipads";
 import { buildShops } from "./armory";
 import { buildEateries } from "./eatery";
@@ -60,6 +61,32 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
   const rnd = mulberry32(20261);
   const pick = <T,>(list: readonly T[]): T => list[Math.floor(rnd() * list.length)];
   const geo = new ChunkedGeo();
+    const harvestMerged = (root: THREE.Object3D, parent: THREE.Object3D): void => {
+      root.updateMatrixWorld(true);
+      const byMat = new Map<THREE.Material, { geos: THREE.BufferGeometry[]; cast: boolean; recv: boolean; order: number }>();
+      const found: THREE.Mesh[] = [];
+      root.traverse((o) => {
+        if (!(o instanceof THREE.Mesh)) return;
+        found.push(o);
+        const mat = o.material as THREE.Material;
+        const e = byMat.get(mat) ?? { geos: [], cast: false, recv: false, order: 0 };
+        e.geos.push(o.geometry.clone().applyMatrix4(o.matrixWorld));
+        e.cast = e.cast || o.castShadow;
+        e.recv = e.recv || o.receiveShadow;
+        e.order = Math.max(e.order, o.renderOrder);
+        byMat.set(mat, e);
+      });
+      for (const [mat, e] of byMat) {
+        const merged = mergeGeometries(e.geos.map((g) => (g.index ? g.toNonIndexed() : g)));
+        if (!merged) continue;
+        const mesh = new THREE.Mesh(merged, mat);
+        mesh.castShadow = e.cast;
+        mesh.receiveShadow = e.recv;
+        mesh.renderOrder = e.order;
+        parent.add(mesh);
+      }
+      for (const m of found) m.removeFromParent();
+    };
   const city = new Builder(geo, rnd);
   const field = new PropField();
   const spots: ParkingSpot[] = [], towels: TowelSpot[] = [];
@@ -624,6 +651,18 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
       Math.hypot(b.x - x, b.z - z) - Math.hypot(a.x - x, a.z - z);
     const first = [...spots].sort(farFrom(SPAWN.x, SPAWN.z))[0];
     const second = [...spots].sort(farFrom(first.x, first.z))[0];
+    // Spray-booth dressing and the showroom shell are static: build them from
+    // meshes, then merge each material's parts into one city mesh (draw-call batching).
+    const boothPadMat = new THREE.MeshStandardMaterial({ color: 0x3a3f44, roughness: 0.9 });
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x8f1f2f, roughness: 0.55, metalness: 0.35 });
+    const boothRoofMat = new THREE.MeshStandardMaterial({ color: 0xb02334, roughness: 0.5 });
+    const boothCeilMat = new THREE.MeshStandardMaterial({ color: 0xe9e2d2, roughness: 0.8 });
+    const lampMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+    lampMat.color.setRGB(2.2, 1.85, 1.25);
+    const archMat = new THREE.MeshStandardMaterial({ color: 0x8f1f2f, roughness: 0.5, metalness: 0.35 });
+    const boothSkirtMat = new THREE.MeshStandardMaterial({ color: 0x394047, roughness: 0.6, metalness: 0.4 });
+    const edgeMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+    edgeMat.color.setRGB(1.5, 1.1, 0.22);
     for (const spot of [first, second]) {
       const i = spots.indexOf(spot);
       if (i >= 0) spots.splice(i, 1);
@@ -632,11 +671,10 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
       const booth = new THREE.Group();
       booth.position.set(spot.x, gy, spot.z);
       booth.rotation.y = spot.yaw;
-      const pad = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.06, 7.4), new THREE.MeshStandardMaterial({ color: 0x3a3f44, roughness: 0.9 }));
+      const pad = new THREE.Mesh(new THREE.BoxGeometry(4.6, 0.06, 7.4), boothPadMat);
       pad.position.y = 0.03;
       pad.receiveShadow = true;
       booth.add(pad);
-      const postMat = new THREE.MeshStandardMaterial({ color: 0x8f1f2f, roughness: 0.55, metalness: 0.35 });
       const postGeo = new THREE.BoxGeometry(0.28, 3.4, 0.28);
       for (const [px, pz] of [[-2.2, -3.4], [2.2, -3.4], [-2.2, 3.4], [2.2, 3.4]] as const) {
         const post = new THREE.Mesh(postGeo, postMat);
@@ -644,17 +682,15 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
         post.castShadow = true;
         booth.add(post);
       }
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.22, 8.4), new THREE.MeshStandardMaterial({ color: 0xb02334, roughness: 0.5 }));
+      const roof = new THREE.Mesh(new THREE.BoxGeometry(5.6, 0.22, 8.4), boothRoofMat);
       roof.position.y = 3.5;
       roof.castShadow = true;
       booth.add(roof);
       // Workshop dressing: pale ceiling, hanging work lamps, entry arches with light strips,
       // hazard edging on the pad and low side skirts — every solid thing gets a collider.
-      const ceil = new THREE.Mesh(new THREE.BoxGeometry(5.3, 0.07, 8.1), new THREE.MeshStandardMaterial({ color: 0xe9e2d2, roughness: 0.8 }));
+      const ceil = new THREE.Mesh(new THREE.BoxGeometry(5.3, 0.07, 8.1), boothCeilMat);
       ceil.position.y = 3.36;
       booth.add(ceil);
-      const lampMat = new THREE.MeshBasicMaterial({ toneMapped: false });
-      lampMat.color.setRGB(2.2, 1.85, 1.25);
       for (const lx of [-1.6, 0, 1.6]) {
         const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.09, 0.34), lampMat);
         lamp.position.set(lx, 3.28, 0);
@@ -663,7 +699,6 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
         stem.position.set(lx, 3.42, 0);
         booth.add(stem);
       }
-      const archMat = new THREE.MeshStandardMaterial({ color: 0x8f1f2f, roughness: 0.5, metalness: 0.35 });
       for (const az of [-3.4, 3.4]) {
         const arch = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.34, 0.3), archMat);
         arch.position.set(0, 3.05, az);
@@ -673,10 +708,8 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
         strip.position.set(0, 2.86, az);
         booth.add(strip);
       }
-      const edgeMat = new THREE.MeshBasicMaterial({ toneMapped: false });
-      edgeMat.color.setRGB(1.5, 1.1, 0.22);
       for (const s of [-1, 1]) {
-        const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.95, 7.2), new THREE.MeshStandardMaterial({ color: 0x394047, roughness: 0.6, metalness: 0.4 }));
+        const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.95, 7.2), boothSkirtMat);
         skirt.position.set(s * 2.28, 0.48, 0);
         skirt.castShadow = skirt.receiveShadow = true;
         booth.add(skirt);
@@ -689,7 +722,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
         stripe.position.set(s * 2.05, 0.075, 0);
         booth.add(stripe);
       }
-      group.add(booth);
+      harvestMerged(booth, group);
       { // colliders, in world space: posts and skirts (booth yaw is 0 or PI for these spots)
         const cs = Math.cos(spot.yaw), sn = Math.sin(spot.yaw);
         const at = (lx: number, lz: number): [number, number] => [spot.x + lx * cs + lz * sn, spot.z - lx * sn + lz * cs];
@@ -739,8 +772,9 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
         pt.position.set(0, 5.9, lz);
         room.add(pt);
       }
+      const platformMat = new THREE.MeshStandardMaterial({ color: 0x42484f, roughness: 0.4, metalness: 0.25 });
       for (const dx of [-8, -4, 0, 4, 8]) {
-        box(3.4, 0.18, 6.6, dx, 0.09, -3, new THREE.MeshStandardMaterial({ color: 0x42484f, roughness: 0.4, metalness: 0.25 }));
+        box(3.4, 0.18, 6.6, dx, 0.09, -3, platformMat);
         const edge = box(3.4, 0.06, 0.16, dx, 0.2, 0.34, goldMat);
         edge.castShadow = false;
       }
@@ -782,6 +816,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
       screen.renderOrder = 2;
       // Door mat outside the opening.
       box(3.8, 0.05, 1.8, 0, 0.03, 15.2, new THREE.MeshStandardMaterial({ color: 0x3a332a, roughness: 0.9 }));
+      harvestMerged(room, group);
       group.add(room);
       letters("SOL MOTORS", SX, gy + 5.9, SZ1 + 0.52, 15, 1.9, 0, { bg: "#16242c", fg: "#ffd98a", border: "#d8a83c" });
       // Everything solid: walls, glass lines, roof, columns, counter, platforms and their cars.

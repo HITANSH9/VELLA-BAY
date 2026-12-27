@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { PIER, SUMMIT } from "./layout";
 import { makeSignMaterial, type ArtLibrary } from "./textures";
 import { terrainHeight } from "./terrain";
@@ -156,34 +157,38 @@ export function buildAttractions(
     rails.castShadow = true;
     pier.add(rails);
 
-    // A few lamps on the deck.
+    // A few lamps on the deck: posts and globes each merge into a single mesh.
+    const postParts: THREE.BufferGeometry[] = [], globeParts: THREE.BufferGeometry[] = [];
+    const globeMat = new THREE.MeshStandardMaterial({ color: "#ffe0ad", emissive: new THREE.Color("#ffb360"), emissiveIntensity: 1.6 });
     for (let x = PIER.deckX0 - 16; x >= -544; x -= 22) {
       for (const sz of [-1, 1]) {
-        const post = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.06, 2.6, 6), steel);
-        post.position.set(x, PIER.deckY + 1.3, zc + sz * (PIER.halfW - 0.55));
-        pier.add(post);
-        const globe = new THREE.Mesh(
-          new THREE.SphereGeometry(0.2, 10, 8),
-          new THREE.MeshStandardMaterial({ color: "#ffe0ad", emissive: new THREE.Color("#ffb360"), emissiveIntensity: 1.6 }),
-        );
-        globe.position.set(x, PIER.deckY + 2.72, zc + sz * (PIER.halfW - 0.55));
-        pier.add(globe);
+        const post = new THREE.CylinderGeometry(0.045, 0.06, 2.6, 6);
+        post.translate(x, PIER.deckY + 1.3, zc + sz * (PIER.halfW - 0.55));
+        postParts.push(post);
+        const globe = new THREE.SphereGeometry(0.2, 10, 8);
+        globe.translate(x, PIER.deckY + 2.72, zc + sz * (PIER.halfW - 0.55));
+        globeParts.push(globe);
       }
     }
+    pier.add(new THREE.Mesh(mergeGeometries(postParts.map((g) => g.toNonIndexed()))!, steel));
+    pier.add(new THREE.Mesh(mergeGeometries(globeParts.map((g) => g.toNonIndexed()))!, globeMat));
   }
 
   // Entrance arch with sign.
   {
     const archX = PIER.deckX0 - 4;
+    const archParts: THREE.BufferGeometry[] = [];
     for (const sz of [-1, 1]) {
-      const post = new THREE.Mesh(new RoundedBoxGeometry(0.65, 8.2, 0.65, 2, 0.12), cream);
-      post.position.set(archX, 4.1, zc + sz * (PIER.halfW - 0.1));
-      post.castShadow = true;
-      pier.add(post);
+      const post = new RoundedBoxGeometry(0.65, 8.2, 0.65, 2, 0.12);
+      post.translate(archX, 4.1, zc + sz * (PIER.halfW - 0.1));
+      archParts.push(post);
     }
-    const beamMesh = new THREE.Mesh(new RoundedBoxGeometry(0.7, 0.7, 13.6, 2, 0.12), cream);
-    beamMesh.position.set(archX, 8.0, zc);
-    pier.add(beamMesh);
+    const beamGeo = new RoundedBoxGeometry(0.7, 0.7, 13.6, 2, 0.12);
+    beamGeo.translate(archX, 8.0, zc);
+    archParts.push(beamGeo);
+    const archMesh = new THREE.Mesh(mergeGeometries(archParts.map((g) => g.toNonIndexed()))!, cream);
+    archMesh.castShadow = true;
+    pier.add(archMesh);
     const sign = new THREE.Mesh(
       new THREE.PlaneGeometry(11.2, 2.6),
       makeSignMaterial("PIER 21", {
@@ -233,18 +238,44 @@ export function buildAttractions(
     }
     const wheelMesh = new THREE.Mesh(mergeAll(parts), cream);
     wheelMesh.castShadow = true;
-    spinner.add(wheelMesh);
 
-    // Spoke tips (warm bulbs) make the rotation easier to read at distance.
+    // Spoke tips (warm bulbs) make the rotation easier to read at distance: merged into one mesh under one shared material.
+    const bulbMat = new THREE.MeshStandardMaterial({ color: "#ffe5b8", emissive: new THREE.Color("#ffbd75"), emissiveIntensity: 1.8 });
+    const bulbParts: THREE.BufferGeometry[] = [];
     for (let i = 0; i < 24; i++) {
       const a = (i / 24) * Math.PI * 2;
-      const bulb = new THREE.Mesh(
-        new THREE.SphereGeometry(0.16, 8, 6),
-        new THREE.MeshStandardMaterial({ color: "#ffe5b8", emissive: new THREE.Color("#ffbd75"), emissiveIntensity: 1.8 }),
-      );
-      bulb.position.set(0, Math.cos(a) * R, Math.sin(a) * R);
-      spinner.add(bulb);
+      const bulb = new THREE.SphereGeometry(0.16, 8, 6);
+      bulb.translate(0, Math.cos(a) * R, Math.sin(a) * R);
+      bulbParts.push(bulb);
     }
+    const bulbMesh = new THREE.Mesh(mergeGeometries(bulbParts.map((g) => g.toNonIndexed()))!, bulbMat);
+
+    // Two LOD tiers: the detailed wheel near the pier, coarse rings and spokes from across the bay.
+    const farHi = new THREE.Group();
+    farHi.add(wheelMesh, bulbMesh);
+    const farLo = new THREE.Group();
+    {
+      const rim = (radius: number, tube: number): THREE.BufferGeometry => {
+        const g = new THREE.TorusGeometry(radius, tube, 5, 20);
+        g.rotateY(Math.PI / 2);
+        return g;
+      };
+      const loParts: THREE.BufferGeometry[] = [rim(R, 0.18), rim(R * 0.55, 0.1), rim(R * 0.3, 0.08)];
+      for (let i = 0; i < 6; i++) {
+        const spoke = new THREE.BoxGeometry(0.12, R - 0.2, 0.12);
+        spoke.translate(0, (R - 0.2) / 2, 0);
+        spoke.rotateX((i / 6) * Math.PI * 2);
+        loParts.push(spoke);
+      }
+      const loMesh = new THREE.Mesh(mergeGeometries(loParts.map((g) => g.toNonIndexed()))!, cream);
+      loMesh.castShadow = true;
+      const loBulbs = new THREE.Mesh(mergeGeometries([rim(R, 0.17).toNonIndexed()])!, bulbMat);
+      farLo.add(loMesh, loBulbs);
+    }
+    const wheelLod = new THREE.LOD();
+    wheelLod.addLevel(farHi, 0);
+    wheelLod.addLevel(farLo, 420);
+    spinner.add(wheelLod);
   }
 
   // Hub + A-frame supports (static).
@@ -270,13 +301,12 @@ export function buildAttractions(
   const gondolas: THREE.Group[] = [];
   const gondolaGeo = new RoundedBoxGeometry(1.45, 1.2, 1.05, 2, 0.16);
   const hangerGeo = new THREE.CylinderGeometry(0.045, 0.045, 0.95, 6);
+  const gondolaMats = new Map<string, THREE.MeshStandardMaterial>();
   for (let i = 0; i < 12; i++) {
     const g = new THREE.Group();
-    const mat = new THREE.MeshStandardMaterial({
-      color: WHEEL_GONDOLA_COLORS[i % WHEEL_GONDOLA_COLORS.length],
-      roughness: 0.5,
-      metalness: 0.2,
-    });
+    const color = WHEEL_GONDOLA_COLORS[i % WHEEL_GONDOLA_COLORS.length];
+    let mat = gondolaMats.get(color);
+    if (!mat) gondolaMats.set(color, (mat = new THREE.MeshStandardMaterial({ color, roughness: 0.5, metalness: 0.2 })));
     const cabin = new THREE.Mesh(gondolaGeo, mat);
     cabin.position.y = -1.55;
     cabin.castShadow = true;

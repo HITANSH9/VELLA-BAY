@@ -1,6 +1,7 @@
 import * as THREE from "three";
 import { picture } from "./assets";
 import { mulberry32 } from "./terrain";
+import { quantizeMaterial } from "./geo";
 
 /**
  * PBR surfaces. Photographed brick, plaster, tarmac and grass are laid down first; windows, joints, paint and
@@ -1082,6 +1083,73 @@ function poolMaterial(): THREE.MeshStandardMaterial {
   return mat;
 }
 
+/**
+ * Billboard-impostor silhouettes for distant vegetation: near-white shapes so
+ * the per-instance tint carries the colour, alpha-tested onto crossed cards.
+ */
+function cardTexture(kind: "broad" | "palm" | "pine"): THREE.CanvasTexture {
+  const g = ctx2d(256, 256);
+  const ellipse = (x: number, y: number, rx: number, ry: number, style: string): void => {
+    g.fillStyle = style;
+    g.beginPath();
+    g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    g.fill();
+  };
+  if (kind === "broad") {
+    g.fillStyle = "#8a7a63";
+    g.beginPath();
+    g.moveTo(121, 256); g.lineTo(135, 256); g.lineTo(131, 148); g.lineTo(125, 148);
+    g.closePath(); g.fill();
+    g.strokeStyle = "#7a6a54"; g.lineWidth = 4;
+    for (const [x, y] of [[96, 92], [128, 66], [162, 90]] as const) {
+      g.beginPath(); g.moveTo(128, 152); g.lineTo(x, y + 22); g.stroke();
+    }
+    ellipse(128, 92, 74, 54, "#7fae62");
+    ellipse(86, 108, 48, 36, "#6d9a54");
+    ellipse(170, 104, 50, 38, "#749f59");
+    ellipse(106, 68, 44, 34, "#93bd74");
+    ellipse(152, 64, 46, 36, "#89b56b");
+    for (const [x, y, r] of [[96, 84, 16], [150, 100, 19], [120, 118, 14], [166, 78, 12], [88, 124, 12], [140, 66, 13]] as const)
+      ellipse(x, y, r, r * 0.75, "rgba(46,74,38,0.5)");
+    for (const [x, y, r] of [[104, 76, 11], [146, 88, 9], [122, 58, 10], [168, 108, 8]] as const)
+      ellipse(x, y, r, r * 0.7, "rgba(205,228,175,0.5)");
+  } else if (kind === "palm") {
+    g.strokeStyle = "#9b8a70"; g.lineWidth = 10; g.lineCap = "round";
+    g.beginPath(); g.moveTo(142, 256); g.quadraticCurveTo(152, 182, 120, 110); g.stroke();
+    g.strokeStyle = "#b3a28a"; g.lineWidth = 5;
+    g.beginPath(); g.moveTo(140, 256); g.quadraticCurveTo(149, 185, 121, 112); g.stroke();
+    const topX = 120, topY = 104;
+    for (let k = 0; k <= 10; k++) {
+      const a = -Math.PI + (k / 10) * Math.PI * 0.92 + 0.22;
+      const len = 78 + (k % 3) * 12;
+      const tipX = topX + Math.cos(a) * len, tipY = topY + Math.sin(a) * 44 + 30;
+      g.strokeStyle = "rgba(52,84,40,0.6)"; g.lineWidth = 7;
+      g.beginPath(); g.moveTo(topX, topY + 4); g.quadraticCurveTo(topX + (tipX - topX) * 0.5, topY - 16, tipX, tipY + 3); g.stroke();
+      g.strokeStyle = "#5e8f47"; g.lineWidth = 6;
+      g.beginPath(); g.moveTo(topX, topY); g.quadraticCurveTo(topX + (tipX - topX) * 0.5, topY - 20, tipX, tipY); g.stroke();
+    }
+    ellipse(topX - 7, topY + 6, 6, 6, "#8a7a5c");
+    ellipse(topX + 6, topY + 8, 5, 5, "#97835f");
+    ellipse(topX, topY + 13, 5, 5, "#847354");
+  } else {
+    g.fillStyle = "#7d6c56";
+    g.fillRect(124, 204, 8, 52);
+    const tiers: Array<readonly [number, number, number]> = [[218, 64, 150], [184, 52, 118], [148, 40, 88], [114, 27, 56]];
+    for (const [base, half, top] of tiers) {
+      g.fillStyle = "#688f52";
+      g.beginPath(); g.moveTo(128 - half, base); g.lineTo(128 + half, base); g.lineTo(128, top); g.closePath(); g.fill();
+      g.fillStyle = "rgba(44,70,36,0.5)";
+      g.beginPath(); g.moveTo(128, base); g.lineTo(128 + half, base); g.lineTo(128, top); g.closePath(); g.fill();
+      g.strokeStyle = "rgba(190,215,160,0.55)"; g.lineWidth = 3;
+      g.beginPath(); g.moveTo(128 - half, base); g.lineTo(128, top); g.stroke();
+    }
+  }
+  const t = new THREE.CanvasTexture(g.canvas);
+  t.colorSpace = THREE.SRGBColorSpace;
+  t.anisotropy = 4;
+  return t;
+}
+
 export interface ArtLibrary {
   /** Materials for the static city mesh, keyed by the names used in ChunkedGeo. */
   city: Record<string, THREE.MeshStandardMaterial>;
@@ -1093,6 +1161,10 @@ export interface ArtLibrary {
   leaf: THREE.Texture;
   frond: THREE.Texture;
   bough: THREE.Texture;
+  /** Billboard-impostor silhouettes for distant trees, palms and pines. */
+  treeCard: THREE.Texture;
+  palmCard: THREE.Texture;
+  pineCard: THREE.Texture;
   low: boolean;
 }
 
@@ -1160,6 +1232,9 @@ export function buildArtLibrary(renderer: THREE.WebGLRenderer, low: boolean): Ar
     lawn: pbr(paintLawn(fine, r(30)), 2.4),
     plank: pbr(paintPlanks(q, r(32)), 2.2),
   };
+  // Static city geometry ships quantized (uint16 positions, int8 normals);
+  // the matching dequantization is chained into every city material.
+  for (const m of Object.values(city)) quantizeMaterial(m);
   return {
     city,
     lit,
@@ -1169,6 +1244,9 @@ export function buildArtLibrary(renderer: THREE.WebGLRenderer, low: boolean): Ar
     leaf: leafSheet(r(34)),
     frond: featherSheet(r(35), false),
     bough: featherSheet(r(36), true),
+    treeCard: cardTexture("broad"),
+    palmCard: cardTexture("palm"),
+    pineCard: cardTexture("pine"),
     low,
   };
 }

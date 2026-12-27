@@ -225,16 +225,28 @@ export function buildVegetation(parent: THREE.Object3D, art: ArtLibrary, field: 
   const pools: InstancePool[] = [];
   const leaf = foliage(art.leaf, time, 2.4, 0.02);
   const wood = art.bark;
+  // Distant trees swap their geometry for crossed impostor cards (see pools farParts).
+  const crossed = (w: number): THREE.BufferGeometry => {
+    const g = new GeoBucket();
+    g.quad([-w / 2, 0, 0], [w / 2, 0, 0], [w / 2, 1, 0], [-w / 2, 1, 0], 0, 0, 1, 1);
+    g.quad([0, 0, -w / 2], [0, 0, w / 2], [0, 1, w / 2], [0, 1, -w / 2], 0, 0, 1, 1);
+    return g.build();
+  };
+  const cardMat = (tex: THREE.Texture): THREE.MeshStandardMaterial =>
+    new THREE.MeshStandardMaterial({ map: tex, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.95, metalness: 0 });
+  const treeCard = { geo: crossed(1.15), mat: cardMat(art.treeCard), cast: false, tinted: true };
+  const palmCard = { geo: crossed(0.62), mat: cardMat(art.palmCard), cast: false, tinted: true };
+  const pineCard = { geo: crossed(0.72), mat: cardMat(art.pineCard), cast: false, tinted: true };
 
   const half = (k: number): PoolItem[] => input.trees.filter((_, i) => i % 2 === k).map((t) => ({ ...t, rot: rnd() * 6.28, s: 0.86 + rnd() * 0.4, sy: 0.9 + rnd() * 0.4, tint: tints[Math.floor(rnd() * tints.length)] }));
   const bark = trunk();
   for (const k of [0, 1]) {
-    pools.push(new InstancePool(`trees${k}`, [{ geo: bark, mat: wood }, { geo: broadleaf(rnd), mat: leaf, tinted: true }], half(k), 360));
+    pools.push(new InstancePool(`trees${k}`, [{ geo: bark, mat: wood }, { geo: broadleaf(rnd), mat: leaf, tinted: true }], half(k), 360, { farParts: [treeCard], farRadius: 950 }));
   }
   for (const t of input.trees) field.add(t.x, t.z, 0.22, true);
 
   const palms: PoolItem[] = input.palms.map((p) => ({ x: p.x, y: p.y, z: p.z, rot: rnd() * 6.28, s: (p.s ?? 1) * (0.92 + rnd() * 0.24), sy: (p.s ?? 1) * (0.88 + rnd() * 0.44), tint: tints[Math.floor(rnd() * 3)] }));
-  pools.push(new InstancePool("palms", [{ geo: palmTrunk(), mat: wood }, { geo: palmFronds(rnd), mat: foliage(art.frond, time, 6, 0.035), tinted: true }], palms, 460));
+  pools.push(new InstancePool("palms", [{ geo: palmTrunk(), mat: wood }, { geo: palmFronds(rnd), mat: foliage(art.frond, time, 6, 0.035), tinted: true }], palms, 460, { farParts: [palmCard], farRadius: 1050 }));
   for (const p of input.palms) field.add(p.x, p.z, 0.26, true);
 
   const bush = new Cards();
@@ -259,7 +271,7 @@ export function buildVegetation(parent: THREE.Object3D, art: ArtLibrary, field: 
   const pineTrunk = new GeoBucket();
   pineTrunk.cyl(0, 0, 0, 0.2, 0.05, 7.4, 6, rgb("#5b4734"), false);
   pools.push(new InstancePool("bushes", [{ geo: bush.build(), mat: foliage(art.leaf, time, 0.2, 0.02), cast: false, tinted: true }], bushes, 420));
-  pools.push(new InstancePool("pines", [{ geo: pineTrunk.build(), mat: wood, cast: false }, { geo: conifer(rnd), mat: foliage(art.bough, time, 1.5, 0.008), cast: false, tinted: true }], pines, 900));
+  pools.push(new InstancePool("pines", [{ geo: pineTrunk.build(), mat: wood, cast: false }, { geo: conifer(rnd), mat: foliage(art.bough, time, 1.5, 0.008), cast: false, tinted: true }], pines, 900, { farParts: [pineCard], farRadius: 2100 }));
   pools.push(...rocks(mulberry32(808), field, art));
   for (const p of pools) parent.add(p.group);
   return { pools, update: (t) => { time.value = t; } };

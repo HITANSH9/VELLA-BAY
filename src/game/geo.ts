@@ -141,8 +141,103 @@ export class GeoBucket {
 }
 
 /** Buckets keyed by material and city sector, so off-screen sectors can be culled. */
+/* ------------------------------------------------------------------ */
+/*  Mesh quantization + baked vertex AO                                */
+/* ------------------------------------------------------------------ */
+
+/** Quantized positions pack into uint16: (value - QUANT_MIN) * QUANT_STEPS_PER_M, covering a 2048 m cube over the whole city at ~3 cm resolution. */
+const QUANT_MIN_X = -640, QUANT_MIN_Y = -64, QUANT_MIN_Z = -512;
+const QUANT_STEPS = 32;
+
+/** Bake static ground-contact occlusion (and soffit shade) into the vertex colours: walls darken toward the pavement, ground planes are untouched. */
+export function bakeVertexAO(geo: THREE.BufferGeometry): void {
+  const pos = geo.getAttribute("position") as THREE.BufferAttribute | undefined;
+  const col = geo.getAttribute("color") as THREE.BufferAttribute | undefined;
+  if (!pos || !col) return;
+  const p = pos.array as Float32Array, c = col.array as Float32Array;
+  const n = (geo.getAttribute("normal") as THREE.BufferAttribute | undefined)?.array as Float32Array | undefined;
+  for (let i = 0; i < pos.count; i++) {
+    const ny = n ? n[i * 3 + 1] : 1;
+    let t = (p[i * 3 + 1] - 0.3) / 5.7;
+    t = t < 0 ? 0 : t > 1 ? 1 : t;
+    const heightAO = 0.6 + 0.4 * t * t * (3 - 2 * t);
+    let ao = ny < -0.5 ? 0.55 : 1 - (1 - Math.abs(ny)) * (1 - heightAO);
+    c[i * 3] *= ao;
+    c[i * 3 + 1] *= ao;
+    c[i * 3 + 2] *= ao;
+  }
+}
+
+/**
+ * Pack position (uint16) and normal (int8 normalised) attributes in place.
+ * The bounding sphere must already be computed from the float data; it stays
+ * valid because dequantization lands within a few centimetres of the originals.
+ * Materials paired with quantized geometry need `quantizeMaterial` so the
+ * vertex shader expands the packed positions back to metres.
+ */
+export function quantizeGeometry(geo: THREE.BufferGeometry): void {
+  if ((geo.userData as { quantized?: boolean }).quantized) return;
+  (geo.userData as { quantized?: boolean }).quantized = true;
+  const pos = geo.getAttribute("position") as THREE.BufferAttribute | undefined;
+  if (!pos) return;
+  // Bounds come from the float data and stay (dequantization is within centimetres).
+  if (!geo.boundingSphere) geo.computeBoundingSphere();
+  if (!geo.boundingBox) geo.computeBoundingBox();
+  const src = pos.array as Float32Array, count = pos.count;
+  const q = new Uint16Array(count * 3);
+  const pack = (v: number, min: number): number => {
+    const k = Math.round((v - min) * QUANT_STEPS);
+    return k < 0 ? 0 : k > 65535 ? 65535 : k;
+  };
+  for (let i = 0; i < count; i++) {
+    q[i * 3] = pack(src[i * 3], QUANT_MIN_X);
+    q[i * 3 + 1] = pack(src[i * 3 + 1], QUANT_MIN_Y);
+    q[i * 3 + 2] = pack(src[i * 3 + 2], QUANT_MIN_Z);
+  }
+  geo.setAttribute("position", new THREE.Uint16BufferAttribute(q, 3));
+  const nor = geo.getAttribute("normal") as THREE.BufferAttribute | undefined;
+  if (nor && nor.array instanceof Float32Array) {
+    const na = new Int8Array(count * 3), nf = nor.array as Float32Array;
+    for (let i = 0; i < nf.length; i++) {
+      const v = nf[i] * 127;
+      na[i] = v < -127 ? -127 : v > 127 ? 127 : Math.round(v);
+    }
+    const attr = new THREE.Int8BufferAttribute(na, 3);
+    attr.normalized = true;
+    geo.setAttribute("normal", attr);
+  }
+}
+
+/** Mark a material as expecting quantized positions: chains onto its existing onBeforeCompile and rewrites the vertex-position chunks to dequantize. */
+export function quantizeMaterial(mat: THREE.Material): void {
+  const data = mat.userData as { quantized?: boolean };
+  if (data.quantized) return;
+  data.quantized = true;
+  const prev = mat.onBeforeCompile.bind(mat);
+  mat.onBeforeCompile = (shader, renderer) => {
+    prev(shader, renderer);
+    shader.vertexShader = shader.vertexShader
+      .replace("#include <begin_vertex>", `vec3 transformed = vec3(position) * ${(1 / QUANT_STEPS).toFixed(6)} + vec3(${QUANT_MIN_X.toFixed(1)}, ${QUANT_MIN_Y.toFixed(1)}, ${QUANT_MIN_Z.toFixed(1)});`)
+      .split("vec4(position, 1.0)").join("vec4(transformed, 1.0)")
+      .split("= position;").join("= transformed;");
+  };
+  mat.customProgramCacheKey = () => "quantized:" + prev.toString();
+}
+
+let depthMat: THREE.MeshDepthMaterial | null = null;
+/** Shadow-depth variant of the quantization patch shares one instance across every quantized caster. */
+export function quantizedDepthMaterial(): THREE.MeshDepthMaterial {
+  if (!depthMat) {
+    depthMat = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    quantizeMaterial(depthMat);
+  }
+  return depthMat;
+}
+
 export class ChunkedGeo {
   private readonly map = new Map<string, { mat: string; geo: GeoBucket }>();
+  /** Every mesh flush() has made, still sectors in the parent — occlusion culling walks this list. */
+  readonly meshes: THREE.Mesh[] = [];
 
   at(mat: string, x: number, z: number): GeoBucket {
     const key = `${mat}|${Math.floor((x + 460) / 230)}|${Math.floor((z + 300) / 230)}`;
@@ -157,12 +252,19 @@ export class ChunkedGeo {
   flush(parent: THREE.Object3D, materials: Record<string, THREE.Material>, noCast: ReadonlySet<string>): void {
     for (const { mat, geo } of this.map.values()) {
       if (geo.empty) continue;
-      const mesh = new THREE.Mesh(geo.build(), materials[mat]);
+      const built = geo.build();
+      bakeVertexAO(built);
+      const material = materials[mat];
+      const quantized = (material.userData as { quantized?: boolean }).quantized === true;
+      if (quantized) quantizeGeometry(built);
+      const mesh = new THREE.Mesh(built, material);
+      if (quantized) mesh.customDepthMaterial = quantizedDepthMaterial();
       mesh.name = mat;
       mesh.castShadow = !noCast.has(mat);
       mesh.receiveShadow = true;
       mesh.matrixAutoUpdate = false;
       parent.add(mesh);
+      this.meshes.push(mesh);
     }
     this.map.clear();
   }

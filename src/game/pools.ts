@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { expandBoxByItem, sectorOf, sectorSizeFor } from "./culling";
+import { quantizedDepthMaterial, quantizeGeometry } from "./geo";
 
 /** One placed prop. `q` overrides the upright pose (used when something is knocked over). */
 export interface PoolItem {
@@ -22,13 +23,25 @@ export interface PoolPart {
   tinted?: boolean;
 }
 
+export interface PoolOpts {
+  /** Far-tier parts (billboard impostors / low geometry) shown for sectors past the near radius. Same items, same transforms. */
+  farParts?: PoolPart[];
+  /** Distance gate for the far tier; defaults to 2.4x the near radius. */
+  farRadius?: number;
+}
+
+type MeshSet = Array<{ mesh: THREE.InstancedMesh; tinted: boolean }>;
+
 interface Sector {
-  /** World-space bounds of the sector's items (x/z), for the distance gate. */
+  /** World-space bounds of the sector's items (x/z), for the distance gates. */
   minX: number;
   maxX: number;
   minZ: number;
   maxZ: number;
-  meshes: Array<{ mesh: THREE.InstancedMesh; tinted: boolean }>;
+  cx: number;
+  cz: number;
+  meshes: MeshSet;
+  farMeshes: MeshSet | null;
 }
 
 const _q = new THREE.Quaternion();
@@ -39,22 +52,28 @@ const _c = new THREE.Color();
 const UP = new THREE.Vector3(0, 1, 0);
 
 /**
- * Static instanced props, split into SECTOR_SIZE cells. Each cell has its own
+ * Static instanced props, split into spatial cells. Each cell has its own
  * InstancedMesh per part with a bounding sphere fitted to its items, so the
  * renderer frustum-culls whole cells that are off-screen; `refresh` adds the
- * coarser distance gate (the pool's radius) on top, sector-wide.
+ * coarser distance gate (the pool's radius) on top, sector-wide. Pools with
+ * `farParts` carry a second, cheaper set per cell (impostor cards): a cell
+ * shows its near geometry inside the radius and its far geometry beyond it,
+ * chosen per cell so nothing is ever drawn twice.
  */
 export class InstancePool {
   readonly group = new THREE.Group();
   private readonly sectors: Sector[] = [];
   private readonly cellOfItem: Int32Array;
   private readonly slotOfItem: Int32Array;
+  private readonly farRadius: number;
   private lastX = Infinity;
   private lastZ = Infinity;
   private lastR = -1;
 
-  constructor(name: string, parts: PoolPart[], readonly items: PoolItem[], private readonly radius: number) {
+  constructor(name: string, parts: PoolPart[], readonly items: PoolItem[], private readonly radius: number, opts?: PoolOpts) {
     this.group.name = name;
+    this.farRadius = opts?.farRadius ?? radius * 2.4;
+    const farParts = opts?.farParts;
     this.cellOfItem = new Int32Array(items.length).fill(-1);
     this.slotOfItem = new Int32Array(items.length).fill(-1);
 
@@ -68,9 +87,8 @@ export class InstancePool {
       members.push(i);
     }
 
-    for (const members of cells.values()) {
-      const sectorIndex = this.sectors.length;
-      const meshes: Sector["meshes"] = parts.map((p) => {
+    const makeSet = (partList: PoolPart[], members: number[]): { set: MeshSet; boxes: THREE.Box3[] } => {
+      const set: MeshSet = partList.map((p) => {
         let geo = p.geo;
         // Sign faces carry a per-instance attribute sized to the whole pool;
         // each sector needs its own copy sized to its members.
@@ -82,42 +100,74 @@ export class InstancePool {
         mesh.castShadow = p.cast ?? true;
         mesh.receiveShadow = true;
         mesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+        if ((p.mat.userData as { quantized?: boolean }).quantized) {
+          quantizeGeometry(mesh.geometry);
+          mesh.customDepthMaterial = quantizedDepthMaterial();
+        }
         this.group.add(mesh);
         return { mesh, tinted: p.tinted ?? false };
       });
+      return { set, boxes: partList.map(() => new THREE.Box3()) };
+    };
 
-      const boxes = parts.map(() => new THREE.Box3());
+    for (const members of cells.values()) {
+      const sectorIndex = this.sectors.length;
+      const near = makeSet(parts, members);
+      const far = farParts ? makeSet(farParts, members) : null;
+
       members.forEach((itemIdx, slot) => {
         this.cellOfItem[itemIdx] = sectorIndex;
         this.slotOfItem[itemIdx] = slot;
         this.pose(itemIdx, _m);
-        parts.forEach((p, k) => {
-          expandBoxByItem(boxes[k], p.geo, _m);
+        parts.forEach((p, k) => expandBoxByItem(near.boxes[k], p.geo, _m));
+        this.put(near.set, itemIdx, slot);
+        if (far && farParts) {
+          farParts.forEach((p, k) => expandBoxByItem(far.boxes[k], p.geo, _m));
+          this.put(far.set, itemIdx, slot);
+        }
+      });
+      const finish = (built: { set: MeshSet; boxes: THREE.Box3[] }): void => {
+        built.set.forEach(({ mesh }, k) => {
+          mesh.boundingSphere = built.boxes[k].getBoundingSphere(new THREE.Sphere());
+          mesh.boundingSphere.radius += 0.3;
         });
-        this.put(meshes, itemIdx, slot);
-      });
-      meshes.forEach(({ mesh }, k) => {
-        mesh.boundingSphere = boxes[k].getBoundingSphere(new THREE.Sphere());
-        mesh.boundingSphere.radius += 0.3;
-      });
+      };
+      finish(near);
+      if (far) finish(far);
 
-      const all = boxes.reduce((b, x) => b.union(x), new THREE.Box3());
-      this.sectors.push({ minX: all.min.x, maxX: all.max.x, minZ: all.min.z, maxZ: all.max.z, meshes });
+      const all = [...near.boxes, ...(far?.boxes ?? [])].reduce((b, x) => b.union(x), new THREE.Box3());
+      this.sectors.push({
+        minX: all.min.x, maxX: all.max.x, minZ: all.min.z, maxZ: all.max.z,
+        cx: (all.min.x + all.max.x) / 2, cz: (all.min.z + all.max.z) / 2,
+        meshes: near.set,
+        farMeshes: far ? far.set : null,
+      });
     }
   }
 
-  /** Distance gate, sector-wide: a sector shows when any of it can be within the pool radius. Frustum culling then decides per frame. */
+  /**
+   * Distance gates, sector-wide: near geometry shows when the sector's bounds
+   * reach inside the pool radius, far geometry when the sector lies beyond it
+   * (by centre) but inside the far radius. Frustum culling decides per frame.
+   */
   refresh(x: number, z: number, scale = 1): void {
     const r = this.radius * scale;
     if (r === this.lastR && Math.hypot(x - this.lastX, z - this.lastZ) < 22) return;
     this.lastX = x;
     this.lastZ = z;
     this.lastR = r;
+    const farR = this.farRadius * scale;
     for (const s of this.sectors) {
       // Distance from the viewer to the nearest point of the sector's bounds.
       const dx = Math.max(s.minX - x, 0, x - s.maxX), dz = Math.max(s.minZ - z, 0, z - s.maxZ);
-      const vis = dx * dx + dz * dz <= r * r;
-      for (const { mesh } of s.meshes) mesh.visible = vis;
+      const d2 = dx * dx + dz * dz;
+      const near = d2 <= r * r;
+      for (const { mesh } of s.meshes) mesh.visible = near;
+      if (s.farMeshes) {
+        const cdx = s.cx - x, cdz = s.cz - z;
+        const far = d2 <= farR * farR && cdx * cdx + cdz * cdz > r * r;
+        for (const { mesh } of s.farMeshes) mesh.visible = far;
+      }
     }
   }
 
@@ -128,6 +178,10 @@ export class InstancePool {
     const s = this.sectors[sector];
     this.put(s.meshes, i, this.slotOfItem[i]);
     for (const { mesh } of s.meshes) mesh.instanceMatrix.needsUpdate = true;
+    if (s.farMeshes) {
+      this.put(s.farMeshes, i, this.slotOfItem[i]);
+      for (const { mesh } of s.farMeshes) mesh.instanceMatrix.needsUpdate = true;
+    }
   }
 
   private pose(i: number, out: THREE.Matrix4): THREE.Matrix4 {
@@ -137,7 +191,7 @@ export class InstancePool {
     return out.compose(_p, it.q ?? _q.setFromAxisAngle(UP, it.rot), _s);
   }
 
-  private put(meshes: Sector["meshes"], i: number, slot: number): void {
+  private put(meshes: MeshSet, i: number, slot: number): void {
     const it = this.items[i];
     this.pose(i, _m);
     for (const { mesh, tinted } of meshes) {
