@@ -301,6 +301,8 @@ export class OpenWorldGame {
   private yaw = SPAWN.yaw;
   private walkX = 0;
   private walkZ = 0;
+  private strideAcc = 0;
+  private waveGain: GainNode | null = null;
   private vy = 0;
   private grounded = true;
   private jump = false;
@@ -1574,6 +1576,17 @@ export class OpenWorldGame {
       this.noise = buf;
       this.sfx.attach(ctx, buf);
       this.carsound.attach(ctx, buf);
+      // Thunder arrives on the environment's schedule; the shore breathes near the waterline.
+      this.world.env.onThunder = (s, d) => this.sfx.thunder(s, d);
+      const waveSrc = ctx.createBufferSource(), waveLp = ctx.createBiquadFilter(), waveG = ctx.createGain();
+      waveSrc.buffer = buf;
+      waveSrc.loop = true;
+      waveLp.type = "lowpass";
+      waveLp.frequency.value = 520;
+      waveG.gain.value = 0;
+      waveSrc.connect(waveLp).connect(waveG).connect(ctx.destination);
+      waveSrc.start();
+      this.waveGain = waveG;
       // The far-off hum of the city.
       const hum = ctx.createBufferSource(), low = ctx.createBiquadFilter(), level = ctx.createGain();
       hum.buffer = buf;
@@ -1623,6 +1636,11 @@ export class OpenWorldGame {
   /** Traffic around the camera: engines, horns and brakes. */
   private streetSound(dt: number): void {
     if (!this.audio) return;
+    if (this.waveGain) {
+      const shore = clamp((2.4 - terrainHeight(this.pos.x, this.pos.z)) / 2.4, 0, 1);
+      const target = shore * 0.13 * (0.75 + 0.25 * Math.sin(this.time * 0.35));
+      this.waveGain.gain.value += (target - this.waveGain.gain.value) * Math.min(1, dt * 2);
+    }
     const e = this.ear, p = this.camera.position, r = this.cam.right, v = this.car, k = 1 - Math.exp(-8 * dt);
     e.x = p.x;
     e.z = p.z;
@@ -1807,6 +1825,18 @@ export class OpenWorldGame {
     else this.walkX = 0;
     if (this.canStand(this.pos.x, this.pos.z + this.walkZ * dt)) this.pos.z += this.walkZ * dt;
     else this.walkZ = 0;
+    // Footfalls land with the stride; the ground underfoot picks the sound.
+    const wsp = Math.hypot(this.walkX, this.walkZ);
+    if (wsp > 0.4 && this.grounded) {
+      this.strideAcc += wsp * dt;
+      if (this.strideAcc >= (wsp > 4.5 ? 2.3 : 1.5)) {
+        this.strideAcc = 0;
+        const surface = pierSurfaceY(this.pos.x, this.pos.z) !== null ? "wood"
+          : terrainHeight(this.pos.x, this.pos.z) < WATER_Y + 0.7 ? "sand"
+          : isRoadAt(this.pos.x, this.pos.z) ? "road" : "grass";
+        this.sfx.footstep(wsp > 4.5, surface, this.world.env.wet > 0.35);
+      }
+    } else this.strideAcc = 0;
 
     // Cars, trees and posts are solid to people.
     const shove = (v: Vehicle): void => {

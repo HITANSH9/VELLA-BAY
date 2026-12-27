@@ -140,6 +140,10 @@ export interface Environment {
   readonly wet: number;
   /** Bring on the weather now (testing, and future mood buttons). */
   setWet(w: number): void;
+  /** Lightning brightness right now (0 when the sky is quiet). */
+  readonly stormFlash: number;
+  /** Called when a thunderclap arrives (strength 0..1, delay seconds after the flash). */
+  onThunder: ((strength: number, delay: number) => void) | null;
 }
 
 /** Seconds of real time in one full day: one hour, dawn to dawn. */
@@ -286,6 +290,9 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
     return t * t * (3 - 2 * t);
   };
   let hours = 16.7, lastT = -1, darkNow = 0;
+  // Lightning rides the heavy fronts: a sky flash now, thunder after the sound's travel time.
+  let flash = 0;
+  const thunderQueue: Array<{ at: number; s: number; delay: number }> = [];
   // Weather fronts: every few hours the sky decides to open, or to clear.
   let wet = 0, wetTarget = 0, wetTimer = 0.9;
   const tmpW = new THREE.Color();
@@ -310,6 +317,8 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
 
   return {
     get dark() { return darkNow; },
+    get stormFlash() { return flash; },
+    onThunder: null,
     get hours() { return hours; },
     get phase() { return dayPhase(hours); },
     skip(h: number) {
@@ -330,6 +339,19 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
       // Weather fronts arrive in game hours, but the rain itself eases in over real seconds.
       const wetStep = dt / 45;
       wet += Math.min(Math.max(wetTarget - wet, -wetStep), wetStep);
+      flash *= Math.exp(-dt * 7.5);
+      if (wet > 0.55 && Math.random() < dt * (wet - 0.5) * 0.55) {
+        flash = 1.5 + Math.random() * 1.1;
+        const dist = 250 + Math.random() * 1700;
+        const delay = dist / 900;
+        thunderQueue.push({ at: time + delay, s: Math.min(1, Math.max(0.12, 1.25 - dist / 2400)), delay });
+      }
+      for (let i = thunderQueue.length - 1; i >= 0; i--) {
+        if (time >= thunderQueue[i].at) {
+          this.onThunder?.(thunderQueue[i].s, thunderQueue[i].delay);
+          thunderQueue.splice(i, 1);
+        }
+      }
       const f = (hours - 6) / 13.4;
       const el = Math.sin(Math.PI * f) * 58;
       const elr = (el * Math.PI) / 180, az = ((100 - 200 * f) * Math.PI) / 180;
@@ -350,10 +372,10 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
       }
       const sunI = 4.5 * Math.min(1, Math.max(0, Math.sin(elr) * 1.55));
       sun.color.copy(sunDay).lerp(sunSet, warm).lerp(moonCol, moonAmt);
-      sun.intensity = Math.max(sunI, moonAmt * 0.42) * (1 - 0.85 * wet);
+      sun.intensity = Math.max(sunI, moonAmt * 0.42) * (1 - 0.85 * wet) + flash * 2.3;
       hemi.color.copy(hemiNightS).lerp(hemiDayS, day);
       hemi.groundColor.copy(hemiNightG).lerp(hemiDayG, day);
-      hemi.intensity = 0.13 + 0.19 * day + 0.09 * wet * day;
+      hemi.intensity = 0.13 + 0.19 * day + 0.09 * wet * day + flash * 0.6;
       scene.environmentIntensity = (0.14 + 0.56 * day) * (1 - 0.35 * wet);
       tmp.copy(tintNight).lerp(tintDay, skyDay).lerp(tintSet, warm * 0.45);
       tmpW.copy(WET_CLOUD).multiplyScalar(0.18 + 0.82 * skyDay);

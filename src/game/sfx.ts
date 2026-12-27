@@ -19,6 +19,7 @@ export class CombatSfx {
   private bus: DynamicsCompressorNode | null = null;
   private noise: AudioBuffer | null = null;
   private ctx: AudioContext | null = null;
+  private stepSide = 1;
 
   /** Hook up once the page has an audio context. */
   attach(ctx: AudioContext, noise: AudioBuffer): void {
@@ -137,6 +138,37 @@ export class CombatSfx {
       this.osc(out, "triangle", 1150, 520, 0.12, 0.13);
       this.osc(out, "triangle", 1700, 780, 0.12, 0.07, 0.05);
     }
+  }
+
+  /** One footfall: the surface picks the body of the sound, wet ground splashes. */
+  footstep(running: boolean, surface: "road" | "grass" | "sand" | "wood", wet: boolean): void {
+    this.stepSide = -this.stepSide;
+    const out = this.out(running ? 0.3 : 0.18, this.stepSide * 0.16);
+    const k = running ? 1.35 : 1;
+    if (surface === "wood") {
+      this.burst(out, { type: "bandpass", from: 380 * k, to: 170, len: 0.09, level: 0.5, q: 1.2 });
+      this.burst(out, { type: "lowpass", from: 700, to: 180, len: 0.06, level: 0.25 });
+    } else if (surface === "sand") {
+      this.burst(out, { type: "bandpass", from: 750, to: 320, len: 0.1, level: 0.3 * k, q: 0.8 });
+    } else if (surface === "grass") {
+      this.burst(out, { type: "lowpass", from: 950, to: 280, len: 0.11, level: 0.22 * k });
+      if (wet) this.burst(out, { type: "bandpass", from: 1400, to: 700, len: 0.08, level: 0.16, q: 1 });
+    } else {
+      this.burst(out, { type: "lowpass", from: 520 * k, to: 130, len: 0.07, level: 0.3 * k });
+      if (wet) this.burst(out, { type: "bandpass", from: 1150, to: 600, len: 0.09, level: 0.2, q: 1 });
+    }
+  }
+
+  /** Thunder: a crack when it is close, then the long roll, arriving `delay` seconds late. */
+  thunder(strength: number, delay: number): void {
+    const out = this.out(0.9, 0);
+    if (!out) return;
+    if (strength > 0.5) {
+      this.burst(out, { type: "highpass", from: 2600, to: 500, len: 0.14, level: 0.45 * strength, delay });
+      this.burst(out, { type: "bandpass", from: 900, to: 180, len: 0.4, level: 0.5 * strength, q: 0.6, delay });
+    }
+    this.burst(out, { type: "lowpass", from: 170, to: 42, len: 1.8 + 2.2 * strength, level: 0.85 * strength, delay: delay + 0.05 });
+    this.burst(out, { type: "lowpass", from: 110, to: 34, len: 2.6 + 2.6 * strength, level: 0.55 * strength, delay: delay + 0.5 + strength });
   }
 
   flesh(dist: number, pan: number): void {
