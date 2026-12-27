@@ -1,12 +1,12 @@
 import * as THREE from "three";
 import { rayAgent, type V3, type Zone } from "./ballistics";
-import { CameraRig } from "./camera";
+import { CameraRig, type CamMode } from "./camera";
 import { CarSound, type DriveState, type Listener, type Passing } from "./carsound";
 import { FIST, SEATED_HEAD, animateCharacter, createCharacterRig, poseDriving, type CharacterRig } from "./character";
 import { stepCar } from "./driving";
 import { EffectsSystem, type SkidEnd } from "./effects";
 import { HAZE } from "./environment";
-import { PIER, SPAWN, blockNear, districtAt, isPark, streetAt, WORLD_BOUNDS, isFirmAt, isRoadAt, SHOP, VENUES, shopAt, venueLocal, type VenueId, type RoadPath } from "./layout";
+import { PIER, SPAWN, blockNear, districtAt, isPark, streetAt, WORLD_BOUNDS, isFirmAt, isRoadAt, SHOP, VENUES, shopAt, venueLocal, type VenueId, type Venue, type RoadPath } from "./layout";
 import { dishGeometry, dishMaterial, sliceGeometry } from "./dishes";
 import { EATERIES, ENERGY_MAX, ENERGY_PACE, FED_MAX, MEAL, RECOVER, type Dish, type DishId } from "./food";
 import { setMapFootprints } from "./mapcanvas";
@@ -131,6 +131,12 @@ export interface Telemetry {
   race: { name: string; purse: number; pos: number; total: number; pct: number; live: boolean; best: number | null } | null;
   /** Courier work on offer or in progress: `offer` while only pitched, `leftS` the seconds to the deadline. */
   job: { pay: number; distM: number; leftS: number; offer: boolean; mult: number } | null;
+  /** Third-person, first-person, or hood camera. */
+  camMode: CamMode;
+  /** The phone is up. */
+  phoneOpen: boolean;
+  /** Dawn, morning, noon, dusk, midnight… by the world clock. */
+  dayPhase: string;
 }
 
 export interface MapSnapshot {
@@ -454,6 +460,7 @@ export class OpenWorldGame {
   private jobActive: { x: number; z: number; pay: number; deadline: number } | null = null;
   private jobRollT = 6;
   private jobStreak = 0;
+  private phoneOpen = false;
   private raceOfferT = 0;
   private raceSayT = -99;
   private raceLineCache: { def: RaceDef; pts: Array<[number, number]> } | null = null;
@@ -700,7 +707,7 @@ export class OpenWorldGame {
       if (!e.repeat) this.openWheel();
       return;
     }
-    if (!/^(Key[WASDEGHFCVZXRQLTPJ]|Digit[1-4]|Comma|Period|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space|Bracket(Left|Right))$/.test(e.code)) return;
+    if (!/^(Key[WASDEGHFCVZXRQLTPJBU]|Digit[1-4]|Comma|Period|Arrow(Up|Down|Left|Right)|Shift(Left|Right)|Space|Bracket(Left|Right))$/.test(e.code)) return;
     e.preventDefault();
     this.wakeAudio();
     if (e.code === "KeyV") return void (e.repeat || this.recenterView());
@@ -709,6 +716,8 @@ export class OpenWorldGame {
     if (e.code === "KeyL") return void (e.repeat || this.lights());
     if (e.code === "KeyT") return void (e.repeat || this.world.env.skip(e.shiftKey ? 6 : 1));
     if (e.code === "KeyP") return void (e.repeat || this.togglePhoto());
+    if (e.code === "KeyB") return void (e.repeat || this.cycleCamera());
+    if (e.code === "KeyU") return void (e.repeat || this.togglePhone());
     if (this.photo && e.code === "Space") return void (e.repeat || (this.wantShot = true));
     if (this.photo) {
       if (/^(Key[WASD]|Shift(Left|Right)|Bracket(Left|Right))$/.test(e.code)) this.keys.add(e.code);
@@ -1164,7 +1173,7 @@ export class OpenWorldGame {
       this.myCar = null;
     }
     const dealer = VENUES.find((v) => v.kind === "cars");
-    const bx = (dealer?.x ?? 233) + 31, bz = (dealer?.z ?? 512) + 9;
+    const bx = (dealer?.x ?? 235) + 29, bz = (dealer?.z ?? 512) + 9;
     const v = new Vehicle(model, color);
     v.place(bx, bz, 0, groundY(bx, bz));
     this.park(v);
@@ -1226,17 +1235,16 @@ export class OpenWorldGame {
   private buildDisplayCars(): void {
     const dealer = VENUES.find((v) => v.kind === "cars");
     if (!dealer) return;
-    const show: Array<[CarModel, number]> = [["corolla", -7], ["bmw", 0], ["etron", 7], ["revuelto", 14], ["crownvic", 21]];
+    const show: Array<[CarModel, number]> = [["corolla", -8], ["bmw", -4], ["etron", 0], ["revuelto", 4], ["crownvic", 8]];
     for (const [model, dx] of show) {
       const v = new Vehicle(model, (CAR_SPECS[model].paints ?? ["#111416"])[0]);
       v.role = "parked";
+      // On its showroom platform, nose to the door; in the fleet so it renders whole
+      // (tyres included), but never in `parked`, so it cannot be driven away.
+      const x = dealer.x + dx, z = dealer.z - 15;
+      v.place(x, z, 0, groundY(x, z) + 0.18);
       this.fleet.personalise(v);
-      const grp = v.own?.group;
-      if (!grp) continue;
-      const x = dealer.x + dx, z = dealer.z + 9;
-      grp.position.set(x, groundY(x, z), z);
-      grp.rotation.set(0, 0, 0);
-      grp.updateMatrix();
+      this.fleet.add(v);
     }
   }
 
@@ -1779,7 +1787,7 @@ export class OpenWorldGame {
   private walk(dt: number): void {
     this.aim(this.target);
     const ix = this.steer, iz = this.drive;
-    const a = Math.atan2(this.target.x - this.camera.position.x, this.target.z - this.camera.position.z), s = Math.sin(a), c = Math.cos(a);
+    const a = this.cam.viewMode === "first" ? this.cam.ahead : Math.atan2(this.target.x - this.camera.position.x, this.target.z - this.camera.position.z), s = Math.sin(a), c = Math.cos(a);
     const m = Math.min(1, Math.hypot(ix, iz)), facing = this.facing, run = !facing && (this.keys.has("ShiftLeft") || this.keys.has("ShiftRight") || this.touchRun);
     const wade = pierSurfaceY(this.pos.x, this.pos.z) === null && terrainHeight(this.pos.x, this.pos.z) < WATER_Y - 0.2 ? 0.5 : 1;
     const pace = this.swing ? 1.1 : this.aiming ? 2.1 : this.guarding ? 2 : 3.4;
@@ -3220,7 +3228,7 @@ export class OpenWorldGame {
     this.rig.root.position.copy(this.pos);
     this.rig.root.rotation.set(this.down ? -1.45 : 0, this.yaw, 0, "YXZ");
     if (this.down) this.rig.root.position.y += 0.26;
-    this.rig.root.visible = true;
+    this.rig.root.visible = this.cam.viewMode !== "first";
     animateCharacter(this.rig, dt, {
       speed: this.down ? 0 : speed,
       airborne: !this.grounded,
@@ -3435,6 +3443,64 @@ export class OpenWorldGame {
   private phPol = 1.1;
   private phDist = 8;
   private phFov = 55;
+
+  /** Cycle orbit → first person → hood. */
+  cycleCamera(): CamMode {
+    const order: CamMode[] = ["third", "first", "hood"];
+    const next = order[(order.indexOf(this.cam.viewMode) + 1) % order.length];
+    this.setCameraMode(next);
+    return next;
+  }
+
+  setCameraMode(m: CamMode): void {
+    this.cam.setViewMode(m);
+    this.say(m === "third" ? "View · third person" : m === "first" ? "View · first person" : "View · hood");
+  }
+
+  getCameraMode(): CamMode {
+    return this.cam.viewMode;
+  }
+
+  togglePhone(): void {
+    if (this.phase !== "playing" || this.down) return;
+    this.phoneOpen = !this.phoneOpen;
+    if (this.phoneOpen) this.release();
+    this.wakeAudio();
+  }
+
+  closePhone(): void {
+    this.phoneOpen = false;
+  }
+
+  isPhoneOpen(): boolean {
+    return this.phoneOpen;
+  }
+
+  /** Skip the world clock ahead (the phone's time button, and Shift+T). */
+  skipTime(h: number): void {
+    this.world.env.skip(h);
+    this.say(`Time skips ahead ${h} hour${h === 1 ? "" : "s"} · ${this.world.env.phase.toLowerCase()}`);
+  }
+
+  /** Phone contacts: GPS-marker to a place, and pocket the phone. */
+  phoneCall(target: "dealer" | "spray" | "race" | "guns" | "food"): void {
+    const x = this.car ? this.car.x : this.pos.x, z = this.car ? this.car.z : this.pos.z;
+    const nearVenue = (kind: "guns" | "food" | "cars"): Venue => VENUES.filter((v) => v.kind === kind).sort((a, b) => Math.hypot(a.x - x, a.z - z) - Math.hypot(b.x - x, b.z - z))[0];
+    let px = 0, pz = 0, label = "";
+    if (target === "spray") {
+      const b = this.world.sprayBooths.map((q) => ({ q, d: Math.hypot(q.x - x, q.z - z) })).sort((a, b2) => a.d - b2.d)[0];
+      px = b.q.x; pz = b.q.z; label = "Pay'n Spray";
+    } else if (target === "race") {
+      const r = RACES.map((q) => ({ q, d: Math.hypot(q.startX - x, q.startZ - z) })).sort((a, b) => a.d - b.d)[0];
+      px = r.q.startX; pz = r.q.startZ; label = `${r.q.name} start`;
+    } else {
+      const v = nearVenue(target === "dealer" ? "cars" : target);
+      px = v.x; pz = v.z; label = v.name;
+    }
+    this.setWaypoint(px, pz);
+    this.say(`GPS · ${label} · ${Math.round(Math.hypot(px - x, pz - z))} m`);
+    this.phoneOpen = false;
+  }
 
   togglePhoto(): void {
     if (this.phase !== "playing" || this.down || this.wheel.open) return;
@@ -3664,6 +3730,9 @@ export class OpenWorldGame {
       arrivedAt: this.arrivedAt,
       race: this.raceTelemetry(),
       job: this.jobTelemetry(),
+      camMode: this.cam.viewMode,
+      phoneOpen: this.phoneOpen,
+      dayPhase: this.world.env.phase,
     };
   }
 

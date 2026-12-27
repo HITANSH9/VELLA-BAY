@@ -19,7 +19,15 @@ export interface RigCar {
   speed: number;
   vx: number;
   vz: number;
+  x?: number;
+  y?: number;
+  z?: number;
+  height?: number;
+  length?: number;
 }
+
+/** Orbit, eye-level first person, or the close hood view. */
+export type CamMode = "third" | "first" | "hood";
 
 export interface RigContext {
   car: RigCar | null;
@@ -60,6 +68,7 @@ export class CameraRig {
   private behind = 0;
   private reach = 1;
   private fov = 55;
+  private mode: CamMode = "third";
   private lastInput = -1e9;
   private locked = false;
   private enabled = false;
@@ -95,6 +104,14 @@ export class CameraRig {
   /** Compass direction the view faces, in the same terms as a character's yaw. Glancing back does not change it. */
   get ahead(): number {
     return this.az + Math.PI;
+  }
+
+  get viewMode(): CamMode {
+    return this.mode;
+  }
+
+  setViewMode(m: CamMode): void {
+    this.mode = m;
   }
 
   get mouseLooking(): boolean {
@@ -201,9 +218,49 @@ export class CameraRig {
       this.kickTo[k] *= back;
     }
     const speed = car ? Math.hypot(car.vx, car.vz) : 0;
-    const fovWant = aim ? (ctx.aimFov ?? 46) : car ? 58 + Math.min(13, speed * 0.3) : 55 + Math.min(4, ctx.walking * 0.5);
+    const fovWant = this.mode !== "third" && !aim
+      ? (this.mode === "first" ? 68 : 62) + (car ? Math.min(10, speed * 0.22) : 0)
+      : aim ? (ctx.aimFov ?? 46) : car ? 58 + Math.min(13, speed * 0.3) : 55 + Math.min(4, ctx.walking * 0.5);
     this.fov += (fovWant - this.fov) * (1 - Math.exp(-(aim || this.aimK > 0.05 ? 13 : 3) * dt));
-    this.pose(target, ctx.shake, dt);
+    if (this.mode !== "third") this.poseFirst(target, car, ctx.shake);
+    else this.pose(target, ctx.shake, dt);
+  }
+
+  /** First person at eye level; in a car, from the driver's seat over the nose —
+   *  the hood view sits lower and further forward, close chase included. */
+  private poseFirst(target: Vector3, car: RigCar | null, shake: number): void {
+    const ang = this.az + this.behind * Math.PI + this.kickAt.side;
+    const pol = Math.min(2.1, Math.max(0.18, this.pol + this.kickAt.up));
+    const dx = Math.sin(ang) * Math.sin(pol), dy = Math.cos(pol), dz = Math.cos(ang) * Math.sin(pol);
+    const cam = this.camera;
+    let px: number, py: number, pz: number;
+    if (car) {
+      const fx = Math.sin(car.yaw), fz = Math.cos(car.yaw), rx = Math.cos(car.yaw), rz = -Math.sin(car.yaw);
+      const len = car.length ?? 4.6, h = car.height ?? 1.45;
+      const ahead = this.mode === "first" ? len * 0.28 : len * 0.52;
+      const up = this.mode === "first" ? h * 0.88 : h * 0.6;
+      const side = this.mode === "first" ? -0.36 : 0;
+      px = (car.x ?? target.x) + fx * ahead + rx * side;
+      py = (car.y ?? target.y - 1.2) + up;
+      pz = (car.z ?? target.z) + fz * ahead + rz * side;
+    } else {
+      const back = this.mode === "first" ? 0 : 1.5;
+      px = target.x + dx * back;
+      py = target.y + (this.mode === "first" ? 0.04 : 0.16);
+      pz = target.z + dz * back;
+    }
+    cam.position.set(px, Math.max(py, this.ground(px, pz) + 0.3), pz);
+    if (shake > 0.004) {
+      const k = shake * 0.2, t = performance.now() * 0.058;
+      cam.position.x += Math.sin(t * 1.3) * k;
+      cam.position.y += Math.sin(t * 1.7 + 1) * k * 0.7;
+      cam.position.z += Math.cos(t * 1.1 + 2) * k;
+    }
+    cam.fov = this.fov;
+    _aimPoint.set(px - dx * 12, cam.position.y - dy * 12, pz - dz * 12);
+    cam.lookAt(_aimPoint);
+    cam.updateProjectionMatrix();
+    cam.updateMatrixWorld();
   }
 
   /** Place the camera, pulled in front of anything solid between it and the subject. */

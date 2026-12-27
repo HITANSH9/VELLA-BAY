@@ -132,12 +132,30 @@ export interface Environment {
   readonly dark: number;
   /** World-clock hours, 0..24. */
   readonly hours: number;
+  /** Dawn, morning, noon, afternoon, dusk or night, by the clock. */
+  readonly phase: string;
   /** Jump the clock forwards (for the impatient, and for testing). */
   skip(h: number): void;
   /** How wet it is out: 0 in sunshine, 1 in a downpour. */
   readonly wet: number;
   /** Bring on the weather now (testing, and future mood buttons). */
   setWet(w: number): void;
+}
+
+/** Seconds of real time in one full day: one hour, dawn to dawn. */
+export const DAY_SECONDS = 3600;
+
+/** The named stretch of the day a clock hour falls in. */
+export function dayPhase(hours: number): string {
+  if (hours < 4.5) return "Midnight";
+  if (hours < 5.8) return "Night";
+  if (hours < 7.2) return "Dawn · sunrise";
+  if (hours < 11) return "Morning";
+  if (hours < 14) return "Noon";
+  if (hours < 17.3) return "Afternoon";
+  if (hours < 18.8) return "Golden hour";
+  if (hours < 20) return "Dusk";
+  return "Night";
 }
 
 /** Sky, sea, sunlight and the reflection map every glossy surface uses. */
@@ -246,7 +264,7 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   };
 
   /* ---------------- day and night ----------------
-     One full turn of the clock takes sixteen real minutes. The sun climbs
+     One full turn of the clock takes one real hour. The sun climbs
      in the east, crosses the south at noon and sets over the bay in the
      west; after dark the same light becomes the moon, high in the
      north-east, and the fog, sky, sea and reflections all follow. */
@@ -293,6 +311,7 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
   return {
     get dark() { return darkNow; },
     get hours() { return hours; },
+    get phase() { return dayPhase(hours); },
     skip(h: number) {
       hours = (hours + h) % 24;
       if (hours < 0) hours += 24;
@@ -300,15 +319,17 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
     update(time, camera, focus, wide) {
       const dt = lastT < 0 ? 0 : Math.min(Math.max(time - lastT, 0), 0.1);
       lastT = time;
-      hours = (hours + (dt * 24) / 960) % 24;
-      const dh = (dt * 24) / 960;
+      hours = (hours + (dt * 24) / DAY_SECONDS) % 24;
+      const dh = (dt * 24) / DAY_SECONDS;
       wetTimer -= dh;
       if (wetTimer <= 0) {
         const roll = Math.random();
         wetTarget = roll < 0.52 ? 0 : roll < 0.76 ? 0.35 : 0.75 + Math.random() * 0.25;
         wetTimer = 1.2 + Math.random() * 2.8;
       }
-      wet += Math.min(Math.max(wetTarget - wet, -dh * 0.9), dh * 0.9);
+      // Weather fronts arrive in game hours, but the rain itself eases in over real seconds.
+      const wetStep = dt / 45;
+      wet += Math.min(Math.max(wetTarget - wet, -wetStep), wetStep);
       const f = (hours - 6) / 13.4;
       const el = Math.sin(Math.PI * f) * 58;
       const elr = (el * Math.PI) / 180, az = ((100 - 200 * f) * Math.PI) / 180;
@@ -325,9 +346,9 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
         fog.color.copy(fogNight).lerp(fogDay, day).lerp(fogSet, warm * 0.5);
         tmpW.copy(wetFogNight).lerp(wetFogDay, day);
         fog.color.lerp(tmpW, wet * 0.75);
-        fog.density = (0.00062 + 0.00055 * darkNow) * (1 + 1.15 * wet);
+        fog.density = (0.00055 + 0.00042 * darkNow) * (1 + 1.3 * wet);
       }
-      const sunI = 4 * Math.min(1, Math.max(0, Math.sin(elr) * 1.55));
+      const sunI = 4.5 * Math.min(1, Math.max(0, Math.sin(elr) * 1.55));
       sun.color.copy(sunDay).lerp(sunSet, warm).lerp(moonCol, moonAmt);
       sun.intensity = Math.max(sunI, moonAmt * 0.42) * (1 - 0.85 * wet);
       hemi.color.copy(hemiNightS).lerp(hemiDayS, day);
@@ -365,11 +386,11 @@ export function buildEnvironment(scene: THREE.Scene, renderer: THREE.WebGLRender
       rain.visible = wet > 0.02;
       if (rain.visible) {
         const rdt = Math.min(dt, 0.05);
-        rainMat.opacity = 0.17 * wet;
+        rainMat.opacity = 0.26 * wet;
         const cx = camera.position.x, cy = camera.position.y, cz = camera.position.z;
         const vx = -5.5, vz = 2.2, vy = -FALL;
         const vl = Math.hypot(vx, vy, vz);
-        const sx = (vx / vl) * 0.7, sy = (vy / vl) * 0.7, sz = (vz / vl) * 0.7;
+        const sx = (vx / vl) * 1.15, sy = (vy / vl) * 1.15, sz = (vz / vl) * 1.15;
         for (let i = 0; i < DROPS; i++) {
           let x = rainXZ[i * 2] + vx * rdt, z = rainXZ[i * 2 + 1] + vz * rdt, y = rainY[i] + vy * rdt;
           if (y < 0) {

@@ -27,7 +27,7 @@ export default function Diner({ game, onClose }: { game: OpenWorldGame; onClose:
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={`${menu.name}, ${menu.area}`} className="absolute inset-0 z-40 flex flex-col overflow-y-auto text-cream" style={{ background: `color-mix(in srgb, ${eatery.wall} 14%, #0d0b0a 86%)` }}>
+    <div role="dialog" aria-modal="true" aria-label={`${menu.name}, ${menu.area}`} className="absolute inset-0 z-40 flex flex-col overflow-hidden text-cream" style={{ background: `color-mix(in srgb, ${eatery.wall} 14%, #0d0b0a 86%)` }}>
       <header className="flex items-center justify-between gap-4 px-5 pb-3 pt-4 sm:px-9 sm:pt-7">
         <div className="flex min-w-0 items-center gap-3 sm:gap-4">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full text-ink sm:h-14 sm:w-14" style={{ background: accent }}>
@@ -46,8 +46,8 @@ export default function Diner({ game, onClose }: { game: OpenWorldGame; onClose:
         </div>
       </header>
 
-      <div className="grid flex-1 content-start gap-4 px-5 pb-6 sm:px-9 md:grid-cols-[230px_minmax(0,1fr)_270px] md:content-stretch lg:grid-cols-[290px_minmax(0,1fr)_330px] lg:gap-8 lg:pb-9">
-        <nav aria-label="Menu" className="no-scrollbar flex gap-1 overflow-x-auto md:flex-col md:self-center md:overflow-visible">
+      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-4 px-5 pb-6 sm:px-9 md:grid-cols-[230px_minmax(0,1fr)_270px] md:grid-rows-[minmax(0,1fr)] lg:grid-cols-[290px_minmax(0,1fr)_330px] lg:gap-8 lg:pb-9">
+        <nav aria-label="Menu" className="no-scrollbar flex min-h-0 gap-1 overflow-x-auto overscroll-x-contain md:flex-col md:overflow-x-visible md:overflow-y-auto md:overscroll-y-contain md:pr-1">
           {eatery.menu.map((d) => {
             const on = d.id === pick.id;
             return (
@@ -69,7 +69,7 @@ export default function Diner({ game, onClose }: { game: OpenWorldGame; onClose:
           })}
         </nav>
 
-        <div className="relative h-[34vh] min-h-[120px] md:h-auto" style={{ background: `radial-gradient(ellipse 60% 55% at 50% 54%, color-mix(in srgb, ${accent} 26%, transparent), transparent 72%)` }}>
+        <div className="relative min-h-[120px] md:h-auto" style={{ background: `radial-gradient(ellipse 60% 55% at 50% 54%, color-mix(in srgb, ${accent} 26%, transparent), transparent 72%)` }}>
           <Turntable id={pick.id} build={serve} seated accent={new THREE.Color(accent).getHex()} />
           {pick.hot && (
             <div key={pick.id} aria-hidden="true" className="steam pointer-events-none absolute left-1/2 top-[8%] h-[38%] w-[34%] -translate-x-1/2">
@@ -78,7 +78,7 @@ export default function Diner({ game, onClose }: { game: OpenWorldGame; onClose:
           )}
         </div>
 
-        <div className="flex flex-col justify-center gap-5">
+        <div className="flex min-h-0 flex-col gap-5 overflow-y-auto overscroll-contain md:justify-center">
           <div>
             <h3 className="font-display text-[32px] leading-[1.04] tracking-[0.02em] sm:text-[40px]">{pick.name}</h3>
             <p className="mt-2.5 text-[14px] leading-relaxed text-cream/75">{pick.blurb}</p>

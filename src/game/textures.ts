@@ -243,11 +243,14 @@ function pane(s: Sheet, rnd: Rng, x: number, y: number, w: number, h: number, li
   s.h.fillRect(x, y, w, h);
   const what = rnd();
   if (lit) {
+    // Homes glow warm, offices cooler: pick a colourway per pane, and make the
+    // emissive strong enough to read as a lit room from across the street.
+    const gc = pick(rnd, [[232, 176, 102], [250, 216, 152], [255, 230, 178], [178, 198, 214], [244, 186, 110]]);
     const l = s.a.createLinearGradient(0, y, 0, y + h);
-    l.addColorStop(0, "#d9c39b");
-    l.addColorStop(1, "#6f5a41");
-    s.rect(x, y, w, h, { a: l, r: 0.22, m: 0.3, e: "rgb(44,30,16)" });
-    s.rect(x + w * (0.2 + rnd() * 0.4), y + h * 0.55, w * 0.2, h * 0.45, { a: "rgba(48,36,26,0.6)", e: "rgb(12,8,4)" });
+    l.addColorStop(0, `rgb(${gc[0]},${gc[1]},${gc[2]})`);
+    l.addColorStop(1, `rgb(${Math.round(gc[0] * 0.55)},${Math.round(gc[1] * 0.5)},${Math.round(gc[2] * 0.42)})`);
+    s.rect(x, y, w, h, { a: l, r: 0.22, m: 0.3, e: `rgb(${gc[0]},${gc[1]},${gc[2]})` });
+    s.rect(x + w * (0.2 + rnd() * 0.4), y + h * 0.55, w * 0.2, h * 0.45, { a: "rgba(48,36,26,0.55)", e: `rgb(${Math.round(gc[0] * 0.3)},${Math.round(gc[1] * 0.26)},${Math.round(gc[2] * 0.2)})` });
   } else if (what < 0.36) {
     const bh = h * (0.18 + rnd() * 0.55);
     s.rect(x, y, w, bh, { a: shade("#d8cfbd", 0.74 + rnd() * 0.24), r: 0.42, m: 0.12 });
@@ -359,7 +362,7 @@ function paintStone(q: number, rnd: Rng): Sheet {
     s.rect(x + 226, 0, 30, 1024, { a: "#d8ceba", h: 186 });
     for (const fx of [8, 19, 235, 246]) s.rect(x + fx, 0, 4, 1024, { a: "rgba(70,58,44,0.3)", h: 150 });
     for (let r = 0; r < 4; r++) {
-      windowAt(s, rnd, { x: x + 78, y: r * 256 + 26, w: 100, h: 164, frame: "#3a3f40", bars: "cross", lit: rnd() < 0.05 });
+      windowAt(s, rnd, { x: x + 78, y: r * 256 + 26, w: 100, h: 164, frame: "#3a3f40", bars: "cross", lit: rnd() < 0.34 });
       // Carved spandrel panel under the window.
       s.rect(x + 66, r * 256 + 206, 124, 40, { a: "#c4b8a0", h: 108 });
       s.rect(x + 76, r * 256 + 213, 104, 26, { a: "#d5cab4", h: 160 });
@@ -389,13 +392,13 @@ function paintStucco(q: number, rnd: Rng, deco: boolean): Sheet {
     for (let c = 0; c < 4; c++) {
       const x = c * 256;
       if (deco) {
-        windowAt(s, rnd, { x: x + 34, y: y + 58, w: 188, h: 126, frame: "#5c6a6b", bars: "thirds", lit: rnd() < 0.05 });
+        windowAt(s, rnd, { x: x + 34, y: y + 58, w: 188, h: 126, frame: "#5c6a6b", bars: "thirds", lit: rnd() < 0.34 });
       } else {
         for (const sx of [x + 40, x + 186]) {
           s.rect(sx, y + 52, 30, 158, { a: "#5f7f78", h: 162, r: 0.7 });
           for (let k = 0; k < 15; k++) s.rect(sx + 4, y + 57 + k * 10, 22, 3, { a: "rgba(20,34,32,0.42)", h: 140 });
         }
-        windowAt(s, rnd, { x: x + 80, y: y + 56, w: 96, h: 148, frame: "#f3ece0", bars: "cross", sill: "#dccfb8", lit: rnd() < 0.05 });
+        windowAt(s, rnd, { x: x + 80, y: y + 56, w: 96, h: 148, frame: "#f3ece0", bars: "cross", sill: "#dccfb8", lit: rnd() < 0.34 });
       }
     }
   }
@@ -411,7 +414,7 @@ function paintConcrete(q: number, rnd: Rng): Sheet {
     const y = r * 256;
     s.rect(0, y + 62, 1024, 132, { a: "#2c2a27", h: 60 });
     for (let c = 0; c < 8; c++) {
-      pane(s, rnd, c * 128 + 5, y + 68, 118, 120, rnd() < 0.04);
+      pane(s, rnd, c * 128 + 5, y + 68, 118, 120, rnd() < 0.3);
       s.rect(c * 128 - 5, y + 62, 10, 132, { a: "#54524d", h: 120, r: 0.45, m: 0.5, e: "#000000" });
     }
     const g = s.a.createLinearGradient(0, y + 62, 0, y + 104);
@@ -443,8 +446,12 @@ function paintCurtainWall(q: number, rnd: Rng, bronze: boolean): Sheet {
       s.h.fillStyle = t;
       s.h.fillRect(x, y, 128, 92);
       const w = rnd();
-      if (w < 0.17) s.rect(x + 4, y + 3, 120, 18 + rnd() * 50, { a: shade(glass, k * 0.72), r: 0.3, m: 0.5 });
-      else if (w < 0.23) s.rect(x + 4, y + 5, 120, 84, { a: "#b9a586", r: 0.2, m: 0.5, e: "rgb(26,18,10)" });
+      if (w < 0.3) {
+        // A lit office floor: warm or cool, glowing through the curtain wall.
+        const lc = pick(rnd, ["#ffca7a", "#ffe2ae", "#d7e5ee", "#f9b968", "#fff3d0"]);
+        s.rect(x + 3, y + 3, 122, 86, { a: lc, r: 0.12, m: 0.35, e: "rgb(176,128,64)" });
+        if (rnd() < 0.55) s.rect(x + 10 + rnd() * 70, y + 40 + rnd() * 30, 16 + rnd() * 30, 49, { a: "rgba(60,44,30,0.5)", r: 0.2, m: 0.3, e: "rgb(70,50,28)" });
+      } else if (w < 0.44) s.rect(x + 4, y + 3, 120, 18 + rnd() * 50, { a: shade(glass, k * 0.72), r: 0.3, m: 0.5 });
       s.rect(x, y + 92, 128, 36, { a: shade(spandrel, 0.94 + rnd() * 0.12), h: 122, r: 0.24, m: 0.7 });
       s.rect(x - 4, y, 8, 128, { a: metal, h: 190, r: 0.34, m: 0.8, e: "#000000" });
       s.rect(x, y + 89, 128, 5, { a: metal, h: 176, r: 0.34, m: 0.8, e: "#000000" });
@@ -1127,9 +1134,9 @@ export function buildArtLibrary(renderer: THREE.WebGLRenderer, low: boolean): Ar
     new THREE.MeshStandardMaterial({ map, roughness: 0.55, metalness: 0, vertexColors: true, emissiveMap: map, emissive: new THREE.Color(0xffffff), emissiveIntensity: glow });
 
   const city: Record<string, THREE.MeshStandardMaterial> = {
-    brickRed: pbr(paintBrick(fine, r(11), { wall: FACADES.brickRed.wall, photo: "brickRed", across: 8, frame: "#e8dfcf", stone: "#cbbda4", lit: 0.05 }), 2.6),
-    brickTan: pbr(paintBrick(fine, r(12), { wall: FACADES.brickTan.wall, photo: "brickTan", across: 8, frame: "#3d4a40", stone: "#d9cbb0", paired: true, lit: 0.05 }), 2.6),
-    brickDark: pbr(paintBrick(fine, r(13), { wall: FACADES.brickDark.wall, photo: "brickDark", across: 8, frame: "#c9c0ae", stone: "#a5937c", lit: 0.05 }), 2.6),
+    brickRed: pbr(paintBrick(fine, r(11), { wall: FACADES.brickRed.wall, photo: "brickRed", across: 8, frame: "#e8dfcf", stone: "#cbbda4", lit: 0.38 }), 2.6),
+    brickTan: pbr(paintBrick(fine, r(12), { wall: FACADES.brickTan.wall, photo: "brickTan", across: 8, frame: "#3d4a40", stone: "#d9cbb0", paired: true, lit: 0.38 }), 2.6),
+    brickDark: pbr(paintBrick(fine, r(13), { wall: FACADES.brickDark.wall, photo: "brickDark", across: 8, frame: "#c9c0ae", stone: "#a5937c", lit: 0.38 }), 2.6),
     stone: pbr(paintStone(fine, r(14)), 2.8),
     stucco: pbr(paintStucco(q, r(15), false), 2.2),
     deco: pbr(paintStucco(q, r(16), true), 2.2),

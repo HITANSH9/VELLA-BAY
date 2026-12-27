@@ -224,6 +224,8 @@ export default function TouchControls({ game, telemetry }: TouchControlsProps) {
           ) : (
             <>
               {!telemetry.down && <Pill label="Photo" onTap={() => game.togglePhoto()} />}
+              {!telemetry.down && <Pill label="📱 Phone" onTap={() => game.togglePhone()} />}
+              {!telemetry.down && <Pill label="View" onTap={() => game.cycleCamera()} />}
               {!inCar && !telemetry.down && telemetry.npcPrompt && <Pill label="Talk" onTap={() => game.triggerGreet()} />}
               {!telemetry.down && telemetry.job && <Pill label={telemetry.job.offer ? `Job · $${telemetry.job.pay}` : "Drop job"} onTap={() => game.toggleJob()} />}
               {!telemetry.down && (inCar || telemetry.prompt) && <Pill main label={inCar ? "Get out" : telemetry.prompt ?? ""} onTap={() => game.triggerInteract()} />}

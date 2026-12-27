@@ -377,7 +377,7 @@ export class Vehicle {
   /** Knocked-loose traffic, cleaned up once far away. */
   transient = false;
   /** Own meshes, present once the car is driven or dented. */
-  own: { group: THREE.Group; body: THREE.Mesh; tail: THREE.MeshBasicMaterial; head: THREE.MeshBasicMaterial; turn: [THREE.MeshBasicMaterial, THREE.MeshBasicMaterial] } | null = null;
+  own: { group: THREE.Group; body: THREE.Mesh; tail: THREE.MeshBasicMaterial; head: THREE.MeshBasicMaterial; turn: [THREE.MeshBasicMaterial, THREE.MeshBasicMaterial]; wheels: THREE.Group[] } | null = null;
   private crushed: Float32Array | null = null;
 
   /** Repaintable: a car borrowed for a street race wears racing colours. */
@@ -601,7 +601,7 @@ function glowTexture(): THREE.DataTexture {
   return t;
 }
 
-const AMBER_ON = new THREE.Color(3.4, 1.15, 0.06), WHITE_ON = new THREE.Color(2.6, 2.55, 2.3);
+const AMBER_ON = new THREE.Color(5.2, 1.8, 0.08), WHITE_ON = new THREE.Color(4.4, 4.2, 3.7);
 /** How fast indicators flash, and how much of each flash the lamp is lit. */
 export const BLINK_HZ = 1.55, BLINK_DUTY = 0.46;
 
@@ -758,9 +758,21 @@ export class Fleet {
       this.tubs.set(v.model, this.tubs.get(v.model) ?? cabinGeometry(v.spec));
       group.add(new THREE.Mesh(this.tubs.get(v.model) as THREE.BufferGeometry, this.tubMat));
     }
+    // Tyres belong to the car itself: pivots at each corner, spun and steered in sync().
+    const sp = v.spec, wheels: THREE.Group[] = [];
+    for (let k = 0; k < 4; k++) {
+      const front = k < 2, left = k % 2 === 1;
+      const pivot = new THREE.Group();
+      pivot.position.set(left ? sp.wheelX : -sp.wheelX, sp.wheelR, front ? sp.wheelBase / 2 : -sp.wheelBase / 2);
+      const tyre = new THREE.Mesh(g.wheel[0], this.wheelMat);
+      tyre.castShadow = true;
+      pivot.add(tyre);
+      group.add(pivot);
+      wheels.push(pivot);
+    }
     group.matrixAutoUpdate = false;
     this.group.add(group);
-    v.own = { group, body, tail, head, turn };
+    v.own = { group, body, tail, head, turn, wheels };
   }
 
   /** Burnt-out shell: scorched paint, blackened windows, dead lights. */
@@ -841,10 +853,10 @@ export class Fleet {
         // lamp the modeller built, and a quad buried in that lamp would never be seen.
         if (!plan.hasHead) { at.z += 0.05; this.lens(at.applyMatrix4(_m), 1, size * 1.15, 0.62, WHITE_ON); }
         else at.applyMatrix4(_m);
-        this.halo(at, size * 2.5, size * 1.8, _c.setRGB(0.3, 0.29, 0.26), false, eye);
+        this.halo(at, size * 2.7, size * 2.0, _c.setRGB(0.58, 0.55, 0.47), false, eye);
       }
       // Two beams run together into one pool of light on the road ahead.
-      this.halo(at.set(0, 0.04, sp.length * 0.5 + 3.1 * reach).applyMatrix4(_m), sp.width * 2.5, 8.4 * reach, _c.setRGB(0.26, 0.25, 0.21), true, eye);
+      this.halo(at.set(0, 0.04, sp.length * 0.5 + 3.1 * reach).applyMatrix4(_m), sp.width * 2.8, 9.6 * reach, _c.setRGB(0.52, 0.49, 0.41), true, eye);
     }
     if (flash) {
       const side = v.signal < 0 ? [0, 2] : [1, 3];
@@ -880,11 +892,11 @@ export class Fleet {
       _m.compose(_p.set(v.x, v.y, v.z), _q, _one);
       const b = this.batches[MODELS.indexOf(v.model) * 2 + (d < 34 ? 0 : 1)];
       // Tail lamps: dimly lit with the sidelights on, bright under braking.
-      const glow = v.wrecked ? 0.01 : v.braking ? 3.1 : v.heads ? 0.85 : 0.3;
+      const glow = v.wrecked ? 0.01 : v.braking ? 4.8 : v.heads ? 1.35 : 0.45;
       _c.setRGB(glow, glow * 0.018, glow * 0.012);
       // The car's own headlamps: a lens like any other lamp until they are switched on.
       const lit = v.heads && !v.wrecked, burn = v.wrecked ? 0.06 : 1;
-      _head.setRGB(lit ? 2.7 : burn, lit ? 2.6 : burn, lit ? 2.4 : burn);
+      _head.setRGB(lit ? 4.6 : burn, lit ? 4.4 : burn, lit ? 4.0 : burn);
       // And its own indicators, each side on its own, brighter while they are flashing.
       const flash = v.signal !== 0 && !v.wrecked && ((time * BLINK_HZ + v.signalT) % 1) < BLINK_DUTY;
       const left = flash && v.signal < 0, right = flash && v.signal > 0;
@@ -897,6 +909,12 @@ export class Fleet {
         v.own.head.color.copy(_head);
         v.own.turn[0].color.copy(_tl);
         v.own.turn[1].color.copy(_tr);
+        for (let k = 0; k < 4; k++) {
+          const front = k < 2, left = k % 2 === 1;
+          _qw.setFromEuler(_e.set(v.spin, front ? v.steerAngle : 0, 0, "YXZ"));
+          if (!left) _qw.multiply(_turn);
+          v.own.wheels[k].quaternion.copy(_qw);
+        }
       } else {
         const n = b.n;
         if (n >= CAP) continue;
@@ -916,7 +934,7 @@ export class Fleet {
         b.body.setColorAt(n, _c.set(v.color));
       }
       const R = v.spec.wheelR, wx = v.spec.wheelX, wz = v.spec.wheelBase / 2;
-      for (let k = 0; k < 4 && b.w < CAP * 4; k++) {
+      for (let k = 0; k < 4 && !v.own && b.w < CAP * 4; k++) {
         const front = k < 2, left = k % 2 === 1;
         _qw.setFromEuler(_e.set(v.spin, front ? v.steerAngle : 0, 0, "YXZ"));
         // The far side wears the same wheel turned round, so its face points outwards.

@@ -41,6 +41,8 @@ const ON_FOOT = (armed: boolean): Array<[string, string]> => [
   [armed ? "Fire" : "Punch", "Left click"],
   [armed ? "Aim" : "Block", "Right click"],
   ["Weapons", "Hold Alt"],
+  ["Camera view", "B"],
+  ["Phone", "U"],
   ["Map", "M"],
   ["Pause and controls", "P"],
 ];
@@ -51,6 +53,8 @@ const DRIVING: Array<[string, string]> = [
   ["Headlights", "L"],
   ["Look back", "C"],
   ["Horn", "H"],
+  ["Camera view", "B"],
+  ["Phone", "U"],
   ["Get out", "E"],
 ];
 
@@ -155,7 +159,7 @@ export default function Hud({ game, telemetry: t, isTouch, onOpenMenu, onOpenMap
       {/* ---------------- top right: money and what is in hand ---------------- */}
       <div className={`absolute flex flex-col items-end ${isTouch ? "right-[4.4rem] top-3" : "right-6 top-5"}`}>
         <div className={`hud-text font-display leading-none tabular-nums text-[#9be08f] ${isTouch ? "text-[24px]" : "text-[34px]"}`}>{money(t.cash)}</div>
-        <div className="hud-text mt-1 text-[13px] font-semibold tabular-nums text-cream/70" aria-label={`Time ${t.clock}`}>{t.clock}{t.wet > 0.25 && <span className="text-sky-200/80"> · rain</span>}</div>
+        <div className="hud-text mt-1 text-[13px] font-semibold tabular-nums text-cream/70" aria-label={`Time ${t.clock}, ${t.dayPhase}`}>{t.clock} · {t.dayPhase}{t.wet > 0.25 && <span className="text-sky-200/80"> · rain</span>}</div>
         {t.race && (
           <div className="hud-text mt-1 text-[13px] font-semibold tabular-nums text-amber-300/90" aria-label={`Street race ${t.race.name}`}>
             {t.race.live

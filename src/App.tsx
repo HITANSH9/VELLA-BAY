@@ -6,6 +6,7 @@ import GameCanvas from "@/components/GameCanvas";
 import Hud from "@/components/Hud";
 import Intro from "@/components/Intro";
 import PauseMenu from "@/components/PauseMenu";
+import Phone from "@/components/Phone";
 import TouchControls from "@/components/TouchControls";
 import WeaponWheel from "@/components/WeaponWheel";
 import WorldMap from "@/components/WorldMap";
@@ -63,6 +64,9 @@ const INITIAL_TELEMETRY: Telemetry = {
   feed: [],
   waypoint: null,
   arrivedAt: 0,
+  camMode: "third",
+  phoneOpen: false,
+  dayPhase: "Afternoon",
 };
 
 function useIsTouch(): boolean {
@@ -121,8 +125,8 @@ export default function App() {
 
   /* The simulation pauses while any overlay is open. */
   useEffect(() => {
-    gameRef.current?.setPaused(menuOpen || mapOpen || telemetry.shopping !== null);
-  }, [menuOpen, mapOpen, telemetry.shopping]);
+    gameRef.current?.setPaused(menuOpen || mapOpen || telemetry.shopping !== null || telemetry.phoneOpen);
+  }, [menuOpen, mapOpen, telemetry.shopping, telemetry.phoneOpen]);
 
   const handleStart = useCallback(async (): Promise<void> => {
     const instance = gameRef.current;
@@ -164,7 +168,10 @@ export default function App() {
   useEffect(() => {
     if (phase !== "playing") return;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (telemetry.shopping) {
+      if (telemetry.phoneOpen && (event.key === "Escape" || event.code === "KeyU") && !event.repeat) {
+        event.preventDefault();
+        gameRef.current?.closePhone();
+      } else if (telemetry.shopping) {
         if (event.key !== "Escape") return;
         event.preventDefault();
         closeShop();
@@ -181,7 +188,7 @@ export default function App() {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [phase, mapOpen, menuOpen, telemetry.shopping, closeShop]);
+  }, [phase, mapOpen, menuOpen, telemetry.shopping, telemetry.phoneOpen, closeShop]);
 
   return (
     <main className="relative h-full w-full overflow-hidden bg-ink font-body text-cream">
@@ -197,11 +204,12 @@ export default function App() {
       {phase === "playing" && game && (
         <>
           {/* Faded rather than removed, so its one-time key hints don't start over. */}
-          <div className={menuOpen || mapOpen || telemetry.shopping ? "opacity-0" : ""}>
+          <div className={menuOpen || mapOpen || telemetry.shopping || telemetry.phoneOpen ? "opacity-0" : ""}>
             <Hud game={game} telemetry={telemetry} isTouch={isTouch} onOpenMenu={openMenu} onOpenMap={openMap} />
           </div>
-          {isTouch && !mapOpen && !menuOpen && !telemetry.shopping && <TouchControls game={game} telemetry={telemetry} />}
+          {isTouch && !mapOpen && !menuOpen && !telemetry.shopping && !telemetry.phoneOpen && <TouchControls game={game} telemetry={telemetry} />}
           {mapOpen && <WorldMap game={game} onClose={closeMap} />}
+          {telemetry.phoneOpen && !mapOpen && <Phone game={game} telemetry={telemetry} onClose={() => gameRef.current?.closePhone()} onOpenMap={openMap} />}
           {telemetry.shopping === "guns" && <Armory game={game} onClose={closeShop} />}
           {telemetry.shopping === "food" && <Diner game={game} onClose={closeShop} />}
           {telemetry.shopping === "cars" && <Dealership game={game} onClose={closeShop} />}

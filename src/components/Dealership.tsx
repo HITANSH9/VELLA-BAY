@@ -69,7 +69,7 @@ export default function Dealership({ game, onClose }: { game: OpenWorldGame; onC
   };
 
   return (
-    <div role="dialog" aria-modal="true" aria-label={`${dealer?.name ?? "Sol Motors"}, ${dealer?.area ?? ""}`} className="absolute inset-0 z-40 flex flex-col overflow-y-auto bg-[#0d0c0a]/94 text-cream backdrop-blur-sm">
+    <div role="dialog" aria-modal="true" aria-label={`${dealer?.name ?? "Sol Motors"}, ${dealer?.area ?? ""}`} className="absolute inset-0 z-40 flex flex-col overflow-hidden bg-[#0d0c0a]/94 text-cream backdrop-blur-sm">
       <header className="flex items-center justify-between gap-4 px-5 pb-3 pt-4 sm:px-9 sm:pt-7">
         <div className="flex min-w-0 items-center gap-2.5 sm:gap-3.5">
           <svg viewBox="0 0 48 32" className="h-7 w-10 shrink-0 text-gold sm:h-10 sm:w-14" fill="currentColor" aria-hidden="true">
@@ -92,8 +92,8 @@ export default function Dealership({ game, onClose }: { game: OpenWorldGame; onC
         </div>
       </header>
 
-      <div className="grid min-h-0 flex-1 content-start gap-4 px-5 pb-6 sm:px-9 md:grid-cols-[210px_minmax(0,1fr)_290px] md:grid-rows-[minmax(0,1fr)] md:content-stretch lg:grid-cols-[250px_minmax(0,1fr)_340px] lg:gap-8 lg:pb-9">
-        <nav aria-label="Cars for sale" className="no-scrollbar flex max-h-44 min-h-0 gap-1 overflow-x-auto md:max-h-none md:flex-col md:overflow-y-auto md:overflow-x-visible">
+      <div className="grid min-h-0 flex-1 grid-rows-[auto_minmax(0,1fr)_auto] gap-4 px-5 pb-6 sm:px-9 md:grid-cols-[210px_minmax(0,1fr)_290px] md:grid-rows-[minmax(0,1fr)] lg:grid-cols-[250px_minmax(0,1fr)_340px] lg:gap-8 lg:pb-9">
+        <nav aria-label="Cars for sale" className="no-scrollbar flex max-h-44 min-h-0 gap-1 overflow-x-auto overscroll-x-contain md:max-h-none md:flex-col md:overflow-y-auto md:overflow-x-visible md:overscroll-y-contain md:pr-1">
           {CATALOG.map((m) => {
             const s = CAR_SPECS[m];
             const yours = mine?.model === m;
@@ -117,7 +117,7 @@ export default function Dealership({ game, onClose }: { game: OpenWorldGame; onC
           })}
         </nav>
 
-        <div className="relative h-[34vh] min-h-[120px] md:h-auto" style={{ background: "radial-gradient(ellipse 60% 55% at 50% 52%, rgba(72,150,180,0.30), rgba(20,40,60,0) 72%)" }}>
+        <div className="relative min-h-[120px] md:h-auto" style={{ background: "radial-gradient(ellipse 60% 55% at 50% 52%, rgba(72,150,180,0.30), rgba(20,40,60,0) 72%)" }}>
           <Turntable id={`${pick}:${effColor}`} build={build} seated />
           {receipt && (
             <div key={receipt.at} role="status" className={`animate-hud-in absolute left-1/2 top-3 -translate-x-1/2 whitespace-nowrap rounded-full px-4 py-2 text-[13px] font-bold ${receipt.ok ? "bg-[#9be08f] text-ink" : "bg-coral text-ink"}`}>
@@ -126,7 +126,7 @@ export default function Dealership({ game, onClose }: { game: OpenWorldGame; onC
           )}
         </div>
 
-        <div className="flex flex-col justify-center gap-5">
+        <div className="flex min-h-0 flex-col gap-5 overflow-y-auto overscroll-contain md:justify-center">
           <div>
             <h3 className="font-display text-[34px] leading-none tracking-[0.02em] sm:text-[42px]">{spec.name}</h3>
             <p className="mt-2.5 text-[14px] leading-relaxed text-cream/75">

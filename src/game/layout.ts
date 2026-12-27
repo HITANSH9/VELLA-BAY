@@ -455,7 +455,7 @@ export const VENUES: readonly Venue[] = [
   eatery("tandoor", "Tandoor House", front("garage", 10)),
   eatery("luna", "Casa Luna", front("palm", 24)),
   eatery("koi", "Koi Noodle Bar", front("lot", 12)),
-  { id: "dealer", kind: "cars", name: "Sol Motors", ...front("lot", -32), turn: 0, w: 14, d: 12 },
+  { id: "dealer", kind: "cars", name: "Sol Motors", ...front("lot", -30), turn: 0, w: 18, d: 28 },
 ];
 
 /** World position to the venue's own axes (door towards +z), and back. */

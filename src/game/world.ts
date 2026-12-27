@@ -606,10 +606,13 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
   const street = buildProps(group, art, field, { escapes: city.escapes, tanks: city.tanks, units: city.units, containers, parkBenches }, rnd);
   for (const t of street.trees) trees.push({ x: t.x, y: KERB, z: t.z });
   const inside = new ColliderGrid(city.colliders);
+  // Nothing green grows through the Sol Motors showroom floor.
+  const dv0 = VENUES.find((v) => v.kind === "cars");
+  const clearOfShowroom = (x: number, z: number): boolean => !dv0 || !(x > dv0.x - 16 && x < dv0.x + 16 && z > dv0.z - 28 && z < dv0.z + 4);
   const greenery = buildVegetation(group, art, field, {
-    trees: trees.filter((t) => !inside.blocked(t.x, t.z, 1.2) && shopAt(t.x, t.z, 2.4) < 0),
-    palms: palms.filter((t) => !inside.blocked(t.x, t.z, 0.8) && shopAt(t.x, t.z, 2.4) < 0),
-    bushes: bushes.filter((t) => shopAt(t.x, t.z, 1.4) < 0),
+    trees: trees.filter((t) => clearOfShowroom(t.x, t.z) && !inside.blocked(t.x, t.z, 1.2) && shopAt(t.x, t.z, 2.4) < 0),
+    palms: palms.filter((t) => clearOfShowroom(t.x, t.z) && !inside.blocked(t.x, t.z, 0.8) && shopAt(t.x, t.z, 2.4) < 0),
+    bushes: bushes.filter((t) => clearOfShowroom(t.x, t.z) && shopAt(t.x, t.z, 1.4) < 0),
   });
   const attractions = buildAttractions(group, art, (r, top) => city.solid(r, top));
   const pools: InstancePool[] = [...street.pools, ...greenery.pools];
@@ -645,40 +648,160 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
       roof.position.y = 3.5;
       roof.castShadow = true;
       booth.add(roof);
+      // Workshop dressing: pale ceiling, hanging work lamps, entry arches with light strips,
+      // hazard edging on the pad and low side skirts — every solid thing gets a collider.
+      const ceil = new THREE.Mesh(new THREE.BoxGeometry(5.3, 0.07, 8.1), new THREE.MeshStandardMaterial({ color: 0xe9e2d2, roughness: 0.8 }));
+      ceil.position.y = 3.36;
+      booth.add(ceil);
+      const lampMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+      lampMat.color.setRGB(2.2, 1.85, 1.25);
+      for (const lx of [-1.6, 0, 1.6]) {
+        const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.09, 0.34), lampMat);
+        lamp.position.set(lx, 3.28, 0);
+        booth.add(lamp);
+        const stem = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.18, 0.06), postMat);
+        stem.position.set(lx, 3.42, 0);
+        booth.add(stem);
+      }
+      const archMat = new THREE.MeshStandardMaterial({ color: 0x8f1f2f, roughness: 0.5, metalness: 0.35 });
+      for (const az of [-3.4, 3.4]) {
+        const arch = new THREE.Mesh(new THREE.BoxGeometry(5.1, 0.34, 0.3), archMat);
+        arch.position.set(0, 3.05, az);
+        arch.castShadow = true;
+        booth.add(arch);
+        const strip = new THREE.Mesh(new THREE.BoxGeometry(4.7, 0.1, 0.1), lampMat);
+        strip.position.set(0, 2.86, az);
+        booth.add(strip);
+      }
+      const edgeMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+      edgeMat.color.setRGB(1.5, 1.1, 0.22);
+      for (const s of [-1, 1]) {
+        const skirt = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.95, 7.2), new THREE.MeshStandardMaterial({ color: 0x394047, roughness: 0.6, metalness: 0.4 }));
+        skirt.position.set(s * 2.28, 0.48, 0);
+        skirt.castShadow = skirt.receiveShadow = true;
+        booth.add(skirt);
+        const edge = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, 7.4), edgeMat);
+        edge.position.set(s * 2.28, 1.0, 0);
+        booth.add(edge);
+      }
+      for (const s of [-1, 1]) {
+        const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.03, 7.5), edgeMat);
+        stripe.position.set(s * 2.05, 0.075, 0);
+        booth.add(stripe);
+      }
       group.add(booth);
+      { // colliders, in world space: posts and skirts (booth yaw is 0 or PI for these spots)
+        const cs = Math.cos(spot.yaw), sn = Math.sin(spot.yaw);
+        const at = (lx: number, lz: number): [number, number] => [spot.x + lx * cs + lz * sn, spot.z - lx * sn + lz * cs];
+        for (const [px, pz] of [[-2.2, -3.4], [2.2, -3.4], [-2.2, 3.4], [2.2, 3.4]] as const) {
+          const [wx, wz] = at(px, pz);
+          city.colliders.push({ minX: wx - 0.3, maxX: wx + 0.3, minY: 0, maxY: 3.4, minZ: wz - 0.3, maxZ: wz + 0.3 });
+        }
+        for (const s of [-1, 1]) for (let lz = -3.2; lz <= 3.2; lz += 1.6) {
+          const [wx, wz] = at(s * 2.28, lz);
+          city.colliders.push({ minX: wx - 0.85, maxX: wx + 0.85, minY: 0, maxY: 1.05, minZ: wz - 0.85, maxZ: wz + 0.85 });
+        }
+      }
       const fx = Math.sin(spot.yaw), fz = Math.cos(spot.yaw);
-      letters("SPRAY · $200", spot.x + fx * 4.3, gy + 3.05, spot.z + fz * 4.3, 4.6, 0.9, spot.yaw + Math.PI);
+      letters("PAY N SPRAY $200", spot.x + fx * 4.35, gy + 3.12, spot.z + fz * 4.35, 5.6, 0.95, spot.yaw + Math.PI, { bg: "#8f1f2f", fg: "#fff3da", border: "#e8b93a" });
     }
   }
 
-  // Sol Motors: an open showroom canopy on the Sunset Flats lot, the counter at the shop line.
+  // Sol Motors: a proper showroom — a tall glass front, a lit floor, five cars on
+  // platforms inside, and a counter by the door. Walls, glass, columns, counter and
+  // platform cars are all solid; the door (3.6 m, on the street side) is the way in.
+  // The lot runs from the Eastgate kerb (x222) to the Vela Arms wall (x245), so the
+  // room is 18 m wide and deep instead: grand without standing in the road.
   {
     const dv = VENUES.find((v) => v.kind === "cars");
     if (dv) {
-      const gy = groundY(dv.x, dv.z);
-      const lot = new THREE.Group();
-      lot.position.set(dv.x, gy, dv.z);
-      const postMat = new THREE.MeshStandardMaterial({ color: 0x2b3540, roughness: 0.5, metalness: 0.4 });
-      const postGeo = new THREE.BoxGeometry(0.3, 4.4, 0.3);
-      for (const [px, pz] of [[-6.5, -5], [6.5, -5], [-6.5, 5], [6.5, 5]] as const) {
-        const post = new THREE.Mesh(postGeo, postMat);
-        post.position.set(px, 2.2, pz);
-        post.castShadow = true;
-        lot.add(post);
+      const gy = groundY(dv.x, dv.z), SX = dv.x, SZ0 = dv.z - 26, SZ1 = dv.z + 2, SCZ = (SZ0 + SZ1) / 2, HW = 9.2;
+      const room = new THREE.Group();
+      room.position.set(SX, gy, SCZ);
+      const box = (w: number, h: number, d: number, x: number, y: number, z: number, mat: THREE.Material): THREE.Mesh => {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+        m.position.set(x, y, z);
+        m.castShadow = m.receiveShadow = true;
+        room.add(m);
+        return m;
+      };
+      const wallMat = new THREE.MeshStandardMaterial({ color: 0xdcd5c6, roughness: 0.65, emissive: 0x2b2620, emissiveIntensity: 0.35 });
+      const darkMat = new THREE.MeshStandardMaterial({ color: 0x22313a, roughness: 0.5, metalness: 0.35 });
+      const goldMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+      goldMat.color.setRGB(1.7, 1.2, 0.35);
+      const stripMat = new THREE.MeshBasicMaterial({ toneMapped: false });
+      stripMat.color.setRGB(1.9, 1.6, 1.1);
+      const glassMat = new THREE.MeshStandardMaterial({ color: 0xa9ccd8, roughness: 0.06, metalness: 0.3, transparent: true, opacity: 0.18, depthWrite: false });
+      // Polished floor, lit from above by three warm points so the cars read inside.
+      box(HW * 2, 0.1, 28.4, 0, 0.02, 0, new THREE.MeshStandardMaterial({ color: 0x2b2f34, roughness: 0.28, metalness: 0.2, emissive: 0x141311, emissiveIntensity: 0.5 }));
+      for (const lz of [-8, 0, 8]) {
+        const pt = new THREE.PointLight(0xffe2b0, 55, 24, 1.6);
+        pt.position.set(0, 5.9, lz);
+        room.add(pt);
       }
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(15, 0.25, 12), new THREE.MeshStandardMaterial({ color: 0x22404f, roughness: 0.45, metalness: 0.3 }));
-      roof.position.y = 4.5;
-      roof.castShadow = true;
-      lot.add(roof);
-      const counter = new THREE.Mesh(new THREE.BoxGeometry(7, 1.1, 0.9), new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.6 }));
-      counter.position.set(0, 0.55, -2.6);
-      counter.castShadow = counter.receiveShadow = true;
-      lot.add(counter);
-      const glass = new THREE.Mesh(new THREE.BoxGeometry(13.4, 3.4, 0.08), new THREE.MeshStandardMaterial({ color: 0x9fc4cc, roughness: 0.08, metalness: 0.2, transparent: true, opacity: 0.22 }));
-      glass.position.set(0, 1.9, -5.4);
-      lot.add(glass);
-      group.add(lot);
-      letters("SOL MOTORS", dv.x, gy + 4.55, dv.z + 6.05, 12, 1.5, 0);
+      for (const dx of [-8, -4, 0, 4, 8]) {
+        box(3.4, 0.18, 6.6, dx, 0.09, -3, new THREE.MeshStandardMaterial({ color: 0x42484f, roughness: 0.4, metalness: 0.25 }));
+        const edge = box(3.4, 0.06, 0.16, dx, 0.2, 0.34, goldMat);
+        edge.castShadow = false;
+      }
+      // Back and side walls.
+      box(HW * 2 + 0.8, 6.4, 0.45, 0, 3.2, -14.2, wallMat);
+      for (const sd of [-1, 1]) box(0.45, 6.4, 28.8, sd * HW, 3.2, 0, wallMat);
+      // Street front: low sill, glass above, a real opening for the door.
+      const segW = HW - 1.8, segC = 1.8 + segW / 2;
+      for (const sd of [-1, 1]) {
+        box(segW, 1.0, 0.45, sd * segC, 0.5, 14.2, darkMat);
+        const pane = box(segW, 3.9, 0.08, sd * segC, 3.05, 14.2, glassMat);
+        pane.castShadow = false;
+        pane.renderOrder = 2;
+        box(segW, 0.14, 0.3, sd * segC, 1.06, 14.2, goldMat).castShadow = false;
+      }
+      for (const sd of [-1, 1]) box(0.3, 4.6, 0.55, sd * 1.8, 2.3, 14.2, darkMat);
+      box(4.2, 0.35, 0.55, 0, 4.75, 14.2, darkMat);
+      box(HW * 2 + 0.8, 1.7, 0.5, 0, 5.85, 14.2, darkMat); // fascia band
+      box(HW * 2 + 0.8, 0.14, 0.18, 0, 5.0, 14.45, stripMat).castShadow = false;
+      // Roof, parapet trim and the ceiling light strips inside.
+      box(HW * 2 + 1.2, 0.35, 29.4, 0, 6.85, 0, darkMat);
+      box(HW * 2 + 1.2, 0.16, 0.2, 0, 6.62, 14.6, goldMat).castShadow = false;
+      for (const lz of [-10, -4, 2, 8]) {
+        const strip = box(15, 0.08, 0.5, 0, 6.55, lz, stripMat);
+        strip.castShadow = false;
+      }
+      // Interior columns.
+      for (const [cx2, cz2] of [[-6, -7.5], [6, -7.5], [-6, 7.5], [6, 7.5]] as const) {
+        const col = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 6.6, 14), darkMat);
+        col.position.set(cx2, 3.3, cz2);
+        col.castShadow = col.receiveShadow = true;
+        room.add(col);
+      }
+      // The counter by the door, where the clerk stands behind it (venue-local z -2.6).
+      box(7, 1.12, 0.95, 0, 0.56, 10.2, new THREE.MeshStandardMaterial({ color: 0xd8d2c4, roughness: 0.55 }));
+      box(7.4, 0.08, 1.2, 0, 1.16, 10.2, new THREE.MeshStandardMaterial({ color: 0x6d4c2a, roughness: 0.4 }));
+      const screen = box(7, 0.65, 0.05, 0, 1.55, 10.45, glassMat);
+      screen.castShadow = false;
+      screen.renderOrder = 2;
+      // Door mat outside the opening.
+      box(3.8, 0.05, 1.8, 0, 0.03, 15.2, new THREE.MeshStandardMaterial({ color: 0x3a332a, roughness: 0.9 }));
+      group.add(room);
+      letters("SOL MOTORS", SX, gy + 5.9, SZ1 + 0.52, 15, 1.9, 0, { bg: "#16242c", fg: "#ffd98a", border: "#d8a83c" });
+      // Everything solid: walls, glass lines, roof, columns, counter, platforms and their cars.
+      const solid = (x0: number, x1: number, z0: number, z1: number, y1: number, y0 = 0): void => {
+        city.colliders.push({ minX: SX + x0, maxX: SX + x1, minY: y0, maxY: y1, minZ: SCZ + z0, maxZ: SCZ + z1 });
+      };
+      solid(-HW - 0.25, HW + 0.25, -14.45, -13.95, 6.4);
+      solid(-HW - 0.25, -HW + 0.2, -14.4, 14.4, 6.4);
+      solid(HW - 0.2, HW + 0.25, -14.4, 14.4, 6.4);
+      solid(-HW - 0.25, -1.8, 13.95, 14.45, 6.4);
+      solid(1.8, HW + 0.25, 13.95, 14.45, 6.4);
+      solid(-HW - 0.25, HW + 0.25, -14.4, 14.4, 7.05, 6.65); // roof (rays only)
+      solid(-3.7, 3.7, 9.65, 10.75, 1.75); // counter and its screen
+      for (const [cx2, cz2] of [[-6, -7.5], [6, -7.5], [-6, 7.5], [6, 7.5]] as const) solid(cx2 - 0.42, cx2 + 0.42, cz2 - 0.42, cz2 + 0.42, 6.6);
+      for (const dx of [-8, -4, 0, 4, 8]) solid(dx - 1.55, dx + 1.55, -6.4, 0.4, 1.9); // platform + car
+      // No parked traffic car may spawn inside the showroom or its forecourt.
+      for (let i = spots.length - 1; i >= 0; i--) {
+        const s = spots[i];
+        if (s.x > SX - 12 && s.x < SX + 12 && s.z > SZ0 - 2 && s.z < SZ1 + 3) spots.splice(i, 1);
+      }
     }
   }
 
@@ -710,9 +833,9 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
         const k = 1 - 0.45 * wt;
         for (const [m, b] of wetMats) m.roughness = Math.max(0.1, b * k);
       }
-      const boost = 1 + 2.6 * dk;
+      const boost = 0.12 + 4.4 * dk;
       for (const m of art.lit) m.emissiveIntensity = boost;
-      for (const m of signGlow) m.emissiveIntensity = SIGN_GLOW_DAY * (1 + 4.5 * dk);
+      for (const m of signGlow) m.emissiveIntensity = SIGN_GLOW_DAY * (1 + 6 * dk);
       attractions.update(time, dt);
       greenery.update(time);
       field.update(dt);

@@ -511,8 +511,8 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
     pools, trees, benches: seats,
     update: (dt, x, z) => lights.update(dt, x, z, field.moving),
     setDark: (d: number, wet = 0): void => {
-      lampLens.color.setRGB(0.045 + 2.5 * d + 0.55 * wet, 0.055 + 1.55 * d + 0.34 * wet, 0.065 + 0.75 * d + 0.16 * wet);
-      lampPool.opacity = Math.min(0.5, 0.27 * d + 0.16 * wet);
+      lampLens.color.setRGB(0.045 + 4.4 * d + 0.8 * wet, 0.055 + 2.9 * d + 0.5 * wet, 0.065 + 1.4 * d + 0.24 * wet);
+      lampPool.opacity = Math.min(0.62, 0.4 * d + 0.2 * wet);
     },
   };
 }

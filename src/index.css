@@ -27,10 +27,20 @@
   --color-sand: #d9bd8a;
 
   --animate-hud-in: hud-in 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+  --animate-phone-in: phone-in 0.35s cubic-bezier(0.2, 0.8, 0.2, 1) both;
   --animate-marker: marker 2.4s ease-out infinite;
   --animate-eq: eq 0.75s ease-in-out infinite alternate;
   --animate-drift: drift 16s ease-in-out infinite alternate;
   --animate-fade-up: fade-up 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+@keyframes phone-in {
+  from {
+    transform: translateY(18px);
+  }
+  to {
+    transform: translateY(0);
+  }
 }
 
 @keyframes hud-in {

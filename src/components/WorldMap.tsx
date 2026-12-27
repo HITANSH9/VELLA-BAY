@@ -2,7 +2,7 @@ import MealIcon from "@/components/MealIcon";
 import PistolIcon from "@/components/PistolIcon";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { HELIPADS, MAP_EXTENT, VENUES } from "@/game/layout";
-import { drawArrow, drawCar, drawLabels, drawMeal, drawPad, drawPin, drawPistol, drawRoute, drawScale, getMapFor, SEA, type Box } from "@/game/mapcanvas";
+import { drawArrow, drawCar, drawLabels, drawMeal, drawPad, drawPin, drawPistol, drawRacePin, drawRoute, drawScale, getMapFor, SEA, type Box } from "@/game/mapcanvas";
 import { RACES } from "@/game/races";
 import type { OpenWorldGame } from "@/game/engine";
 import { distance } from "./format";
@@ -45,6 +45,10 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
     return VENUES.map((v) => ({ v, d: Math.hypot(v.x - s.x, v.z - s.z) })).sort((a, b) => a.d - b.d);
   });
   const [goal, setGoal] = useState<{ x: number; z: number } | null>(null);
+  const [races] = useState(() => {
+    const s = game.getMapSnapshot();
+    return RACES.map((r) => ({ r, d: Math.hypot(r.startX - s.x, r.startZ - s.z) })).sort((a, b) => a.d - b.d);
+  });
 
   /** Fit the whole city into the frame. */
   const showAll = useCallback(() => {
@@ -163,7 +167,7 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
       }
       for (const r of RACES) {
         const [rx, ry] = toScreen(r.startX, r.startZ);
-        drawPin(ctx, rx, ry, 8 * mark, time);
+        drawRacePin(ctx, rx, ry, 9 * mark, time, named ? r.name : "", dpr);
       }
       if (snap.mine) {
         const [mx, my] = toScreen(snap.mine[0], snap.mine[1]);
@@ -298,6 +302,32 @@ export default function WorldMap({ game, onClose }: WorldMapProps) {
         ) : (
           <p className="text-[14px] font-medium leading-relaxed text-cream/85">Pick a place, or press anywhere on the map, and the route is drawn for you.</p>
         )}
+        <h3 className="px-1 text-[12px] font-bold uppercase tracking-wider text-cream/55">Street races · checkered flags</h3>
+        <ul className="no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1 md:-mx-2.5 md:flex-col md:overflow-visible md:px-0 landscape:max-md:flex-col landscape:max-md:overflow-y-auto">
+          {races.map(({ r, d }) => (
+            <li key={r.id} className="shrink-0">
+              <button
+                type="button"
+                aria-pressed={chosen({ x: r.startX, z: r.startZ })}
+                onClick={() => game.setWaypoint(r.startX, r.startZ)}
+                className={`flex w-full items-center gap-3 rounded-lg px-2.5 py-2 text-left transition-colors ${chosen({ x: r.startX, z: r.startZ }) ? "bg-[#cfa6ff] text-ink" : "bg-cream/8 hover:bg-cream/15 md:bg-transparent"}`}
+              >
+                <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-md ring-[1.5px] ring-inset ring-amber-300" aria-hidden="true">
+                  <span className="grid grid-cols-3">
+                    {Array.from({ length: 6 }, (_, i) => (
+                      <span key={i} className={`h-2 w-2 ${(Math.floor(i / 3) + i) % 2 ? "bg-[#14161a]" : "bg-[#f5f0e6]"}`} />
+                    ))}
+                  </span>
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] font-bold leading-tight">{r.name}</span>
+                  <span className={`block truncate text-[13px] font-medium ${chosen({ x: r.startX, z: r.startZ }) ? "text-ink/80" : "text-cream/75"}`}>${r.purse.toLocaleString("en-US")} purse</span>
+                </span>
+                <span className="shrink-0 text-[13px] font-semibold tabular-nums">{distance(d)}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
         <ul className="no-scrollbar -mx-1 flex gap-1 overflow-x-auto px-1 md:-mx-2.5 md:flex-col md:overflow-visible md:px-0 landscape:max-md:flex-col landscape:max-md:overflow-y-auto">
           {places.map(({ v, d }) => (
             <li key={v.id} className="shrink-0">

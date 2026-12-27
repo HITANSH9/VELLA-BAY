@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import type { OpenWorldGame } from "@/game/engine";
 import { HELIPADS, MAP_EXTENT, VENUES } from "@/game/layout";
-import { drawArrow, drawCar, drawMeal, drawNorth, drawPad, drawPin, drawPistol, drawRoute, getMapFor, SEA } from "@/game/mapcanvas";
+import { drawArrow, drawCar, drawMeal, drawNorth, drawPad, drawPin, drawPistol, drawRacePin, drawRoute, getMapFor, SEA } from "@/game/mapcanvas";
 
 /** Metres from the centre to the side of the dial. */
 const REACH = 132;
@@ -113,7 +113,7 @@ export default function Minimap({ game }: { game: OpenWorldGame }) {
       }
       if (s.raceStart) {
         const [x, y] = hold(...to(s.raceStart[0], s.raceStart[1]));
-        drawPin(g, x, Math.max(y, size * 0.1), size * 0.035, now / 1000);
+        drawRacePin(g, x, Math.max(y, size * 0.16), size * 0.055, now / 1000);
       }
       if (s.mine) {
         const [x, y] = hold(...to(s.mine[0], s.mine[1]));
@@ -121,7 +121,7 @@ export default function Minimap({ game }: { game: OpenWorldGame }) {
       }
       for (const [rx, rz] of s.raceStarts ?? []) {
         const [x, y] = hold(...to(rx, rz));
-        drawPin(g, x, Math.max(y, size * 0.1), size * 0.02, now / 1000);
+        drawRacePin(g, x, Math.max(y, size * 0.14), size * 0.034, now / 1000);
       }
       if (s.waypoint) {
         const [x, y] = hold(...to(s.waypoint.x, s.waypoint.z));

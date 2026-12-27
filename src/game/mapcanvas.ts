@@ -497,6 +497,35 @@ export function drawCar(g: CanvasRenderingContext2D, x: number, y: number, s: nu
   if (label) caption(g, label, x, y + s + 9 * dpr, dpr, "#ffd894");
 }
 
+/** Street-race start: a checkered flag on a pole, so it never reads as the waypoint pin. */
+export function drawRacePin(g: CanvasRenderingContext2D, x: number, y: number, s: number, time: number, label = "", dpr = 1): void {
+  g.save();
+  g.translate(x, y);
+  g.beginPath();
+  g.arc(0, 0, s * (1.25 + Math.sin(time * 3.2) * 0.22), 0, 7);
+  g.fillStyle = "rgba(255,176,46,0.30)";
+  g.fill();
+  g.fillStyle = "#f3ead8";
+  g.fillRect(-s * 0.09, -s * 2.7, s * 0.18, s * 2.7);
+  const fw = s * 2.3, fh = s * 1.35, cells = 3;
+  for (let r = 0; r < 2; r++) for (let c = 0; c < cells; c++) {
+    g.fillStyle = (r + c) % 2 ? "#14161a" : "#f5f0e6";
+    g.fillRect((fw / cells) * c, -s * 2.7 + (fh / 2) * r, fw / cells, fh / 2);
+  }
+  g.lineWidth = Math.max(1, s * 0.14);
+  g.strokeStyle = "#ffb02e";
+  g.strokeRect(0, -s * 2.7, fw, fh);
+  g.beginPath();
+  g.arc(0, 0, s * 0.42, 0, 7);
+  g.fillStyle = "#ffb02e";
+  g.fill();
+  g.lineWidth = Math.max(1, s * 0.16);
+  g.strokeStyle = "#15120c";
+  g.stroke();
+  g.restore();
+  if (label) caption(g, label, x, y + s + 9 * dpr, dpr, "#ffd894");
+}
+
 /** Helipad symbol: a ringed H. */
 export function drawPad(g: CanvasRenderingContext2D, x: number, y: number, s: number, label = "", dpr = 1): void {
   g.save();
