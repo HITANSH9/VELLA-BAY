@@ -284,6 +284,18 @@ const unitGeo = (): THREE.BufferGeometry => shape((g) => {
   g.box(0.95, 0.05, 0.2, 0.5, 0.22, 0.22, c);
 });
 
+const antennaGeo = (): THREE.BufferGeometry => shape((g) => {
+  const c = rgb("#394046");
+  g.box(0, 0, 0, 0.85, 0.3, 0.85, c);
+  g.cyl(0, 0.28, 0, 0.1, 0.045, 5.4, 6, c, false);
+  for (const [y, len] of [[3.5, 1.9], [4.25, 1.5], [4.9, 1.05]] as const) {
+    g.box(0, y, 0, len, 0.05, 0.05, c, { bottom: true });
+    g.box(0, y, 0, 0.05, 0.05, len, c, { bottom: true });
+  }
+  for (const [x, z] of [[0.55, 0.4], [-0.5, 0.45]] as const) g.cyl(x, 0.25, z, 0.035, 0.02, 2.1, 5, c, false);
+  g.box(0, 5.68, 0, 0.3, 0.22, 0.3, rgb("#7d858a"));
+});
+
 const containerGeo = (): THREE.BufferGeometry => shape((g) => {
   g.box(0, 0, 0, 2.44, 2.6, 6.1, [1, 1, 1]);
   for (const s of [-1, 1]) for (let k = 0; k < 14; k++) g.box(s * 1.235, 0.15, -2.8 + k * 0.43, 0.05, 2.3, 0.16, [0.72, 0.72, 0.72]);
@@ -367,6 +379,7 @@ export interface PropInput {
   escapes: PoolItem[];
   tanks: PoolItem[];
   units: PoolItem[];
+  antennas: PoolItem[];
   containers: PoolItem[];
   /** Extra benches placed by parks. */
   parkBenches: PoolItem[];
@@ -492,6 +505,7 @@ export function buildProps(parent: THREE.Object3D, art: ArtLibrary, field: PropF
   pool("escapes", escapeGeo(), metal, input.escapes, 210, 0);
   pool("tanks", tankGeo(), trim, input.tanks, 900, 0);
   pool("units", unitGeo(), metal, input.units, 420, 0, false);
+  pool("antennas", antennaGeo(), metal, input.antennas, 900, 0, false);
   pool("containers", containerGeo(), trim, input.containers, 420, 0, true, true);
 
   // Soil pits belong to street trees only.

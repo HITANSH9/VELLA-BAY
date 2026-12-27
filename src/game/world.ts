@@ -630,7 +630,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
 
   geo.flush(group, art.city, new Set(["street", "streetEnd", "streetStop", "ring", "asphalt", "paving", "lawn", "plank", "sign"]));
 
-  const street = buildProps(group, art, field, { escapes: city.escapes, tanks: city.tanks, units: city.units, containers, parkBenches }, rnd);
+  const street = buildProps(group, art, field, { escapes: city.escapes, tanks: city.tanks, units: city.units, antennas: city.antennas, containers, parkBenches }, rnd);
   for (const t of street.trees) trees.push({ x: t.x, y: KERB, z: t.z });
   const inside = new ColliderGrid(city.colliders);
   // Nothing green grows through the Sol Motors showroom floor.

@@ -82,6 +82,8 @@ export class Builder {
   readonly escapes: PoolItem[] = [];
   readonly tanks: PoolItem[] = [];
   readonly units: PoolItem[] = [];
+  /** Procedural rooftop antennas, scattered by the same seeded hand that places tanks. */
+  readonly antennas: PoolItem[] = [];
 
   constructor(private readonly geo: ChunkedGeo, private readonly rnd: () => number) {}
 
@@ -233,6 +235,12 @@ export class Builder {
     if (w > 11 && d > 11 && this.rnd() < (tall ? 0.5 : 0.36)) {
       const tx = r.x0 + (this.rnd() < 0.5 ? 3 : w - 3), tz = r.z0 + (this.rnd() < 0.5 ? 3 : d - 3);
       if (Math.hypot(tx - px, tz - pz) > 4.4) this.tanks.push({ x: tx, y, z: tz, rot: this.rnd() * 3, s: 0.95 + this.rnd() * 0.2 });
+    }
+    if (this.rnd() < (tall ? 0.78 : 0.45)) {
+      const ax = r.x0 + (this.rnd() < 0.5 ? 2.2 : w - 2.2), az = r.z0 + (this.rnd() < 0.5 ? 2.2 : d - 2.2);
+      if (Math.hypot(ax - px, az - pz) > 4) {
+        this.antennas.push({ x: ax, y, z: az, rot: this.rnd() * Math.PI, s: (tall ? 1.1 : 0.85) + this.rnd() * 0.55 });
+      }
     }
     const front = SIDES.find((s) => faces[s] === "front" && edge(r, s).len > 12);
     if (front && this.rnd() < 0.13) this.hoarding(edge(r, front), y);
