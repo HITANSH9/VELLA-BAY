@@ -11,6 +11,13 @@ const __dirname = path.dirname(__filename);
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [react(), tailwindcss(), viteSingleFile()],
+  build: {
+    rollupOptions: {
+      // Property reads in three/user code carry no side effects worth keeping
+      // alive: let Rollup shake getters and dead branches out of the bundle.
+      treeshake: { propertyReadSideEffects: false },
+    },
+  },
   // The preview proxy serves the game from a generated host name.
   server: { host: true, allowedHosts: true },
   resolve: {
