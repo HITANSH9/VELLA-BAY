@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { BoundsTracker } from "./culling";
 
 const TRACER_CAP = 72;
 /** Tracers are streaks: this fast (m/s), this long (m). */
@@ -132,6 +133,8 @@ class ParticleBatch {
   private readonly color: Float32Array;
   private readonly geo: THREE.BufferGeometry;
   private readonly opts: BatchOptions;
+  private readonly sphere = new THREE.Sphere(new THREE.Vector3(0, -1000, 0), 0);
+  private readonly bounds = new BoundsTracker();
   private head = 0;
   private dirty = false;
 
@@ -163,7 +166,7 @@ class ParticleBatch {
       blending: opts.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
     });
     this.points = new THREE.Points(this.geo, mat);
-    this.points.frustumCulled = false;
+    this.geo.boundingSphere = this.sphere;
     this.points.renderOrder = opts.additive ? 20 : 19;
   }
 
@@ -203,6 +206,7 @@ class ParticleBatch {
 
   update(dt: number): void {
     let any = false;
+    this.bounds.clear();
     const { gravity, grow, drag, fadeIn } = this.opts;
     const damp = Math.max(0, 1 - drag * dt);
     for (let i = 0; i < this.cap; i++) {
@@ -226,7 +230,9 @@ class ParticleBatch {
       const age = 1 - t;
       this.alpha[i] = fadeIn ? this.alpha0[i] * Math.min(1, age * 6) * t : this.alpha0[i] * t * t;
       this.size[i] = this.baseSize[i] * (1 + age * grow);
+      this.bounds.add(this.pos[i * 3], this.pos[i * 3 + 1], this.pos[i * 3 + 2]);
     }
+    this.bounds.sphere(this.sphere, 3);
     if (any || this.dirty) {
       (this.geo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
       (this.geo.attributes.aSize as THREE.BufferAttribute).needsUpdate = true;
@@ -263,6 +269,9 @@ export class EffectsSystem {
   private readonly skidMesh: THREE.Mesh;
   private readonly skidNow = { value: 0 };
   private skidLast = -Infinity;
+  private readonly skidSphere = new THREE.Sphere(new THREE.Vector3(0, -1000, 0), 0);
+  private readonly skidBox = new THREE.Box3();
+  private skidDirty = false;
   private skidHead = 0;
   private readonly tracerPos: Float32Array;
   private readonly tracerCol: Float32Array;
@@ -270,12 +279,18 @@ export class EffectsSystem {
   private readonly tracer: Float32Array;
   private readonly tracerGeo: THREE.BufferGeometry;
   private tracerHead = 0;
+  private readonly tracerSphere = new THREE.Sphere(new THREE.Vector3(0, -1000, 0), 0);
+  private readonly tracerBounds = new BoundsTracker();
   private readonly fire: ParticleBatch;
   private readonly holes: THREE.InstancedMesh;
   private holeHead = 0;
+  private readonly holeSphere = new THREE.Sphere(new THREE.Vector3(0, -1000, 0), 0);
+  private readonly holeBox = new THREE.Box3();
   private readonly casings: THREE.InstancedMesh;
   private readonly brass: Array<{ p: THREE.Vector3; v: THREE.Vector3; q: THREE.Quaternion; spin: THREE.Vector3; floor: number; life: number }> = [];
   private casingHead = 0;
+  private readonly casingSphere = new THREE.Sphere(new THREE.Vector3(0, -1000, 0), 0);
+  private readonly casingBounds = new BoundsTracker();
   private readonly light = new THREE.PointLight(0xffb060, 0, 22, 1.6);
   private lightFade = 20;
 
@@ -306,10 +321,11 @@ export class EffectsSystem {
     this.casings = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.0065, 0.0065, 0.026, 6), new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.3, metalness: 0.85 }), CASINGS);
     for (const m of [this.holes, this.casings]) {
       m.count = 0;
-      m.frustumCulled = false;
       m.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
       this.group.add(m);
     }
+    this.holes.boundingSphere = this.holeSphere;
+    this.casings.boundingSphere = this.casingSphere;
     this.holes.renderOrder = 4;
     for (let i = 0; i < CASINGS; i++) this.brass.push({ p: new THREE.Vector3(0, -1000, 0), v: new THREE.Vector3(), q: new THREE.Quaternion(), spin: new THREE.Vector3(), floor: 0, life: 0 });
 
@@ -334,7 +350,7 @@ export class EffectsSystem {
       polygonOffsetUnits: -3,
     });
     this.skidMesh = new THREE.Mesh(this.skidGeo, skidMat);
-    this.skidMesh.frustumCulled = false;
+    this.skidGeo.boundingSphere = this.skidSphere;
     this.skidMesh.renderOrder = 5;
     this.skidMesh.visible = false;
     this.group.add(this.skidMesh);
@@ -347,8 +363,8 @@ export class EffectsSystem {
     this.tracerGeo.setAttribute("position", new THREE.BufferAttribute(this.tracerPos, 3).setUsage(THREE.DynamicDrawUsage));
     this.tracerGeo.setAttribute("color", new THREE.BufferAttribute(this.tracerCol, 3).setUsage(THREE.DynamicDrawUsage));
     const trail = new THREE.LineSegments(this.tracerGeo, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-    trail.frustumCulled = false;
     trail.renderOrder = 15;
+    this.tracerGeo.boundingSphere = this.tracerSphere;
     this.group.add(trail);
   }
 
@@ -399,6 +415,9 @@ export class EffectsSystem {
     this.holes.setMatrixAt(i, _m.compose(_p, _q, _s.setScalar(0.09 + Math.random() * 0.05)));
     this.holes.count = Math.max(this.holes.count, i + 1);
     this.holes.instanceMatrix.needsUpdate = true;
+    this.holeBox.expandByPoint(_p);
+    this.holeBox.getBoundingSphere(this.holeSphere);
+    this.holeSphere.radius += 0.3;
   }
 
   /** Someone is hit: a short, dark puff that carries on with the bullet. */
@@ -519,6 +538,8 @@ export class EffectsSystem {
       this.skidPos[i * 3] = e[right ? 2 : 0];
       this.skidPos[i * 3 + 1] = e[4];
       this.skidPos[i * 3 + 2] = e[right ? 3 : 1];
+      this.skidBox.expandByPoint(_p.set(this.skidPos[i * 3], this.skidPos[i * 3 + 1], this.skidPos[i * 3 + 2]));
+      this.skidDirty = true;
       this.skidAlpha[i] = e[5];
       this.skidSide[i] = right ? 1 : -1;
       this.skidBorn[i] = this.skidLast;
@@ -547,9 +568,15 @@ export class EffectsSystem {
     this.fire.update(dt);
     this.skidNow.value += dt;
     this.skidMesh.visible = this.skidNow.value - this.skidLast < SKID_HOLD + SKID_FADE;
+    if (this.skidDirty) {
+      this.skidBox.getBoundingSphere(this.skidSphere);
+      this.skidSphere.radius += 0.5;
+      this.skidDirty = false;
+    }
     this.light.intensity = this.light.intensity < 0.05 ? 0 : this.light.intensity * Math.exp(-this.lightFade * dt);
 
     let live = false;
+    this.tracerBounds.clear();
     for (let i = 0; i < TRACER_CAP; i++) {
       const o = i * 8, t = this.tracer, len = t[o + 6];
       if (t[o + 7] < 0) continue;
@@ -559,6 +586,8 @@ export class EffectsSystem {
         this.tracerPos[i * 6 + k] = t[o + k] + t[o + 3 + k] * tail;
         this.tracerPos[i * 6 + 3 + k] = t[o + k] + t[o + 3 + k] * head;
       }
+      this.tracerBounds.add(this.tracerPos[i * 6], this.tracerPos[i * 6 + 1], this.tracerPos[i * 6 + 2]);
+      this.tracerBounds.add(this.tracerPos[i * 6 + 3], this.tracerPos[i * 6 + 4], this.tracerPos[i * 6 + 5]);
       this.tracerCol.set([0.35, 0.2, 0.08, 1.5, 1.15, 0.7], i * 6);
       t[o + 7] += TRACER_SPEED * dt;
       if (tail >= len) {
@@ -569,12 +598,14 @@ export class EffectsSystem {
     if (live) {
       (this.tracerGeo.attributes.position as THREE.BufferAttribute).needsUpdate = true;
       (this.tracerGeo.attributes.color as THREE.BufferAttribute).needsUpdate = true;
-    }
+      this.tracerBounds.sphere(this.tracerSphere, 1);
+    } else this.tracerSphere.radius = 0;
     this.tumble(dt);
   }
 
   private tumble(dt: number): void {
     let n = 0;
+    this.casingBounds.clear();
     for (const b of this.brass) {
       if (b.life <= 0) continue;
       b.life -= dt;
@@ -594,7 +625,9 @@ export class EffectsSystem {
         }
       }
       this.casings.setMatrixAt(n++, _m.compose(b.p, b.q, _s.setScalar(1.35 * Math.min(1, b.life))));
+      this.casingBounds.addPoint(b.p);
     }
+    this.casingBounds.sphere(this.casingSphere, 0.4);
     if (n === 0 && this.casings.count === 0) return;
     this.casings.count = n;
     this.casings.instanceMatrix.needsUpdate = true;

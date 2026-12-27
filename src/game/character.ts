@@ -70,7 +70,8 @@ export function createCharacterRig(): CharacterRig {
   material.normalMap = texture("people/hero-normal.webp", { data: true });
   const mesh = new THREE.SkinnedMesh(bodyGeometry(b, 0), material);
   mesh.castShadow = mesh.receiveShadow = true;
-  mesh.frustumCulled = false;
+  // Skinned vertices leave the bind-pose bounds behind, so publish a generous root-space sphere and let the renderer cull against it.
+  mesh.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, 0.95, 0), 2.6);
   root.add(mesh);
   mesh.bind(new THREE.Skeleton(BONES.map((k) => bones[k])), new THREE.Matrix4());
 
