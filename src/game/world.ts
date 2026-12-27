@@ -7,7 +7,7 @@ import { buildAttractions } from "./attractions";
 import { Builder, rectAt, type Rect } from "./buildings";
 import { ColliderGrid } from "./collision";
 import { buildEnvironment, type Environment } from "./environment";
-import { ChunkedGeo, WHITE, rgb, type RGB } from "./geo";
+import { ChunkedGeo, OcclusionCuller, WHITE, rgb, type RGB } from "./geo";
 import { buildPavements, buildStreets, buildTerrain } from "./ground";
 import { BLOCKS, BOARDWALK, CANAL, HIGHWAY, HIGHWAY_EXITS, KERB, LAKE, OUTER, PARK_PATHS, PIER, SEGMENTS, SIDEWALK, SPAWN, TOWN, blockNear, canalCut, inCanal, isRoadAt, kerbAt, HELIPADS, VENUES, shopAt, type Block } from "./layout";
 import type { InstancePool, PoolItem } from "./pools";
@@ -842,6 +842,8 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
 
   // Cars may not use the pier; people can.
   const grid = new ColliderGrid(city.colliders);
+  // Occlusion culling: static city chunks fully behind tall buildings hide until visible again.
+  const occluder = new OcclusionCuller(geo.meshes, city.colliders);
   for (let i = spots.length - 1; i > 0; i--) {
     const j = Math.floor(rnd() * (i + 1));
     [spots[i], spots[j]] = [spots[j], spots[i]];
@@ -879,6 +881,7 @@ export function buildWorld(scene: THREE.Scene, renderer: THREE.WebGLRenderer, lo
       eateries.update(focus.x, focus.z);
       poolTime.value = time;
       for (const p of pools) p.refresh(focus.x, focus.z, wide ? 2.2 : 1);
+      occluder.update(camera.position, dt, wide);
     },
   };
 }

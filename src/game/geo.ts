@@ -269,3 +269,184 @@ export class ChunkedGeo {
     this.map.clear();
   }
 }
+
+export interface OccBox {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+  minZ: number;
+  maxZ: number;
+}
+
+/**
+ * Occlusion culling for the static city chunks: every flush()ed mesh whose
+ * bounding sphere sits fully behind a tall occluder box (a big building
+ * collider) from the camera's point of view is hidden until it qualifies
+ * again. Conservative by construction: near field and huge ground slabs are
+ * never touched, the occluder is shrunk before testing, and the sphere must
+ * clear the box by a wide margin, so visible geometry never pops out.
+ * The pass is time-sliced (a fifth of the candidates per tick).
+ */
+export class OcclusionCuller {
+  /** Meshes currently hidden by the most recent pass (diagnostics). */
+  hidden = 0;
+  private readonly items: Array<{ mesh: THREE.Mesh; cx: number; cy: number; cz: number; r: number; pts: Array<[number, number, number]> }> = [];
+  private readonly boxes: OccBox[];
+  private readonly grid = new Map<string, number[]>();
+  private readonly seen: Int32Array;
+  private stamp = 0;
+  private cursor = 0;
+  private timer = 1;
+
+  constructor(meshes: readonly THREE.Mesh[], occluders: readonly OccBox[]) {
+    this.boxes = occluders.filter(
+      (b) => b.maxY - b.minY >= 12 && b.maxX - b.minX >= 8 && b.maxZ - b.minZ >= 8,
+    );
+    this.seen = new Int32Array(this.boxes.length);
+    const cell = 48;
+    this.boxes.forEach((b, i) => {
+      for (let gx = Math.floor(b.minX / cell); gx <= Math.floor(b.maxX / cell); gx++) {
+        for (let gz = Math.floor(b.minZ / cell); gz <= Math.floor(b.maxZ / cell); gz++) {
+          const key = `${gx}|${gz}`;
+          const list = this.grid.get(key) ?? [];
+          list.push(i);
+          this.grid.set(key, list);
+        }
+      }
+    });
+    for (const mesh of meshes) {
+      const s = mesh.geometry.boundingSphere;
+      if (!s || s.radius <= 0.05 || s.radius >= 185 || s.center.y < 2.5) continue;
+      const { center: c, radius: r } = s;
+      // Big sector chunks are tested at 9 sample points spread over the
+      // sphere: hidden only when every sample fails to reach the camera.
+      const pts: Array<[number, number, number]> = [[c.x, c.y, c.z]];
+      if (r >= 60) {
+        const a = r * 0.62;
+        const d = r * 0.44;
+        pts.push(
+          [c.x + a, c.y, c.z], [c.x - a, c.y, c.z], [c.x, c.y, c.z + a], [c.x, c.y, c.z - a],
+          [c.x + d, c.y, c.z + d], [c.x - d, c.y, c.z + d], [c.x + d, c.y, c.z - d], [c.x - d, c.y, c.z - d],
+        );
+      }
+      this.items.push({ mesh, cx: c.x, cy: c.y, cz: c.z, r, pts });
+    }
+  }
+
+  /** Segment from the camera to a sphere centre vs one (shrunk) occluder box. */
+  private blockedBy(p: THREE.Vector3, dx: number, dy: number, dz: number, b: OccBox): boolean {
+    const shrink = 0.6;
+    let t0 = 0;
+    let t1 = 1;
+    const axes: Array<[number, number, number, number]> = [
+      [p.x, dx, b.minX + shrink, b.maxX - shrink],
+      [p.y, dy, b.minY + shrink, b.maxY - shrink],
+      [p.z, dz, b.minZ + shrink, b.maxZ - shrink],
+    ];
+    for (const [o, d, lo, hi] of axes) {
+      if (Math.abs(d) < 1e-9) {
+        if (o < lo || o > hi) return false;
+      } else {
+        let ta = (lo - o) / d;
+        let tb = (hi - o) / d;
+        if (ta > tb) [ta, tb] = [tb, ta];
+        t0 = Math.max(t0, ta);
+        t1 = Math.min(t1, tb);
+        if (t0 > t1) return false;
+      }
+    }
+    // The box must sit strictly between camera and sphere (not containing either end).
+    return t0 > 0.03 && t0 < 0.97;
+  }
+
+  /** One sample point behind any occluder (point must also clear the box itself). */
+  private pointBlocked(cam: THREE.Vector3, px: number, py: number, pz: number): boolean {
+    const dx = px - cam.x;
+    const dy = py - cam.y;
+    const dz = pz - cam.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist < 70 || dist > 560) return false;
+    const cell = 48;
+    this.stamp++;
+    const steps = Math.max(1, Math.ceil(dist / 20));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const key = `${Math.floor((cam.x + dx * t) / cell)}|${Math.floor((cam.z + dz * t) / cell)}`;
+      const list = this.grid.get(key);
+      if (!list) continue;
+      for (const bi of list) {
+        if (this.seen[bi] === this.stamp) continue;
+        this.seen[bi] = this.stamp;
+        const b = this.boxes[bi];
+        const qx = Math.max(b.minX, Math.min(b.maxX, px));
+        const qy = Math.max(b.minY, Math.min(b.maxY, py));
+        const qz = Math.max(b.minZ, Math.min(b.maxZ, pz));
+        if (Math.hypot(px - qx, py - qy, pz - qz) <= 3) continue;
+        if (this.blockedBy(cam, dx, dy, dz, b)) return true;
+      }
+    }
+    return false;
+  }
+
+  private occluded(it: (typeof this.items)[number], cam: THREE.Vector3): boolean {
+    if (it.r >= 60) return it.pts.every(([x, y, z]) => this.pointBlocked(cam, x, y, z));
+    return this.centreOccluded(it, cam);
+  }
+
+  private centreOccluded(it: (typeof this.items)[number], cam: THREE.Vector3): boolean {
+    const dx = it.cx - cam.x;
+    const dy = it.cy - cam.y;
+    const dz = it.cz - cam.z;
+    const dist = Math.hypot(dx, dy, dz);
+    if (dist < 70 || dist > 520) return false;
+    const cell = 48;
+    this.stamp++;
+    const steps = Math.max(1, Math.ceil(dist / 20));
+    for (let s = 0; s <= steps; s++) {
+      const t = s / steps;
+      const key = `${Math.floor((cam.x + dx * t) / cell)}|${Math.floor((cam.z + dz * t) / cell)}`;
+      const list = this.grid.get(key);
+      if (!list) continue;
+      for (const bi of list) {
+        if (this.seen[bi] === this.stamp) continue;
+        this.seen[bi] = this.stamp;
+        const b = this.boxes[bi];
+        // Sphere must clear the box generously, or it may peek around an edge.
+        const qx = Math.max(b.minX, Math.min(b.maxX, it.cx));
+        const qy = Math.max(b.minY, Math.min(b.maxY, it.cy));
+        const qz = Math.max(b.minZ, Math.min(b.maxZ, it.cz));
+        const clear = Math.hypot(it.cx - qx, it.cy - qy, it.cz - qz);
+        if (clear < it.r * 1.35 + 2) continue;
+        if (this.blockedBy(cam, dx, dy, dz, b)) return true;
+      }
+    }
+    return false;
+  }
+
+  update(cam: THREE.Vector3, dt: number, wide: boolean): void {
+    this.timer += dt;
+    if (wide) {
+      if (this.hidden > 0) {
+        for (const it of this.items) it.mesh.visible = true;
+        this.hidden = 0;
+      }
+      this.timer = 0;
+      return;
+    }
+    if (this.timer < 0.08) return;
+    this.timer = 0;
+    const n = this.items.length;
+    if (n === 0) return;
+    const batch = Math.max(48, Math.ceil(n / 5));
+    for (let k = 0; k < batch; k++) {
+      const it = this.items[this.cursor];
+      this.cursor = (this.cursor + 1) % n;
+      const occ = this.occluded(it, cam);
+      if (occ !== !it.mesh.visible) it.mesh.visible = !occ;
+    }
+    let hidden = 0;
+    for (const it of this.items) if (!it.mesh.visible) hidden++;
+    this.hidden = hidden;
+  }
+}
